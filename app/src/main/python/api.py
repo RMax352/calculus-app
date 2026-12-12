@@ -614,11 +614,17 @@ def smart(text, opts=None):
     _o, _c = raw.count('('), raw.count(')')
     if _o != _c: raise InputError("⚠ الأقواس مش متساوية: %d فتح و %d قفل" % (_o, _c))
     if re.search(r'__|[`"]|\.\s*[A-Za-z_]', raw): raise InputError("فيه رموز مش مسموحة في المدخل (مثل ' \" أو نقطة قبل حرف). اكتب المعادلة بالصيغة العادية.")
-    # درجات: 30° أو 30 deg
-    if E.SESSION.get('angle') == 'deg' and not getattr(E._TL, 'rad', False):
+    # درجات وغراديان: 30° أو 30 deg أو 100 grad
+    _ang = E.SESSION.get('angle')
+    if _ang == 'deg' and not getattr(E._TL, 'rad', False):
         raw = re.sub(r'(?<=[\d)])\s*(?:°|(?<![A-Za-z])deg(?![A-Za-z]))', '', raw)
+        raw = re.sub(r'(?<=[\d)])\s*(?<![A-Za-z])grad(?![A-Za-z])', '*(180/200)', raw)
+    elif _ang == 'grad' and not getattr(E._TL, 'rad', False):
+        raw = re.sub(r'(?<=[\d)])\s*(?<![A-Za-z])grad(?![A-Za-z])', '', raw)
+        raw = re.sub(r'(?<=[\d)])\s*(?:°|(?<![A-Za-z])deg(?![A-Za-z]))', '*(200/180)', raw)
     else:
         raw = re.sub(r'(?<=[\d)])\s*(?:°|(?<![A-Za-z])deg(?![A-Za-z]))', '*(pi/180)', raw)
+        raw = re.sub(r'(?<=[\d)])\s*(?<![A-Za-z])grad(?![A-Za-z])', '*(pi/200)', raw)
     _m2 = re.match(r'(?is)^\s*(?:(?:the\s+)?derivative\s+of|differentiate|diff|d\s*/\s*d([a-z])|slope\s+of)\s*(.+?)\s+(?:at|@|when)\s+(?:([a-z])\s*=\s*)?(-?[0-9.]+(?:/[0-9]+)?|pi|e|-pi)\s*$', raw)
     if _m2 and not re.search(r'(?i)\b(?:at|when)\b', _m2.group(2)):
         return dict(route='diffat', args=(_m2.group(2).strip(), _m2.group(4)))

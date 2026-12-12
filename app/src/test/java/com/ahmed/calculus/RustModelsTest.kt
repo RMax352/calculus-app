@@ -1,0 +1,111 @@
+package com.ahmed.calculus.core.rust
+
+import com.ahmed.calculus.core.settings.DecimalSeparator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class RustModelsTest {
+
+    @Test
+    fun parseScalarOutput_handlesSuccessErrorAndDecimalSeparator() {
+        val okJson = """{"ok":true,"value":14.5,"formatted":"14.5","error":null}"""
+        val resDot = RustBridge.parseScalarOutput(okJson, DecimalSeparator.DOT)
+        assertTrue(resDot.ok)
+        assertEquals(14.5, resDot.value!!, 1e-12)
+        assertEquals("14.5", resDot.formatted)
+        assertNull(resDot.error)
+
+        val resComma = RustBridge.parseScalarOutput(okJson, DecimalSeparator.COMMA)
+        assertEquals("14,5", resComma.formatted)
+
+        val errJson = """{"ok":false,"value":null,"formatted":"","error":"Division by zero"}"""
+        val resErr = RustBridge.parseScalarOutput(errJson, DecimalSeparator.DOT)
+        assertFalse(resErr.ok)
+        assertEquals("Division by zero", resErr.error)
+    }
+
+    @Test
+    fun eval2dAndTrace2dJsonRoundTrip() {
+        val req = Eval2dRequest(
+            exprs = listOf(
+                CurveSpec(
+                    id = "f1",
+                    expr = "x^2-1",
+                    mode = "cart",
+                    showDeriv = true,
+                    integral = IntegralRange(0.0, 1.0)
+                )
+            ),
+            params = mapOf("a" to 2.0),
+            xMin = -5.0,
+            xMax = 5.0,
+            yMin = -5.0,
+            yMax = 5.0,
+            samples = 200
+        )
+        val reqJson = req.toJsonString()
+        assertTrue(reqJson.contains("\"showDeriv\":true"))
+        assertTrue(reqJson.contains("\"a\":2"))
+
+        val respJson = """
+        {
+          "ok": true,
+          "curves": [
+            {
+              "id": "f1",
+              "segments": [[[-1.0, 0.0], [0.0, -1.0], [1.0, 0.0]]],
+              "derivSegments": [[[-1.0, -2.0], [1.0, 2.0]]],
+              "integralPoly": [[0.0, 0.0], [0.0, -1.0], [1.0, 0.0], [1.0, 0.0]],
+              "criticalPoints": [{"kind": "root", "x": 1.0, "y": 0.0}],
+              "error": null
+            }
+          ],
+          "intersections": [{"x": 0.0, "y": -1.0, "a": "f1", "b": "f2"}]
+        }
+        """.trimIndent()
+        val parsed = RustBridge.parseEval2dOutput(respJson)
+        assertTrue(parsed.ok)
+        assertEquals(1, parsed.curves.size)
+        assertEquals(3, parsed.curves[0].segments[0].size)
+        assertEquals(1, parsed.curves[0].criticalPoints.size)
+        assertEquals(1, parsed.intersections.size)
+
+        val traceJson = """
+        {"ok":true,"x":1.0,"y":0.0,"dy":2.0,"snapped":{"kind":"root","x":1.0,"y":0.0}}
+        """.trimIndent()
+        val trace = RustBridge.parseTrace2dOutput(traceJson)
+        assertTrue(trace.ok)
+        assertEquals(1.0, trace.x, 1e-12)
+        assertEquals(2.0, trace.dy!!, 1e-12)
+        assertNotNull(trace.snapped)
+    }
+
+    @Test
+    fun eval3dAndControlOutputParsing() {
+        val eval3dJson = """
+        {"ok":true,"nx":2,"ny":2,"zMin":0.0,"zMax":2.0,"points":[[[0.0,0.0,0.0],[1.0,0.0,1.0]],[[0.0,1.0,1.0],[1.0,1.0,2.0]]]}
+        """.trimIndent()
+        val res3d = RustBridge.parseEval3dOutput(eval3dJson)
+        assertTrue(res3d.ok)
+        assertEquals(2, res3d.nx)
+        assertEquals(2.0, res3d.points[1][1].z, 1e-12)
+
+        val ctrlJson = """
+        {
+          "ok": true,
+          "bode": {"freq": [0.1, 1.0], "magDb": [0.0, -3.0], "phaseDeg": [-5.7, -45.0]},
+          "nyquist": null,
+          "phase": {"trajectories": [[[1.0, 0.0], [0.9, 0.1]]], "vectors": [[0.0, 0.0, 0.0, 0.0]]}
+        }
+        """.trimIndent()
+        val ctrl = RustBridge.parseControlOutput(ctrlJson)
+        assertTrue(ctrl.ok)
+        assertEquals(2, ctrl.bode!!.freq.size)
+        assertEquals(-45.0, ctrl.bode!!.phaseDeg[1], 1e-12)
+        assertEquals(1, ctrl.phase!!.vectors.size)
+    }
+}

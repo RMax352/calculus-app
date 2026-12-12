@@ -1,0 +1,316 @@
+package com.ahmed.calculus.ui.screens.graph
+
+import com.ahmed.calculus.core.expr.ExprBuffer
+import com.ahmed.calculus.core.rust.ControlResult
+import com.ahmed.calculus.core.rust.CurveSpec
+import com.ahmed.calculus.core.rust.Eval2dResult
+import com.ahmed.calculus.core.rust.Eval3dResult
+import com.ahmed.calculus.core.rust.IntegralRange
+import com.ahmed.calculus.core.rust.Trace2dResult
+import kotlin.math.PI
+
+enum class GraphMode {
+    TWO_D,
+    POLAR,
+    PARAM,
+    THREE_D,
+    BODE
+}
+
+enum class ControlSubMode(val wireKind: String) {
+    BODE("bode"),
+    NYQUIST("nyquist"),
+    PHASE("phase")
+}
+
+enum class GraphEditField {
+    EXPR_X,
+    EXPR_Y,
+    INTEGRAL_A,
+    INTEGRAL_B,
+    BODE_NUM,
+    BODE_DEN,
+    PHASE_DX,
+    PHASE_DY
+}
+
+data class GraphViewport(
+    val xMin: Double = -8.0,
+    val xMax: Double = 8.0,
+    val yMin: Double = -6.0,
+    val yMax: Double = 6.0
+) {
+    val width: Double get() = (xMax - xMin).coerceAtLeast(1e-6)
+    val height: Double get() = (yMax - yMin).coerceAtLeast(1e-6)
+    val centerX: Double get() = 0.5 * (xMin + xMax)
+    val centerY: Double get() = 0.5 * (yMin + yMax)
+
+    fun panByWorld(dx: Double, dy: Double): GraphViewport = copy(
+        xMin = xMin + dx,
+        xMax = xMax + dx,
+        yMin = yMin + dy,
+        yMax = yMax + dy
+    )
+
+    fun zoomAt(worldX: Double, worldY: Double, zoomFactor: Double): GraphViewport {
+        val safeZoom = zoomFactor.coerceIn(0.25, 4.0)
+        val curW = width
+        val curH = height
+        val newW = (curW / safeZoom).coerceIn(1e-4, 1e6)
+        val newH = (curH / safeZoom).coerceIn(1e-4, 1e6)
+        val rx = (worldX - xMin) / curW
+        val ry = (worldY - yMin) / curH
+        val nxMin = worldX - rx * newW
+        val nyMin = worldY - ry * newH
+        return GraphViewport(
+            xMin = nxMin,
+            xMax = nxMin + newW,
+            yMin = nyMin,
+            yMax = nyMin + newH
+        )
+    }
+
+    fun zoomCenter(zoomFactor: Double): GraphViewport = zoomAt(centerX, centerY, zoomFactor)
+
+    companion object {
+        val Default = GraphViewport(-8.0, 8.0, -6.0, 6.0)
+        val PhaseDefault = GraphViewport(-5.0, 5.0, -5.0, 5.0)
+    }
+}
+
+data class GraphCurveEntry(
+    val id: String,
+    val exprRaw: String,
+    val exprYRaw: String = "",
+    val latex: String,
+    val colorArgb: Long,
+    val visible: Boolean = true,
+    val showDeriv: Boolean = false,
+    val integralEnabled: Boolean = false,
+    val integralA: String = "0",
+    val integralB: String = "2",
+    val tMin: Double = 0.0,
+    val tMax: Double = 2.0 * PI
+)
+
+data class GraphUiState(
+    val mode: GraphMode = GraphMode.TWO_D,
+    val controlSubMode: ControlSubMode = ControlSubMode.BODE,
+    val viewport: GraphViewport = GraphViewport.Default,
+    val curves: List<GraphCurveEntry> = emptyList(),
+    val selectedCurveId: String? = null,
+    val editingField: GraphEditField = GraphEditField.EXPR_X,
+    val bodeNum: String = "1",
+    val bodeDen: String = "1, 1, 1",
+    val phaseDx: String = "y",
+    val phaseDy: String = "-x - 0.3*y",
+    val params: Map<String, Double> = emptyMap(),
+    val playingParam: String? = null,
+    val eval2dResult: Eval2dResult? = null,
+    val eval3dResult: Eval3dResult? = null,
+    val controlResult: ControlResult? = null,
+    val yawRad: Float = 0.65f,
+    val pitchRad: Float = 0.48f,
+    val zoom3d: Float = 1.0f,
+    val traceMode: Boolean = false,
+    val traceResult: Trace2dResult? = null,
+    val traceCurveId: String? = null,
+    val isEvaluating: Boolean = false,
+    val panelExpanded: Boolean = true,
+    val keypadVisible: Boolean = false,
+    val editorLatex: String = "",
+    val editorPlain: String = ""
+)
+
+object GraphPalette {
+    val CurveColors: List<Long> = listOf(
+        0xFF10B981L, // Emerald
+        0xFF3B82F6L, // Cobalt Blue
+        0xFFF59E0BL, // Amber
+        0xFFA855F7L, // Violet
+        0xFFEF4444L, // Coral Red
+        0xFF06B6D4L  // Cyan
+    )
+}
+
+object GraphExprHelper {
+    private val KNOWN_WORDS = setOf(
+        "sin", "cos", "tan", "csc", "sec", "cot",
+        "asin", "arcsin", "acos", "arccos", "atan", "arctan", "atan2",
+        "sinh", "cosh", "tanh", "asinh", "arcsinh", "acosh", "arccosh", "atanh", "arctanh",
+        "exp", "ln", "log", "log10", "log2",
+        "abs", "sqrt", "cbrt", "floor", "ceil", "round", "sign", "sgn",
+        "min", "max", "mod",
+        "pi", "tau", "theta", "phi", "alpha", "beta", "gamma", "omega", "lambda", "mu", "sigma",
+        "e", "i", "oo", "inf"
+    )
+
+    private val RESERVED_SINGLE_VARS = setOf("x", "y", "z", "t", "e", "i")
+
+    private val IDENT_REGEX = Regex("[A-Za-z][A-Za-z0-9_]*")
+    private val VAR_Y_REGEX = Regex("(?<![A-Za-z_])y(?![A-Za-z0-9_])")
+
+    fun normalizeForRust(raw: String): String {
+        val base = raw.trim()
+            .replace('×', '*')
+            .replace('·', '*')
+            .replace('−', '-')
+            .replace('÷', '/')
+            .replace("π", "pi")
+            .replace("τ", "tau")
+            .replace("θ", "theta")
+        if (base.isEmpty()) return ""
+        return IDENT_REGEX.replace(base) { match ->
+            val word = match.value
+            val lower = word.lowercase()
+            if (lower in KNOWN_WORDS || word.length == 1) {
+                if (lower == "pi" || lower == "tau" || lower == "theta") lower else word
+            } else {
+                // Split adjacent single-letter symbols (e.g. "ax" -> "a*x") so Rust VM maps params cleanly.
+                word.toCharArray().joinToString("*")
+            }
+        }
+    }
+
+    fun containsVarY(expr: String): Boolean {
+        val norm = normalizeForRust(expr)
+        return VAR_Y_REGEX.containsMatchIn(norm)
+    }
+
+    fun toCurveSpec(entry: GraphCurveEntry, mode: GraphMode): CurveSpec? {
+        val raw = entry.exprRaw.trim()
+        if (raw.isEmpty()) return null
+        return when (mode) {
+            GraphMode.TWO_D -> {
+                val eqIdx = raw.indexOf('=')
+                if (eqIdx >= 0) {
+                    val lhs = raw.substring(0, eqIdx).trim()
+                    val rhs = raw.substring(eqIdx + 1).trim()
+                    if (rhs.isEmpty()) return null
+                    if (lhs.equals("y", ignoreCase = true) && !containsVarY(rhs)) {
+                        buildCartSpec(entry, normalizeForRust(rhs))
+                    } else if (lhs.equals("f(x)", ignoreCase = true) && !containsVarY(rhs)) {
+                        buildCartSpec(entry, normalizeForRust(rhs))
+                    } else {
+                        val implicitExpr = "(${normalizeForRust(lhs)})-(${normalizeForRust(rhs)})"
+                        CurveSpec(id = entry.id, expr = implicitExpr, mode = "implicit")
+                    }
+                } else if (containsVarY(raw)) {
+                    CurveSpec(id = entry.id, expr = normalizeForRust(raw), mode = "implicit")
+                } else {
+                    buildCartSpec(entry, normalizeForRust(raw))
+                }
+            }
+            GraphMode.POLAR -> {
+                val body = raw.replace(Regex("^\\s*r\\s*=\\s*", RegexOption.IGNORE_CASE), "")
+                val norm = normalizeForRust(body)
+                if (norm.isEmpty()) return null
+                CurveSpec(
+                    id = entry.id,
+                    expr = norm,
+                    mode = "polar",
+                    tMin = entry.tMin,
+                    tMax = entry.tMax
+                )
+            }
+            GraphMode.PARAM -> {
+                val nx = normalizeForRust(raw)
+                val ny = normalizeForRust(entry.exprYRaw)
+                if (nx.isEmpty() || ny.isEmpty()) return null
+                CurveSpec(
+                    id = entry.id,
+                    expr = nx,
+                    mode = "param",
+                    exprY = ny,
+                    tMin = entry.tMin,
+                    tMax = entry.tMax
+                )
+            }
+            GraphMode.THREE_D, GraphMode.BODE -> null
+        }
+    }
+
+    private fun buildCartSpec(entry: GraphCurveEntry, rustExpr: String): CurveSpec? {
+        if (rustExpr.isEmpty()) return null
+        val range = if (entry.integralEnabled) {
+            val a = parseBoundScalar(entry.integralA)
+            val b = parseBoundScalar(entry.integralB)
+            if (a != null && b != null && a.isFinite() && b.isFinite()) {
+                IntegralRange(a, b)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        return CurveSpec(
+            id = entry.id,
+            expr = rustExpr,
+            mode = "cart",
+            showDeriv = entry.showDeriv,
+            integral = range
+        )
+    }
+
+    fun parseBoundScalar(raw: String): Double? {
+        val clean = raw.trim()
+            .replace('−', '-')
+            .replace("π", Math.PI.toString())
+            .replace("pi", Math.PI.toString(), ignoreCase = true)
+            .replace("e", Math.E.toString(), ignoreCase = true)
+        clean.toDoubleOrNull()?.let { return it }
+        if (clean.contains('/')) {
+            val parts = clean.split('/')
+            if (parts.size == 2) {
+                val n = parts[0].trim().toDoubleOrNull()
+                val d = parts[1].trim().toDoubleOrNull()
+                if (n != null && d != null && d != 0.0) return n / d
+            }
+        }
+        return null
+    }
+
+    fun extractParameters(expressions: List<String>): List<String> {
+        val found = LinkedHashSet<String>()
+        for (raw in expressions) {
+            val norm = normalizeForRust(raw)
+            for (m in IDENT_REGEX.findAll(norm)) {
+                val w = m.value
+                val lower = w.lowercase()
+                if (lower in KNOWN_WORDS) continue
+                if (w.length == 1 && lower !in RESERVED_SINGLE_VARS) {
+                    found.add(w)
+                }
+            }
+        }
+        return found.take(6)
+    }
+
+    fun parseCoeffList(raw: String): List<Double> {
+        val parts = raw.split(',', ';', ' ')
+            .map { it.trim().replace('−', '-') }
+            .filter { it.isNotEmpty() }
+        return parts.mapNotNull { it.toDoubleOrNull() }
+    }
+
+    fun toLatexDisplay(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return "\\square"
+        return runCatching {
+            val buf = ExprBuffer()
+            buf.setExpression(trimmed)
+            buf.toLatex(showCursor = false).ifBlank { "\\square" }
+        }.getOrElse { trimmed }
+    }
+
+    fun sanitizeIncomingExpr(raw: String): String {
+        var s = raw.trim()
+            .replace("·", "*")
+            .replace("×", "*")
+            .replace("−", "-")
+            .replace("÷", "/")
+        // Strip outer "f(x) =" if present
+        s = s.replace(Regex("^\\s*[a-zA-Z]\\s*\\(\\s*x\\s*\\)\\s*=\\s*"), "")
+        return s
+    }
+}

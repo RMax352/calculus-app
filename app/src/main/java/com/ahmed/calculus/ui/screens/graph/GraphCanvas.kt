@@ -1,0 +1,965 @@
+package com.ahmed.calculus.ui.screens.graph
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.VectorConverter
+import androidx.compose.animation.core.exponentialDecay
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.drawText
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.ahmed.calculus.core.rust.BodeData
+import com.ahmed.calculus.core.rust.NyquistData
+import com.ahmed.calculus.core.rust.PhaseData
+import com.ahmed.calculus.core.rust.Point2D
+import com.ahmed.calculus.core.rust.Point3D
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.ceil
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.hypot
+import kotlin.math.ln
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+
+@Composable
+fun GraphCanvas(
+    state: GraphUiState,
+    isPortuguese: Boolean,
+    modifier: Modifier = Modifier,
+    onZoomAtWorld: (worldX: Double, worldY: Double, zoomFactor: Double) -> Unit,
+    onPanWorld: (dxWorld: Double, dyWorld: Double) -> Unit,
+    onOrbit3d: (dYaw: Float, dPitch: Float, zoomFactor: Float) -> Unit,
+    onTraceWorldX: (worldX: Double) -> Unit
+) {
+    val textMeasurer = rememberTextMeasurer()
+    val scope = rememberCoroutineScope()
+    val currentState by rememberUpdatedState(state)
+
+    val bgColor = MaterialTheme.colorScheme.surface
+    val gridMajorColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
+    val gridMinorColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)
+    val axisColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+    val labelColor = MaterialTheme.colorScheme.onSurfaceVariant
+    val primaryColor = MaterialTheme.colorScheme.primary
+    val secondaryColor = MaterialTheme.colorScheme.secondary
+    val tertiaryColor = MaterialTheme.colorScheme.tertiary
+    val errorColor = MaterialTheme.colorScheme.error
+
+    val canvasSizeHolder = remember { object { var size = IntSize(1, 1) } }
+    val inertiaJobHolder = remember { object { var job: Job? = null } }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(bgColor)
+            .onSizeChanged { canvasSizeHolder.size = it }
+            .pointerInput(state.mode, state.controlSubMode) {
+                awaitEachGesture {
+                    inertiaJobHolder.job?.cancel()
+                    val firstDown = awaitFirstDown(requireUnconsumed = false)
+                    val tracker = VelocityTracker()
+                    var hadMultiTouch = false
+                    var totalPanDistance = 0f
+
+                    if (currentState.traceMode &&
+                        currentState.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)
+                    ) {
+                        val w = canvasSizeHolder.size.width.coerceAtLeast(1)
+                        val wx = screenXToWorld(firstDown.position.x, w.toFloat(), currentState.viewport)
+                        onTraceWorldX(wx)
+                    }
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val pressed = event.changes.filter { it.pressed }
+                        if (pressed.isEmpty()) break
+
+                        val w = canvasSizeHolder.size.width.coerceAtLeast(1).toFloat()
+                        val h = canvasSizeHolder.size.height.coerceAtLeast(1).toFloat()
+
+                        if (pressed.size >= 2) {
+                            hadMultiTouch = true
+                            val zoom = event.calculateZoom()
+                            val pan = event.calculatePan()
+                            val centroid = event.calculateCentroid(useCurrent = true)
+                            when (currentState.mode) {
+                                GraphMode.THREE_D -> {
+                                    onOrbit3d(pan.x * 0.008f, pan.y * 0.008f, zoom)
+                                }
+                                GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM -> {
+                                    val vp = currentState.viewport
+                                    if (abs(zoom - 1f) > 0.001f && centroid != Offset.Unspecified) {
+                                        val wx = screenXToWorld(centroid.x, w, vp)
+                                        val wy = screenYToWorld(centroid.y, h, vp)
+                                        onZoomAtWorld(wx, wy, zoom.toDouble())
+                                    }
+                                    if (pan != Offset.Zero) {
+                                        val dxW = -pan.x.toDouble() / w * vp.width
+                                        val dyW = pan.y.toDouble() / h * vp.height
+                                        onPanWorld(dxW, dyW)
+                                    }
+                                }
+                                GraphMode.BODE -> {
+                                    if (currentState.controlSubMode == ControlSubMode.PHASE) {
+                                        val vp = currentState.viewport
+                                        if (abs(zoom - 1f) > 0.001f && centroid != Offset.Unspecified) {
+                                            val wx = screenXToWorld(centroid.x, w, vp)
+                                            val wy = screenYToWorld(centroid.y, h, vp)
+                                            onZoomAtWorld(wx, wy, zoom.toDouble())
+                                        }
+                                        if (pan != Offset.Zero) {
+                                            val dxW = -pan.x.toDouble() / w * vp.width
+                                            val dyW = pan.y.toDouble() / h * vp.height
+                                            onPanWorld(dxW, dyW)
+                                        }
+                                    }
+                                }
+                            }
+                            event.changes.forEach { if (it.positionChanged()) it.consume() }
+                        } else {
+                            val change = pressed.first()
+                            val pan = event.calculatePan()
+                            totalPanDistance += hypot(pan.x, pan.y)
+
+                            if (currentState.traceMode &&
+                                currentState.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)
+                            ) {
+                                val wx = screenXToWorld(change.position.x, w, currentState.viewport)
+                                onTraceWorldX(wx)
+                                if (change.positionChanged()) change.consume()
+                            } else {
+                                tracker.addPosition(change.uptimeMillis, change.position)
+                                if (pan != Offset.Zero) {
+                                    when (currentState.mode) {
+                                        GraphMode.THREE_D -> {
+                                            onOrbit3d(pan.x * 0.01f, pan.y * 0.01f, 1f)
+                                        }
+                                        GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM -> {
+                                            val vp = currentState.viewport
+                                            val dxW = -pan.x.toDouble() / w * vp.width
+                                            val dyW = pan.y.toDouble() / h * vp.height
+                                            onPanWorld(dxW, dyW)
+                                        }
+                                        GraphMode.BODE -> {
+                                            if (currentState.controlSubMode == ControlSubMode.PHASE) {
+                                                val vp = currentState.viewport
+                                                val dxW = -pan.x.toDouble() / w * vp.width
+                                                val dyW = pan.y.toDouble() / h * vp.height
+                                                onPanWorld(dxW, dyW)
+                                            }
+                                        }
+                                    }
+                                    if (change.positionChanged()) change.consume()
+                                }
+                            }
+                        }
+                    }
+
+                    // Drag inertia decay on single-finger release
+                    val supportsPanInertia = currentState.mode in setOf(
+                        GraphMode.TWO_D,
+                        GraphMode.POLAR,
+                        GraphMode.PARAM
+                    ) || (currentState.mode == GraphMode.BODE && currentState.controlSubMode == ControlSubMode.PHASE)
+
+                    if (!hadMultiTouch && !currentState.traceMode && supportsPanInertia && totalPanDistance > 6f) {
+                        val vel = tracker.calculateVelocity()
+                        val speed = hypot(vel.x, vel.y)
+                        if (speed > 120f) {
+                            inertiaJobHolder.job = scope.launch {
+                                val anim = Animatable(Offset.Zero, Offset.VectorConverter)
+                                var prev = Offset.Zero
+                                anim.animateDecay(
+                                    initialVelocity = Offset(vel.x, vel.y),
+                                    animationSpec = exponentialDecay(frictionMultiplier = 2.4f)
+                                ) {
+                                    val delta = value - prev
+                                    prev = value
+                                    val w = canvasSizeHolder.size.width.coerceAtLeast(1).toFloat()
+                                    val h = canvasSizeHolder.size.height.coerceAtLeast(1).toFloat()
+                                    val vp = currentState.viewport
+                                    val dxW = -delta.x.toDouble() / w * vp.width
+                                    val dyW = delta.y.toDouble() / h * vp.height
+                                    onPanWorld(dxW, dyW)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            when (state.mode) {
+                GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM -> {
+                    draw2dScene(
+                        state = state,
+                        textMeasurer = textMeasurer,
+                        gridMajor = gridMajorColor,
+                        gridMinor = gridMinorColor,
+                        axisColor = axisColor,
+                        labelColor = labelColor,
+                        snapAccent = tertiaryColor
+                    )
+                }
+                GraphMode.THREE_D -> {
+                    draw3dScene(
+                        state = state,
+                        textMeasurer = textMeasurer,
+                        axisColor = axisColor,
+                        labelColor = labelColor,
+                        lowColor = Color(0xFF005B41),
+                        midColor = Color(0xFF10B981),
+                        highColor = Color(0xFFF59E0B)
+                    )
+                }
+                GraphMode.BODE -> {
+                    when (state.controlSubMode) {
+                        ControlSubMode.BODE -> drawBodeScene(
+                            bode = state.controlResult?.bode,
+                            textMeasurer = textMeasurer,
+                            gridColor = gridMajorColor,
+                            axisColor = axisColor,
+                            labelColor = labelColor,
+                            magColor = primaryColor,
+                            phaseColor = secondaryColor
+                        )
+                        ControlSubMode.NYQUIST -> drawNyquistScene(
+                            nyquist = state.controlResult?.nyquist,
+                            textMeasurer = textMeasurer,
+                            gridColor = gridMajorColor,
+                            axisColor = axisColor,
+                            labelColor = labelColor,
+                            curveColor = primaryColor,
+                            criticalColor = errorColor
+                        )
+                        ControlSubMode.PHASE -> drawPhaseScene(
+                            viewport = state.viewport,
+                            phase = state.controlResult?.phase,
+                            textMeasurer = textMeasurer,
+                            gridMajor = gridMajorColor,
+                            gridMinor = gridMinorColor,
+                            axisColor = axisColor,
+                            labelColor = labelColor,
+                            vectorColor = secondaryColor.copy(alpha = 0.6f),
+                            trajColor = primaryColor
+                        )
+                    }
+                }
+            }
+        }
+
+        // Trace coordinate readout badge
+        val trace = state.traceResult
+        if (state.traceMode && trace != null && trace.ok &&
+            state.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)
+        ) {
+            val snapTag = when (trace.snapped?.kind) {
+                "root" -> if (isPortuguese) "Raiz" else "Root"
+                "max" -> if (isPortuguese) "Máx" else "Max"
+                "min" -> if (isPortuguese) "Mín" else "Min"
+                "intersection" -> if (isPortuguese) "Interseção" else "Intersection"
+                else -> null
+            }
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+                tonalElevation = 3.dp
+            ) {
+                val dyStr = trace.dy?.let { "  f'=${fmtCompact(it)}" }.orEmpty()
+                val prefix = if (snapTag != null) "[$snapTag] " else ""
+                Text(
+                    text = "${prefix}x=${fmtCompact(trace.x)}  y=${fmtCompact(trace.y)}$dyStr",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                )
+            }
+        }
+    }
+}
+
+private fun screenXToWorld(sx: Float, width: Float, vp: GraphViewport): Double =
+    vp.xMin + (sx.toDouble() / width.coerceAtLeast(1f)) * vp.width
+
+private fun screenYToWorld(sy: Float, height: Float, vp: GraphViewport): Double =
+    vp.yMax - (sy.toDouble() / height.coerceAtLeast(1f)) * vp.height
+
+private fun worldToScreen(wx: Double, wy: Double, size: androidx.compose.ui.geometry.Size, vp: GraphViewport): Offset {
+    val sx = ((wx - vp.xMin) / vp.width * size.width).toFloat()
+    val sy = ((vp.yMax - wy) / vp.height * size.height).toFloat()
+    return Offset(sx, sy)
+}
+
+private fun niceStep(span: Double, targetTicks: Int = 6): Double {
+    if (!span.isFinite() || span <= 0.0) return 1.0
+    val raw = span / targetTicks.coerceAtLeast(2)
+    val exp = floor(log10(raw))
+    val base = 10.0.pow(exp)
+    val frac = raw / base
+    val nice = when {
+        frac <= 1.5 -> 1.0
+        frac <= 3.5 -> 2.0
+        frac <= 7.5 -> 5.0
+        else -> 10.0
+    }
+    return nice * base
+}
+
+private fun fmtCompact(v: Double): String {
+    if (!v.isFinite()) return "—"
+    if (abs(v) < 1e-12) return "0"
+    val av = abs(v)
+    return when {
+        av >= 1e5 || av < 1e-3 -> String.format(java.util.Locale.US, "%.2e", v)
+        abs(v - v.toLong()) < 1e-9 && av < 1e6 -> v.toLong().toString()
+        else -> String.format(java.util.Locale.US, "%.3f", v).trimEnd('0').trimEnd('.')
+    }
+}
+
+private fun DrawScope.drawCartesianGrid(
+    vp: GraphViewport,
+    textMeasurer: TextMeasurer,
+    gridMajor: Color,
+    gridMinor: Color,
+    axisColor: Color,
+    labelColor: Color,
+    polarRings: Boolean = false
+) {
+    val xStep = niceStep(vp.width, 6)
+    val yStep = niceStep(vp.height, 6)
+    val xMinor = xStep / 4.0
+    val yMinor = yStep / 4.0
+
+    val xMinStart = ceil(vp.xMin / xMinor) * xMinor
+    var xv = xMinStart
+    var guard = 0
+    while (xv <= vp.xMax && guard++ < 120) {
+        val sx = ((xv - vp.xMin) / vp.width * size.width).toFloat()
+        drawLine(gridMinor, Offset(sx, 0f), Offset(sx, size.height), strokeWidth = 1f)
+        xv += xMinor
+    }
+
+    val yMinStart = ceil(vp.yMin / yMinor) * yMinor
+    var yv = yMinStart
+    guard = 0
+    while (yv <= vp.yMax && guard++ < 120) {
+        val sy = ((vp.yMax - yv) / vp.height * size.height).toFloat()
+        drawLine(gridMinor, Offset(0f, sy), Offset(size.width, sy), strokeWidth = 1f)
+        yv += yMinor
+    }
+
+    val labelStyle = TextStyle(color = labelColor, fontSize = 10.sp)
+
+    // Axes
+    val yAxisX = ((0.0 - vp.xMin) / vp.width * size.width).toFloat()
+    val xAxisY = ((vp.yMax - 0.0) / vp.height * size.height).toFloat()
+    val clampedXAxisY = xAxisY.coerceIn(14f, size.height - 22f)
+    val clampedYAxisX = yAxisX.coerceIn(8f, size.width - 42f)
+
+    // Major X lines + labels
+    xv = ceil(vp.xMin / xStep) * xStep
+    guard = 0
+    while (xv <= vp.xMax && guard++ < 40) {
+        val sx = ((xv - vp.xMin) / vp.width * size.width).toFloat()
+        drawLine(gridMajor, Offset(sx, 0f), Offset(sx, size.height), strokeWidth = 1.4f)
+        if (abs(xv) > xStep * 0.05) {
+            val lbl = textMeasurer.measure(fmtCompact(xv), labelStyle)
+            val lx = (sx - lbl.size.width / 2f).coerceIn(2f, size.width - lbl.size.width - 2f)
+            val ly = (clampedXAxisY + 4f).coerceIn(2f, size.height - lbl.size.height - 2f)
+            drawText(lbl, topLeft = Offset(lx, ly))
+        }
+        xv += xStep
+    }
+
+    // Major Y lines + labels
+    yv = ceil(vp.yMin / yStep) * yStep
+    guard = 0
+    while (yv <= vp.yMax && guard++ < 40) {
+        val sy = ((vp.yMax - yv) / vp.height * size.height).toFloat()
+        drawLine(gridMajor, Offset(0f, sy), Offset(size.width, sy), strokeWidth = 1.4f)
+        if (abs(yv) > yStep * 0.05) {
+            val lbl = textMeasurer.measure(fmtCompact(yv), labelStyle)
+            val lx = (clampedYAxisX + 5f).coerceIn(2f, size.width - lbl.size.width - 2f)
+            val ly = (sy - lbl.size.height / 2f).coerceIn(2f, size.height - lbl.size.height - 2f)
+            drawText(lbl, topLeft = Offset(lx, ly))
+        }
+        yv += yStep
+    }
+
+    if (polarRings) {
+        val origin = worldToScreen(0.0, 0.0, size, vp)
+        val pxPerUnitX = (size.width / vp.width).toFloat()
+        val pxPerUnitY = (size.height / vp.height).toFloat()
+        val maxR = max(
+            hypot(vp.xMin, vp.yMin),
+            max(hypot(vp.xMax, vp.yMax), max(hypot(vp.xMin, vp.yMax), hypot(vp.xMax, vp.yMin)))
+        )
+        var r = xStep
+        var rGuard = 0
+        while (r <= maxR && rGuard++ < 15) {
+            val rx = (r * pxPerUnitX).toFloat()
+            val ry = (r * pxPerUnitY).toFloat()
+            drawOval(
+                color = gridMajor.copy(alpha = 0.35f),
+                topLeft = Offset(origin.x - rx, origin.y - ry),
+                size = androidx.compose.ui.geometry.Size(rx * 2f, ry * 2f),
+                style = Stroke(width = 1.1f)
+            )
+            r += xStep
+        }
+        for (deg in listOf(30, 45, 60, 120, 135, 150)) {
+            val rad = deg * PI / 180.0
+            val p1 = worldToScreen(-maxR * cos(rad), -maxR * sin(rad), size, vp)
+            val p2 = worldToScreen(maxR * cos(rad), maxR * sin(rad), size, vp)
+            drawLine(gridMinor, p1, p2, strokeWidth = 1f)
+        }
+    }
+
+    if (yAxisX in 0f..size.width) {
+        drawLine(axisColor, Offset(yAxisX, 0f), Offset(yAxisX, size.height), strokeWidth = 2.2f)
+    }
+    if (xAxisY in 0f..size.height) {
+        drawLine(axisColor, Offset(0f, xAxisY), Offset(size.width, xAxisY), strokeWidth = 2.2f)
+    }
+}
+
+private fun DrawScope.draw2dScene(
+    state: GraphUiState,
+    textMeasurer: TextMeasurer,
+    gridMajor: Color,
+    gridMinor: Color,
+    axisColor: Color,
+    labelColor: Color,
+    snapAccent: Color
+) {
+    val vp = state.viewport
+    drawCartesianGrid(
+        vp = vp,
+        textMeasurer = textMeasurer,
+        gridMajor = gridMajor,
+        gridMinor = gridMinor,
+        axisColor = axisColor,
+        labelColor = labelColor,
+        polarRings = state.mode == GraphMode.POLAR
+    )
+
+    val eval = state.eval2dResult ?: return
+    val colorById = state.curves.associate { it.id to Color(it.colorArgb) }
+
+    for (curve in eval.curves) {
+        val color = colorById[curve.id] ?: Color(0xFF10B981)
+
+        // Integral shaded polygon
+        val poly = curve.integralPoly
+        if (poly != null && poly.size >= 3) {
+            val path = Path()
+            val first = worldToScreen(poly.first().x, poly.first().y, size, vp)
+            path.moveTo(first.x, first.y)
+            for (i in 1 until poly.size) {
+                val pt = worldToScreen(poly[i].x, poly[i].y, size, vp)
+                path.lineTo(pt.x, pt.y)
+            }
+            path.close()
+            drawPath(path, color = color.copy(alpha = 0.22f))
+        }
+
+        // Derivative dashed segments
+        if (curve.derivSegments.isNotEmpty()) {
+            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+            for (seg in curve.derivSegments) {
+                drawPolyline(seg, vp, color.copy(alpha = 0.65f), strokeWidth = 2.dp.toPx(), pathEffect = dashEffect)
+            }
+        }
+
+        // Main curve segments
+        for (seg in curve.segments) {
+            drawPolyline(seg, vp, color, strokeWidth = 2.8.dp.toPx(), pathEffect = null)
+        }
+
+        // Critical points (roots & extrema)
+        for (cp in curve.criticalPoints) {
+            val p = worldToScreen(cp.x, cp.y, size, vp)
+            if (p.x in -10f..(size.width + 10f) && p.y in -10f..(size.height + 10f)) {
+                drawCircle(color = Color.White, radius = 4.5.dp.toPx(), center = p)
+                drawCircle(color = color, radius = 3.dp.toPx(), center = p)
+            }
+        }
+    }
+
+    // Intersections
+    for (inter in eval.intersections) {
+        val p = worldToScreen(inter.x, inter.y, size, vp)
+        if (p.x in -10f..(size.width + 10f) && p.y in -10f..(size.height + 10f)) {
+            drawCircle(color = snapAccent, radius = 5.dp.toPx(), center = p)
+            drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = p)
+        }
+    }
+
+    // Trace crosshair
+    val trace = state.traceResult
+    if (state.traceMode && trace != null && trace.ok && trace.x.isFinite() && trace.y.isFinite()) {
+        val tp = worldToScreen(trace.x, trace.y, size, vp)
+        val crosshairDash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
+        drawLine(
+            color = axisColor.copy(alpha = 0.55f),
+            start = Offset(tp.x, 0f),
+            end = Offset(tp.x, size.height),
+            strokeWidth = 1.5f,
+            pathEffect = crosshairDash
+        )
+        drawLine(
+            color = axisColor.copy(alpha = 0.55f),
+            start = Offset(0f, tp.y),
+            end = Offset(size.width, tp.y),
+            strokeWidth = 1.5f,
+            pathEffect = crosshairDash
+        )
+        val dotColor = if (trace.snapped != null) snapAccent else Color(0xFFFFA451)
+        drawCircle(color = dotColor.copy(alpha = 0.28f), radius = 14.dp.toPx(), center = tp)
+        drawCircle(color = dotColor, radius = 6.dp.toPx(), center = tp)
+        drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = tp)
+    }
+}
+
+private fun DrawScope.drawPolyline(
+    pts: List<Point2D>,
+    vp: GraphViewport,
+    color: Color,
+    strokeWidth: Float,
+    pathEffect: PathEffect?
+) {
+    if (pts.size < 2) return
+    val path = Path()
+    var started = false
+    for (pt in pts) {
+        if (!pt.x.isFinite() || !pt.y.isFinite()) {
+            started = false
+            continue
+        }
+        val sp = worldToScreen(pt.x, pt.y, size, vp)
+        if (!started) {
+            path.moveTo(sp.x, sp.y)
+            started = true
+        } else {
+            path.lineTo(sp.x, sp.y)
+        }
+    }
+    if (started) {
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(
+                width = strokeWidth,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+                pathEffect = pathEffect
+            )
+        )
+    }
+}
+
+private data class ProjectedQuad(
+    val p0: Offset,
+    val p1: Offset,
+    val p2: Offset,
+    val p3: Offset,
+    val depth: Float,
+    val zNorm: Float
+)
+
+private fun lerpColor(a: Color, b: Color, t: Float): Color {
+    val c = t.coerceIn(0f, 1f)
+    return Color(
+        red = a.red + (b.red - a.red) * c,
+        green = a.green + (b.green - a.green) * c,
+        blue = a.blue + (b.blue - a.blue) * c,
+        alpha = a.alpha + (b.alpha - a.alpha) * c
+    )
+}
+
+private fun DrawScope.draw3dScene(
+    state: GraphUiState,
+    textMeasurer: TextMeasurer,
+    axisColor: Color,
+    labelColor: Color,
+    lowColor: Color,
+    midColor: Color,
+    highColor: Color
+) {
+    val res = state.eval3dResult
+    val cx = size.width / 2f
+    val cy = size.height / 2f
+    val scale = min(size.width, size.height) * 0.34f * state.zoom3d
+
+    val cosY = cos(state.yawRad)
+    val sinY = sin(state.yawRad)
+    val cosP = cos(state.pitchRad)
+    val sinP = sin(state.pitchRad)
+
+    fun project(nx: Float, ny: Float, nz: Float): Triple<Float, Float, Float> {
+        val rx = nx * cosY - ny * sinY
+        val ry = nx * sinY + ny * cosY
+        val y2 = ry * cosP - nz * sinP
+        val z2 = ry * sinP + nz * cosP
+        val persp = 3.2f / (3.2f - z2 * 0.65f)
+        return Triple(cx + rx * scale * persp, cy - y2 * scale * persp, z2)
+    }
+
+    // Draw 3D reference axes
+    val origin = project(0f, 0f, 0f)
+    val xEnd = project(1.2f, 0f, 0f)
+    val yEnd = project(0f, 1.2f, 0f)
+    val zEnd = project(0f, 0f, 1.2f)
+    val labelStyle = TextStyle(color = labelColor, fontSize = 11.sp)
+
+    drawLine(axisColor.copy(alpha = 0.55f), Offset(origin.first, origin.second), Offset(xEnd.first, xEnd.second), 2f)
+    drawLine(axisColor.copy(alpha = 0.55f), Offset(origin.first, origin.second), Offset(yEnd.first, yEnd.second), 2f)
+    drawLine(axisColor.copy(alpha = 0.55f), Offset(origin.first, origin.second), Offset(zEnd.first, zEnd.second), 2f)
+    drawText(textMeasurer.measure("X", labelStyle), topLeft = Offset(xEnd.first, xEnd.second))
+    drawText(textMeasurer.measure("Y", labelStyle), topLeft = Offset(yEnd.first, yEnd.second))
+    drawText(textMeasurer.measure("Z", labelStyle), topLeft = Offset(zEnd.first, zEnd.second))
+
+    if (res == null || !res.ok || res.points.size < 2 || res.points[0].size < 2) return
+
+    val ny = res.points.size
+    val nx = res.points[0].size
+    val zSpan = (res.zMax - res.zMin).takeIf { it.isFinite() && it > 1e-9 } ?: 1.0
+    val zMid = 0.5 * (res.zMax + res.zMin)
+
+    fun normPt(pt: Point3D): Triple<Float, Float, Float>? {
+        if (!pt.z.isFinite()) return null
+        val px = (pt.x / 3.0).toFloat()
+        val py = (pt.y / 3.0).toFloat()
+        val pz = (((pt.z - zMid) / (0.5 * zSpan)).coerceIn(-1.4, 1.4)).toFloat()
+        return Triple(px, py, pz)
+    }
+
+    val quads = ArrayList<ProjectedQuad>((ny - 1) * (nx - 1))
+    for (j in 0 until ny - 1) {
+        val row0 = res.points[j]
+        val row1 = res.points[j + 1]
+        if (row0.size < nx || row1.size < nx) continue
+        for (i in 0 until nx - 1) {
+            val a = row0[i]
+            val b = row0[i + 1]
+            val c = row1[i + 1]
+            val d = row1[i]
+            val na = normPt(a) ?: continue
+            val nb = normPt(b) ?: continue
+            val nc = normPt(c) ?: continue
+            val nd = normPt(d) ?: continue
+
+            val pa = project(na.first, na.second, na.third)
+            val pb = project(nb.first, nb.second, nb.third)
+            val pc = project(nc.first, nc.second, nc.third)
+            val pd = project(nd.first, nd.second, nd.third)
+
+            val avgDepth = (pa.third + pb.third + pc.third + pd.third) * 0.25f
+            val avgZ = ((a.z + b.z + c.z + d.z) * 0.25 - res.zMin) / zSpan
+            quads.add(
+                ProjectedQuad(
+                    p0 = Offset(pa.first, pa.second),
+                    p1 = Offset(pb.first, pb.second),
+                    p2 = Offset(pc.first, pc.second),
+                    p3 = Offset(pd.first, pd.second),
+                    depth = avgDepth,
+                    zNorm = avgZ.toFloat().coerceIn(0f, 1f)
+                )
+            )
+        }
+    }
+
+    quads.sortBy { it.depth }
+    val wireColor = Color.Black.copy(alpha = 0.26f)
+    for (q in quads) {
+        val path = Path().apply {
+            moveTo(q.p0.x, q.p0.y)
+            lineTo(q.p1.x, q.p1.y)
+            lineTo(q.p2.x, q.p2.y)
+            lineTo(q.p3.x, q.p3.y)
+            close()
+        }
+        val fill = if (q.zNorm < 0.5f) {
+            lerpColor(lowColor, midColor, q.zNorm * 2f)
+        } else {
+            lerpColor(midColor, highColor, (q.zNorm - 0.5f) * 2f)
+        }
+        drawPath(path, color = fill.copy(alpha = 0.88f))
+        drawPath(path, color = wireColor, style = Stroke(width = 1f))
+    }
+}
+
+private fun DrawScope.drawBodeScene(
+    bode: BodeData?,
+    textMeasurer: TextMeasurer,
+    gridColor: Color,
+    axisColor: Color,
+    labelColor: Color,
+    magColor: Color,
+    phaseColor: Color
+) {
+    val padL = 52.dp.toPx()
+    val padR = 16.dp.toPx()
+    val padT = 18.dp.toPx()
+    val padB = 26.dp.toPx()
+    val gap = 22.dp.toPx()
+
+    val plotW = (size.width - padL - padR).coerceAtLeast(40f)
+    val totalH = (size.height - padT - padB - gap).coerceAtLeast(80f)
+    val magTop = padT
+    val magH = totalH * 0.5f
+    val phTop = padT + magH + gap
+    val phH = totalH * 0.5f
+
+    val labelStyle = TextStyle(color = labelColor, fontSize = 10.sp)
+
+    // Log frequency bounds 10^-2 to 10^3
+    val freqs = bode?.freq.orEmpty()
+    val logMin = if (freqs.isNotEmpty() && freqs.first() > 0.0) log10(freqs.first()) else -2.0
+    val logMax = if (freqs.isNotEmpty() && freqs.last() > 0.0) log10(freqs.last()) else 3.0
+    val logSpan = (logMax - logMin).coerceAtLeast(1.0)
+
+    // Magnitude range
+    val mags = bode?.magDb?.filter { it.isFinite() }.orEmpty()
+    val magMin = (mags.minOrNull() ?: -60.0).coerceAtMost(-20.0) - 5.0
+    val magMax = (mags.maxOrNull() ?: 20.0).coerceAtLeast(10.0) + 5.0
+    val magSpan = (magMax - magMin).coerceAtLeast(10.0)
+
+    // Phase range
+    val phases = bode?.phaseDeg?.filter { it.isFinite() }.orEmpty()
+    val phMin = (phases.minOrNull() ?: -180.0).coerceAtMost(-180.0) - 10.0
+    val phMax = (phases.maxOrNull() ?: 0.0).coerceAtLeast(0.0) + 10.0
+    val phSpan = (phMax - phMin).coerceAtLeast(30.0)
+
+    // Draw log decade vertical lines
+    val decStart = ceil(logMin).toInt()
+    val decEnd = floor(logMax).toInt()
+    for (d in decStart..decEnd) {
+        val sx = padL + ((d - logMin) / logSpan * plotW).toFloat()
+        drawLine(gridColor, Offset(sx, magTop), Offset(sx, magTop + magH), 1.2f)
+        drawLine(gridColor, Offset(sx, phTop), Offset(sx, phTop + phH), 1.2f)
+        val lbl = textMeasurer.measure("10^$d", labelStyle)
+        drawText(lbl, topLeft = Offset(sx - lbl.size.width / 2f, phTop + phH + 4f))
+    }
+
+    // Plot frames
+    drawRect(axisColor.copy(alpha = 0.45f), Offset(padL, magTop), androidx.compose.ui.geometry.Size(plotW, magH), style = Stroke(1.4f))
+    drawRect(axisColor.copy(alpha = 0.45f), Offset(padL, phTop), androidx.compose.ui.geometry.Size(plotW, phH), style = Stroke(1.4f))
+
+    // 0 dB line
+    if (0.0 in magMin..magMax) {
+        val y0 = magTop + ((magMax - 0.0) / magSpan * magH).toFloat()
+        drawLine(axisColor.copy(alpha = 0.4f), Offset(padL, y0), Offset(padL + plotW, y0), 1.2f)
+    }
+    // -180 deg line
+    if (-180.0 in phMin..phMax) {
+        val y180 = phTop + ((phMax - (-180.0)) / phSpan * phH).toFloat()
+        drawLine(axisColor.copy(alpha = 0.4f), Offset(padL, y180), Offset(padL + plotW, y180), 1.2f)
+    }
+
+    drawText(
+        textMeasurer.measure("Mag (dB)", labelStyle),
+        topLeft = Offset(padL + 8.dp.toPx(), magTop + 4.dp.toPx())
+    )
+    drawText(textMeasurer.measure(fmtCompact(magMax), labelStyle), topLeft = Offset(6f, magTop))
+    drawText(
+        textMeasurer.measure(fmtCompact(magMin), labelStyle),
+        topLeft = Offset(6f, magTop + magH - 14.dp.toPx())
+    )
+
+    drawText(
+        textMeasurer.measure("Phase (°)", labelStyle),
+        topLeft = Offset(padL + 8.dp.toPx(), phTop + 4.dp.toPx())
+    )
+    drawText(textMeasurer.measure(fmtCompact(phMax), labelStyle), topLeft = Offset(6f, phTop))
+    drawText(
+        textMeasurer.measure(fmtCompact(phMin), labelStyle),
+        topLeft = Offset(6f, phTop + phH - 14.dp.toPx())
+    )
+
+    if (bode == null || freqs.size < 2) return
+
+    // Magnitude curve
+    val magPath = Path()
+    var magStarted = false
+    for (i in freqs.indices) {
+        val w = freqs[i]
+        val m = bode.magDb.getOrNull(i) ?: continue
+        if (w <= 0.0 || !m.isFinite()) {
+            magStarted = false
+            continue
+        }
+        val sx = padL + ((log10(w) - logMin) / logSpan * plotW).toFloat()
+        val sy = magTop + ((magMax - m) / magSpan * magH).toFloat()
+        if (!magStarted) {
+            magPath.moveTo(sx, sy)
+            magStarted = true
+        } else {
+            magPath.lineTo(sx, sy)
+        }
+    }
+    if (magStarted) {
+        drawPath(magPath, color = magColor, style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
+    }
+
+    // Phase curve
+    val phPath = Path()
+    var phStarted = false
+    for (i in freqs.indices) {
+        val w = freqs[i]
+        val p = bode.phaseDeg.getOrNull(i) ?: continue
+        if (w <= 0.0 || !p.isFinite()) {
+            phStarted = false
+            continue
+        }
+        val sx = padL + ((log10(w) - logMin) / logSpan * plotW).toFloat()
+        val sy = phTop + ((phMax - p) / phSpan * phH).toFloat()
+        if (!phStarted) {
+            phPath.moveTo(sx, sy)
+            phStarted = true
+        } else {
+            phPath.lineTo(sx, sy)
+        }
+    }
+    if (phStarted) {
+        drawPath(phPath, color = phaseColor, style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
+    }
+}
+
+private fun DrawScope.drawNyquistScene(
+    nyquist: NyquistData?,
+    textMeasurer: TextMeasurer,
+    gridColor: Color,
+    axisColor: Color,
+    labelColor: Color,
+    curveColor: Color,
+    criticalColor: Color
+) {
+    val pts = nyquist?.points?.filter { it.x.isFinite() && it.y.isFinite() }.orEmpty()
+    val maxCoord = pts.fold(1.5) { acc, pt ->
+        max(acc, max(abs(pt.x), abs(pt.y)))
+    }.coerceIn(1.5, 50.0) * 1.15
+    val vp = GraphViewport(-maxCoord, maxCoord, -maxCoord, maxCoord)
+    drawCartesianGrid(
+        vp = vp,
+        textMeasurer = textMeasurer,
+        gridMajor = gridColor,
+        gridMinor = gridColor.copy(alpha = 0.35f),
+        axisColor = axisColor,
+        labelColor = labelColor
+    )
+
+    // (-1, 0) Nyquist critical point
+    val crit = worldToScreen(-1.0, 0.0, size, vp)
+    val d = 6.dp.toPx()
+    drawLine(criticalColor, Offset(crit.x - d, crit.y - d), Offset(crit.x + d, crit.y + d), strokeWidth = 2.5f)
+    drawLine(criticalColor, Offset(crit.x - d, crit.y + d), Offset(crit.x + d, crit.y - d), strokeWidth = 2.5f)
+    drawText(
+        textMeasurer.measure("(-1,0)", TextStyle(color = criticalColor, fontSize = 10.sp)),
+        topLeft = Offset(crit.x + 6f, crit.y + 4f)
+    )
+
+    if (pts.size >= 2) {
+        drawPolyline(pts, vp, curveColor, strokeWidth = 2.8.dp.toPx(), pathEffect = null)
+        // Mirror conjugate branch in lighter tint
+        val conj = pts.map { Point2D(it.x, -it.y) }
+        drawPolyline(
+            conj,
+            vp,
+            curveColor.copy(alpha = 0.42f),
+            strokeWidth = 2.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+        )
+    }
+}
+
+private fun DrawScope.drawPhaseScene(
+    viewport: GraphViewport,
+    phase: PhaseData?,
+    textMeasurer: TextMeasurer,
+    gridMajor: Color,
+    gridMinor: Color,
+    axisColor: Color,
+    labelColor: Color,
+    vectorColor: Color,
+    trajColor: Color
+) {
+    drawCartesianGrid(
+        vp = viewport,
+        textMeasurer = textMeasurer,
+        gridMajor = gridMajor,
+        gridMinor = gridMinor,
+        axisColor = axisColor,
+        labelColor = labelColor
+    )
+    if (phase == null) return
+
+    // Vector field arrows
+    val arrowLen = min(size.width, size.height) / 28f
+    for (v in phase.vectors) {
+        val mag = hypot(v.vx, v.vy)
+        if (!mag.isFinite() || mag < 1e-12) continue
+        val ux = (v.vx / mag).toFloat()
+        val uy = (-v.vy / mag).toFloat() // y-inverted on screen
+        val p0 = worldToScreen(v.x, v.y, size, viewport)
+        val p1 = Offset(p0.x + ux * arrowLen, p0.y + uy * arrowLen)
+        drawLine(vectorColor, p0, p1, strokeWidth = 1.6f)
+        val ang = atan2(uy, ux)
+        val head = arrowLen * 0.34f
+        val left = Offset(p1.x - head * cos(ang - 0.5f), p1.y - head * sin(ang - 0.5f))
+        val right = Offset(p1.x - head * cos(ang + 0.5f), p1.y - head * sin(ang + 0.5f))
+        drawLine(vectorColor, p1, left, strokeWidth = 1.6f)
+        drawLine(vectorColor, p1, right, strokeWidth = 1.6f)
+    }
+
+    // RK4 trajectories
+    for (traj in phase.trajectories) {
+        drawPolyline(traj, viewport, trajColor, strokeWidth = 2.dp.toPx(), pathEffect = null)
+    }
+}

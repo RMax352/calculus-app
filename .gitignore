@@ -1,0 +1,11 @@
+rust/target/
+ui/node_modules/
+**/__pycache__/
+*.pyc
+*.apk
+local.properties
+.gradle/
+build/
+app/build/
+.cxx/
+app/src/main/jniLibs/

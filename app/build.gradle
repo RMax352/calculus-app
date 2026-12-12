@@ -1,25 +1,80 @@
 plugins {
     id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+    id 'org.jetbrains.kotlin.plugin.compose'
     id 'com.chaquo.python'
 }
+
 android {
     namespace 'com.ahmed.calculus'
-    compileSdk 34
+    compileSdk 35
+
     defaultConfig {
         applicationId "com.ahmed.calculus"
         minSdk 24
         targetSdk 34
-        versionCode 200
-        versionName "1.0.0-m3e"
-        ndk { def a = (project.findProperty("abis") ?: "arm64-v8a").split(","); a.each { abiFilters.add(it) } }
+        versionCode 300
+        versionName '2.0.0-compose-m3e'
+
+        ndk {
+            def a = (project.findProperty("abis") ?: "arm64-v8a").split(",")
+            a.each { abiFilters.add(it) }
+        }
     }
-    packaging { jniLibs { useLegacyPackaging = true } }
-    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
-    buildTypes { release { minifyEnabled false; signingConfig signingConfigs.debug } }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.debug
+        }
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+
+    buildFeatures {
+        compose true
+    }
 }
+
 chaquopy {
     defaultConfig {
         version "3.10"
-        
+        pip {
+            install "sympy==1.12"
+            install "mpmath==1.3.0"
+        }
     }
+}
+
+dependencies {
+    implementation platform('androidx.compose:compose-bom:2025.05.01')
+    implementation 'androidx.compose.ui:ui'
+    implementation 'androidx.compose.ui:ui-graphics'
+    implementation 'androidx.compose.ui:ui-tooling-preview'
+    implementation 'androidx.compose.foundation:foundation'
+    implementation 'androidx.compose.material3:material3:1.4.0-alpha18'
+    implementation 'androidx.compose.material:material-icons-extended'
+    implementation 'androidx.activity:activity-compose:1.10.1'
+    implementation 'androidx.lifecycle:lifecycle-viewmodel-compose:2.8.7'
+    implementation 'androidx.lifecycle:lifecycle-runtime-compose:2.8.7'
+    implementation 'androidx.navigation:navigation-compose:2.8.9'
+    implementation 'androidx.datastore:datastore-preferences:1.1.4'
+    implementation 'ru.noties:jlatexmath-android:0.2.0'
+    implementation 'ru.noties:jlatexmath-android-font-greek:0.2.0'
+
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.json:json:20240303'
 }

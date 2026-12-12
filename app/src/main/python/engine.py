@@ -200,12 +200,12 @@ def _defs_locals():
                     return _apply_def(args, sp.diff(expr, args[0], k), vals)
                 return fn
             d['D%d_%s' % (k, name)] = mkd()
-    if SESSION['angle'] == 'deg' and not getattr(_TL, 'rad', False):
-        k = sp.pi / 180
+    if SESSION['angle'] in ('deg', 'grad') and not getattr(_TL, 'rad', False):
+        k = sp.pi / 180 if SESSION['angle'] == 'deg' else sp.pi / 200
         for nm, f in (('sin', sp.sin), ('cos', sp.cos), ('tan', sp.tan), ('cot', sp.cot), ('sec', sp.sec), ('csc', sp.csc)):
-            d[nm] = (lambda f: (lambda a: f(a * k)))(f)
+            d[nm] = (lambda f, k=k: (lambda a: f(a * k)))(f)
         for nm, f in (('asin', sp.asin), ('arcsin', sp.asin), ('acos', sp.acos), ('arccos', sp.acos), ('atan', sp.atan), ('arctan', sp.atan)):
-            d[nm] = (lambda f: (lambda a: (lambda v: (sp.Integer(round(float(sp.N(v)))) if abs(float(sp.N(v)) - round(float(sp.N(v)))) < 1e-9 else sp.N(v)) if v.has(sp.Float) else v)(f(a) / k)))(f)
+            d[nm] = (lambda f, k=k: (lambda a: (lambda v: (sp.Integer(round(float(sp.N(v)))) if abs(float(sp.N(v)) - round(float(sp.N(v)))) < 1e-9 else sp.N(v)) if v.has(sp.Float) else v)(f(a) / k)))(f)
     if SESSION['ans'] is not None:
         d['Ans'] = SESSION['ans']; d['ans'] = SESSION['ans']
     return d

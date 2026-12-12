@@ -1,0 +1,305 @@
+package com.ahmed.calculus
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Bookmarks
+import androidx.compose.material.icons.rounded.Build
+import androidx.compose.material.icons.rounded.Calculate
+import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.ahmed.calculus.core.history.HistoryRepository
+import com.ahmed.calculus.core.i18n.AppStrings
+import com.ahmed.calculus.core.i18n.Translator
+import com.ahmed.calculus.core.settings.AppSettings
+import com.ahmed.calculus.core.settings.SettingsRepository
+import com.ahmed.calculus.core.sympy.SympyBridge
+import com.ahmed.calculus.ui.screens.calculator.CalculatorScreen
+import com.ahmed.calculus.ui.screens.calculator.CalculatorViewModel
+import com.ahmed.calculus.ui.screens.graph.GraphScreen
+import com.ahmed.calculus.ui.screens.library.LibraryScreen
+import com.ahmed.calculus.ui.screens.settings.SettingsScreen
+import com.ahmed.calculus.ui.screens.tools.ToolsScreen
+import com.ahmed.calculus.ui.theme.CalculusTheme
+import com.ahmed.calculus.ui.theme.LocalCalculusColors
+import kotlinx.coroutines.launch
+
+private object Routes {
+    const val CALCULATOR = "calculator"
+    const val GRAPH = "graph"
+    const val TOOLS = "tools"
+    const val LIBRARY = "library"
+    const val SETTINGS = "settings"
+}
+
+private data class DrawerEntry(
+    val route: String,
+    val label: String,
+    val icon: ImageVector
+)
+
+@Composable
+fun CalculusApp(
+    settings: AppSettings,
+    settingsRepository: SettingsRepository,
+    historyRepository: HistoryRepository,
+    sympyBridge: SympyBridge,
+    translator: Translator
+) {
+    CalculusTheme(settings = settings) {
+        val navController = rememberNavController()
+        val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+        val scope = rememberCoroutineScope()
+        val navBackStackEntry by navController.currentBackStackEntryAsState()
+        val currentRoute = navBackStackEntry?.destination?.route ?: Routes.CALCULATOR
+
+        var pendingGraphExpr by rememberSaveable { mutableStateOf<String?>(null) }
+        var pendingCalcExpr by rememberSaveable { mutableStateOf<String?>(null) }
+
+        val strings = AppStrings.forLanguage(settings.language.code)
+        val sympyReady by sympyBridge.isReady.collectAsState()
+        val calcColors = LocalCalculusColors.current
+
+        val openDrawer: () -> Unit = {
+            scope.launch { drawerState.open() }
+        }
+        val openSettings: () -> Unit = {
+            navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+        }
+
+        val navigateToRoute: (String) -> Unit = { target ->
+            scope.launch { drawerState.close() }
+            if (target != currentRoute) {
+                navController.navigate(target) {
+                    popUpTo(Routes.CALCULATOR) {
+                        saveState = true
+                    }
+                    launchSingleTop = true
+                    restoreState = true
+                }
+            }
+        }
+
+        val drawerEntries = listOf(
+            DrawerEntry(Routes.CALCULATOR, strings.navCalculator, Icons.Rounded.Calculate),
+            DrawerEntry(Routes.GRAPH, strings.navGraph, Icons.AutoMirrored.Rounded.ShowChart),
+            DrawerEntry(Routes.TOOLS, strings.navTools, Icons.Rounded.Build),
+            DrawerEntry(Routes.LIBRARY, strings.navLibrary, Icons.Rounded.Bookmarks),
+            DrawerEntry(Routes.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
+        )
+
+        val calculatorViewModel: CalculatorViewModel = viewModel(
+            factory = CalculatorViewModel.Factory(
+                sympyBridge = sympyBridge,
+                settingsRepository = settingsRepository,
+                historyRepository = historyRepository
+            )
+        )
+
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = currentRoute != Routes.GRAPH,
+            drawerContent = {
+                ModalDrawerSheet(
+                    drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+                    drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            text = strings.appName,
+                            style = MaterialTheme.typography.displaySmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(8.dp)
+                                    .clip(CircleShape)
+                                    .background(
+                                        if (sympyReady) calcColors.sympyReady else calcColors.sympyLoading
+                                    )
+                            )
+                            Text(
+                                text = if (sympyReady) strings.sympyReady else strings.sympyLoading,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                        color = calcColors.subtleBorder
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    for (entry in drawerEntries) {
+                        NavigationDrawerItem(
+                            icon = {
+                                Icon(
+                                    imageVector = entry.icon,
+                                    contentDescription = entry.label
+                                )
+                            },
+                            label = {
+                                Text(
+                                    text = entry.label,
+                                    style = MaterialTheme.typography.titleSmall
+                                )
+                            },
+                            selected = currentRoute == entry.route,
+                            onClick = { navigateToRoute(entry.route) },
+                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Spacer(modifier = Modifier.width(2.dp))
+                        Text(
+                            text = "100% Offline • Rust + SymPy",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        ) {
+            NavHost(
+                navController = navController,
+                startDestination = Routes.CALCULATOR
+            ) {
+                composable(Routes.CALCULATOR) {
+                    CalculatorScreen(
+                        viewModel = calculatorViewModel,
+                        settings = settings,
+                        pendingExpression = pendingCalcExpr,
+                        onConsumePendingExpression = { pendingCalcExpr = null },
+                        onOpenDrawer = openDrawer,
+                        onOpenSettings = openSettings,
+                        onPlotInGraph = { expr ->
+                            pendingGraphExpr = expr
+                            navController.navigate(Routes.GRAPH) { launchSingleTop = true }
+                        }
+                    )
+                }
+
+                composable(Routes.GRAPH) {
+                    GraphScreen(
+                        initialExpression = pendingGraphExpr,
+                        onConsumeInitialExpression = { pendingGraphExpr = null },
+                        settings = settings,
+                        onOpenDrawer = openDrawer,
+                        onOpenSettings = openSettings
+                    )
+                }
+
+                composable(Routes.TOOLS) {
+                    ToolsScreen(
+                        settings = settings,
+                        sympyBridge = sympyBridge,
+                        translator = translator,
+                        onOpenDrawer = openDrawer,
+                        onOpenSettings = openSettings,
+                        onPlotInGraph = { expr ->
+                            pendingGraphExpr = expr
+                            navController.navigate(Routes.GRAPH) { launchSingleTop = true }
+                        },
+                        onOpenInCalculator = { expr ->
+                            pendingCalcExpr = expr
+                            navController.navigate(Routes.CALCULATOR) {
+                                popUpTo(Routes.CALCULATOR) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        }
+                    )
+                }
+
+                composable(Routes.LIBRARY) {
+                    LibraryScreen(
+                        settings = settings,
+                        historyRepository = historyRepository,
+                        onOpenDrawer = openDrawer,
+                        onOpenSettings = openSettings,
+                        onOpenInCalculator = { expr ->
+                            pendingCalcExpr = expr
+                            navController.navigate(Routes.CALCULATOR) {
+                                popUpTo(Routes.CALCULATOR) { inclusive = false }
+                                launchSingleTop = true
+                            }
+                        },
+                        onOpenInGraph = { expr ->
+                            pendingGraphExpr = expr
+                            navController.navigate(Routes.GRAPH) { launchSingleTop = true }
+                        }
+                    )
+                }
+
+                composable(Routes.SETTINGS) {
+                    SettingsScreen(
+                        settings = settings,
+                        settingsRepository = settingsRepository,
+                        sympyBridge = sympyBridge,
+                        onBack = { navController.popBackStack() },
+                        onOpenDrawer = openDrawer
+                    )
+                }
+            }
+        }
+    }
+}
