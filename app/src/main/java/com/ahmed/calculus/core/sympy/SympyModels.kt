@@ -17,7 +17,13 @@ data class SympyStep(
     val whyEn: String = "",
     val how: List<String> = emptyList(),
     val howEn: List<String> = emptyList(),
-    val segs: List<StepSegment> = emptyList()
+    val segs: List<StepSegment> = emptyList(),
+    val formulaLatex: String = "",
+    val substitutionLatex: String = "",
+    val stepLatex: String = "",
+    val laymanText: String = "",
+    val laymanPt: String = "",
+    val laymanEn: String = ""
 )
 
 data class SympySection(
@@ -64,7 +70,12 @@ data class SympyResult(
     val level: Int = 0,
     val practice: Boolean = false,
     val correct: Boolean = false,
-    val expected: String = ""
+    val expected: String = "",
+    val problemLatex: String = "",
+    val verificationLatex: String = "",
+    val verificationText: String = "",
+    val verificationPt: String = "",
+    val verificationEn: String = ""
 ) {
     companion object {
         fun fromJson(json: String): SympyResult {
@@ -103,7 +114,13 @@ data class SympyResult(
                                 whyEn = item.optString("whyEn", ""),
                                 how = how,
                                 howEn = howEn,
-                                segs = segs
+                                segs = segs,
+                                formulaLatex = item.optString("formulaLatex", ""),
+                                substitutionLatex = item.optString("substitutionLatex", ""),
+                                stepLatex = item.optString("stepLatex", ""),
+                                laymanText = item.optString("laymanText", ""),
+                                laymanPt = item.optString("laymanPt", ""),
+                                laymanEn = item.optString("laymanEn", "")
                             )
                         )
                     } else if (item != null) {
@@ -187,7 +204,12 @@ data class SympyResult(
                 level = obj.optInt("level", 0),
                 practice = obj.optBoolean("practice", false),
                 correct = obj.optBoolean("correct", false),
-                expected = obj.optString("expected", "")
+                expected = obj.optString("expected", ""),
+                problemLatex = obj.optString("problemLatex", ""),
+                verificationLatex = obj.optString("verificationLatex", ""),
+                verificationText = obj.optString("verificationText", ""),
+                verificationPt = obj.optString("verificationPt", ""),
+                verificationEn = obj.optString("verificationEn", "")
             )
         }
     }

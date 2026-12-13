@@ -8,21 +8,22 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
@@ -48,12 +49,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.window.PopupProperties
 import com.ahmed.calculus.core.expr.ConstKind
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
@@ -66,6 +71,44 @@ private enum class KeyRole {
     OPERATOR,
     CLEAR,
     EQUAL
+}
+
+private enum class CalcDrawerTab(val label: String) {
+    ALGEBRA("Álgebra"),
+    TRIG("Trig"),
+    CALCULUS("Cálculo")
+}
+
+private enum class GraphDrawerTab(val label: String) {
+    FUNCTIONS("Funções"),
+    TRIG_CONST("Trig & Const")
+}
+
+private data class KeyVariant(
+    val label: String,
+    val tokens: List<MathKeyToken>
+)
+
+private sealed interface DrawerKeySpec {
+    data class Action(
+        val label: String,
+        val tokens: List<MathKeyToken>,
+        val variants: List<KeyVariant> = emptyList(),
+        val accent: Boolean = false
+    ) : DrawerKeySpec
+
+    data class Toggle(
+        val label: String,
+        val active: Boolean,
+        val onToggle: () -> Unit
+    ) : DrawerKeySpec
+}
+
+private fun trigFuncName(base: String, inv: Boolean, hyp: Boolean): String = when {
+    inv && hyp -> "a${base}h"    // asinh, acosh, atanh
+    inv -> "a$base"              // asin, acos, atan
+    hyp -> "${base}h"            // sinh, cosh, tanh
+    else -> base                 // sin, cos, tan
 }
 
 @Composable
@@ -83,14 +126,20 @@ fun MathKeypad(
     onSubmit: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    var activeCalcTab by rememberSaveable { mutableStateOf(CalcDrawerTab.ALGEBRA) }
+    var activeGraphTab by rememberSaveable { mutableStateOf(GraphDrawerTab.FUNCTIONS) }
+    var drawerExpanded by rememberSaveable { mutableStateOf(true) }
     var invActive by rememberSaveable { mutableStateOf(false) }
-    var stripExpanded by rememberSaveable { mutableStateOf(false) }
+    var hypActive by rememberSaveable { mutableStateOf(false) }
 
-    val rowSpacing = if (keyShapeStyle == KeyShapeStyle.COMPACT) 6.dp else 8.dp
+    val hasDrawerMode = showCalculusStrip || showGraphKeys
+    val isDrawerOpen = hasDrawerMode && drawerExpanded
+
+    val rowSpacing = if (keyShapeStyle == KeyShapeStyle.COMPACT) 5.dp else 6.dp
     val colSpacing = if (keyShapeStyle == KeyShapeStyle.COMPACT) 6.dp else 8.dp
     val keyHeight = when (keyShapeStyle) {
-        KeyShapeStyle.COMPACT -> 46.dp
-        KeyShapeStyle.GEOMETRIC, KeyShapeStyle.ROUNDED -> 54.dp
+        KeyShapeStyle.COMPACT -> 43.dp
+        KeyShapeStyle.GEOMETRIC, KeyShapeStyle.ROUNDED -> if (isDrawerOpen) 48.dp else 54.dp
     }
 
     fun emitHaptic(strong: Boolean = false) {
@@ -105,188 +154,110 @@ fun MathKeypad(
         onInsertToken(token)
     }
 
+    fun sendTokens(tokens: List<MathKeyToken>, strong: Boolean = false) {
+        emitHaptic(strong)
+        tokens.forEach(onInsertToken)
+    }
+
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(rowSpacing)
     ) {
         if (showCalculusStrip) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StripChip(
-                        label = "INV",
-                        selected = invActive,
-                        onClick = {
-                            emitHaptic(false)
-                            invActive = !invActive
-                        }
-                    )
-                    StripChip(
-                        label = if (invActive) "asin" else "sin",
-                        onClick = { sendToken(MathKeyToken.Function(if (invActive) "asin" else "sin")) }
-                    )
-                    StripChip(
-                        label = if (invActive) "acos" else "cos",
-                        onClick = { sendToken(MathKeyToken.Function(if (invActive) "acos" else "cos")) }
-                    )
-                    StripChip(
-                        label = if (invActive) "atan" else "tan",
-                        onClick = { sendToken(MathKeyToken.Function(if (invActive) "atan" else "tan")) }
-                    )
-                    StripChip(
-                        label = "ln",
-                        onClick = { sendToken(MathKeyToken.Function("ln")) }
-                    )
-                    StripChip(
-                        label = "√",
-                        onClick = { sendToken(MathKeyToken.Sqrt(false)) }
-                    )
-                    StripChip(
-                        label = "xʸ",
-                        onClick = { sendToken(MathKeyToken.Power) }
-                    )
-                    StripChip(
-                        label = "π",
-                        onClick = { sendToken(MathKeyToken.Constant(ConstKind.PI)) }
-                    )
-                    StripChip(
-                        label = "x",
-                        onClick = { sendToken(MathKeyToken.Variable("x")) }
-                    )
-                    StripChip(
-                        label = "d/dx",
-                        onClick = { sendToken(MathKeyToken.Derivative("x")) }
-                    )
-                    StripChip(
-                        label = "∫",
-                        onClick = { sendToken(MathKeyToken.Integral(definite = false, variable = "x")) }
-                    )
-                    StripIconChip(
-                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-                        contentDescription = "Left",
-                        onClick = { sendToken(MathKeyToken.MoveLeft) }
-                    )
-                    StripIconChip(
-                        icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-                        contentDescription = "Right",
-                        onClick = { sendToken(MathKeyToken.MoveRight) }
-                    )
-                    StripIconChip(
-                        icon = if (stripExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = if (stripExpanded) "Collapse" else "Expand",
-                        selected = stripExpanded,
-                        onClick = {
-                            emitHaptic(false)
-                            stripExpanded = !stripExpanded
-                        }
-                    )
+            val tabLabels = remember { CalcDrawerTab.entries.map { it.label } }
+            LayerControlBar(
+                tabs = tabLabels,
+                selectedIndex = activeCalcTab.ordinal,
+                drawerExpanded = drawerExpanded,
+                onSelectTab = { idx ->
+                    emitHaptic(false)
+                    activeCalcTab = CalcDrawerTab.entries[idx]
+                    if (!drawerExpanded) drawerExpanded = true
+                },
+                onMoveLeft = { sendToken(MathKeyToken.MoveLeft) },
+                onMoveUp = {
+                    emitHaptic(true)
+                    onInsertToken(MathKeyToken.MoveUp)
+                },
+                onMoveRight = { sendToken(MathKeyToken.MoveRight) },
+                onMoveDown = {
+                    emitHaptic(true)
+                    onInsertToken(MathKeyToken.MoveDown)
+                },
+                onToggleDrawer = {
+                    emitHaptic(false)
+                    drawerExpanded = !drawerExpanded
                 }
+            )
 
-                AnimatedVisibility(
-                    visible = stripExpanded,
-                    enter = expandVertically() + fadeIn(),
-                    exit = shrinkVertically() + fadeOut()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        StripChip(
-                            label = "a/b",
-                            onClick = { sendToken(MathKeyToken.Fraction) }
-                        )
-                        StripChip(
-                            label = "log",
-                            onClick = { sendToken(MathKeyToken.Function("log")) }
-                        )
-                        StripChip(
-                            label = "e",
-                            onClick = { sendToken(MathKeyToken.Constant(ConstKind.E)) }
-                        )
-                        StripChip(
-                            label = "!",
-                            onClick = { sendToken(MathKeyToken.Operator(OpKind.FACT)) }
-                        )
-                        StripChip(
-                            label = "sinh",
-                            onClick = { sendToken(MathKeyToken.Function("sinh")) }
-                        )
-                        StripChip(
-                            label = "cosh",
-                            onClick = { sendToken(MathKeyToken.Function("cosh")) }
-                        )
-                        StripChip(
-                            label = "tanh",
-                            onClick = { sendToken(MathKeyToken.Function("tanh")) }
-                        )
-                        StripChip(
-                            label = "∫ₐᵇ",
-                            onClick = { sendToken(MathKeyToken.Integral(definite = true, variable = "x")) }
-                        )
-                        StripChip(
-                            label = "lim",
-                            onClick = { sendToken(MathKeyToken.Limit("x")) }
-                        )
-                        StripChip(
-                            label = "∑",
-                            onClick = { sendToken(MathKeyToken.Sum("n")) }
-                        )
-                        StripChip(
-                            label = "∞",
-                            onClick = { sendToken(MathKeyToken.Constant(ConstKind.INF)) }
-                        )
-                        StripChip(
-                            label = "Ans",
-                            onClick = { sendToken(MathKeyToken.Constant(ConstKind.ANS)) }
-                        )
-                        StripIconChip(
-                            icon = Icons.Rounded.KeyboardArrowUp,
-                            contentDescription = "Up",
-                            onClick = { sendToken(MathKeyToken.MoveUp) }
-                        )
-                        StripIconChip(
-                            icon = Icons.Rounded.KeyboardArrowDown,
-                            contentDescription = "Down",
-                            onClick = { sendToken(MathKeyToken.MoveDown) }
-                        )
-                    }
-                }
-            }
-        }
-
-        if (showGraphKeys) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+            AnimatedVisibility(
+                visible = drawerExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
             ) {
-                StripChip(label = "x", onClick = { sendToken(MathKeyToken.Variable("x")) })
-                StripChip(label = "y", onClick = { sendToken(MathKeyToken.Variable("y")) })
-                StripChip(label = "t", onClick = { sendToken(MathKeyToken.Variable("t")) })
-                StripChip(label = "θ", onClick = { sendToken(MathKeyToken.Variable("theta")) })
-                StripChip(label = ",", onClick = { sendToken(MathKeyToken.Operator(OpKind.COMMA)) })
-                StripChip(label = "=", onClick = { sendToken(MathKeyToken.Operator(OpKind.EQ)) })
-                StripChip(label = "(", onClick = { sendToken(MathKeyToken.Paren(true)) })
-                StripChip(label = ")", onClick = { sendToken(MathKeyToken.Paren(false)) })
-                StripChip(label = "xʸ", onClick = { sendToken(MathKeyToken.Power) })
-                StripChip(label = "√", onClick = { sendToken(MathKeyToken.Sqrt(false)) })
-                StripChip(label = "sin", onClick = { sendToken(MathKeyToken.Function("sin")) })
-                StripChip(label = "cos", onClick = { sendToken(MathKeyToken.Function("cos")) })
-                StripChip(label = "ln", onClick = { sendToken(MathKeyToken.Function("ln")) })
+                val rows = buildCalculusDrawerRows(
+                    tab = activeCalcTab,
+                    invActive = invActive,
+                    hypActive = hypActive,
+                    onToggleInv = {
+                        emitHaptic(false)
+                        invActive = !invActive
+                    },
+                    onToggleHyp = {
+                        emitHaptic(false)
+                        hypActive = !hypActive
+                    }
+                )
+                ScientificDrawerGrid(
+                    rows = rows,
+                    style = keyShapeStyle,
+                    hapticsEnabled = hapticsEnabled,
+                    onExecuteTokens = { tokens, fromVariant -> sendTokens(tokens, strong = fromVariant) }
+                )
+            }
+        } else if (showGraphKeys) {
+            val tabLabels = remember { GraphDrawerTab.entries.map { it.label } }
+            LayerControlBar(
+                tabs = tabLabels,
+                selectedIndex = activeGraphTab.ordinal,
+                drawerExpanded = drawerExpanded,
+                onSelectTab = { idx ->
+                    emitHaptic(false)
+                    activeGraphTab = GraphDrawerTab.entries[idx]
+                    if (!drawerExpanded) drawerExpanded = true
+                },
+                onMoveLeft = { sendToken(MathKeyToken.MoveLeft) },
+                onMoveUp = {
+                    emitHaptic(true)
+                    onInsertToken(MathKeyToken.MoveUp)
+                },
+                onMoveRight = { sendToken(MathKeyToken.MoveRight) },
+                onMoveDown = {
+                    emitHaptic(true)
+                    onInsertToken(MathKeyToken.MoveDown)
+                },
+                onToggleDrawer = {
+                    emitHaptic(false)
+                    drawerExpanded = !drawerExpanded
+                }
+            )
+
+            AnimatedVisibility(
+                visible = drawerExpanded,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                val rows = remember(activeGraphTab) { buildGraphDrawerRows(activeGraphTab) }
+                ScientificDrawerGrid(
+                    rows = rows,
+                    style = keyShapeStyle,
+                    hapticsEnabled = hapticsEnabled,
+                    onExecuteTokens = { tokens, fromVariant -> sendTokens(tokens, strong = fromVariant) }
+                )
             }
         }
 
-        // Row 1: AC, (), %, ÷
+        // Row 1: AC, ( ), %, ÷
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(colSpacing)
@@ -498,68 +469,691 @@ fun MathKeypad(
     }
 }
 
+private fun buildCalculusDrawerRows(
+    tab: CalcDrawerTab,
+    invActive: Boolean,
+    hypActive: Boolean,
+    onToggleInv: () -> Unit,
+    onToggleHyp: () -> Unit
+): List<List<DrawerKeySpec>> = when (tab) {
+    CalcDrawerTab.ALGEBRA -> listOf(
+        listOf(
+            DrawerKeySpec.Action(
+                label = "x",
+                tokens = listOf(MathKeyToken.Variable("x")),
+                variants = listOf(
+                    KeyVariant("y", listOf(MathKeyToken.Variable("y"))),
+                    KeyVariant("z", listOf(MathKeyToken.Variable("z"))),
+                    KeyVariant("t", listOf(MathKeyToken.Variable("t"))),
+                    KeyVariant("θ", listOf(MathKeyToken.Variable("theta")))
+                )
+            ),
+            DrawerKeySpec.Action(
+                label = "a/b",
+                tokens = listOf(MathKeyToken.Fraction)
+            ),
+            DrawerKeySpec.Action(
+                label = "x²",
+                tokens = listOf(
+                    MathKeyToken.Power,
+                    MathKeyToken.Digit('2'),
+                    MathKeyToken.MoveRight
+                )
+            ),
+            DrawerKeySpec.Action(
+                label = "xʸ",
+                tokens = listOf(MathKeyToken.Power),
+                variants = listOf(
+                    KeyVariant(
+                        label = "x³",
+                        tokens = listOf(
+                            MathKeyToken.Power,
+                            MathKeyToken.Digit('3'),
+                            MathKeyToken.MoveRight
+                        )
+                    ),
+                    KeyVariant(
+                        label = "eˣ",
+                        tokens = listOf(
+                            MathKeyToken.Constant(ConstKind.E),
+                            MathKeyToken.Power
+                        )
+                    ),
+                    KeyVariant(
+                        label = "10ˣ",
+                        tokens = listOf(
+                            MathKeyToken.Digit('1'),
+                            MathKeyToken.Digit('0'),
+                            MathKeyToken.Power
+                        )
+                    )
+                )
+            ),
+            DrawerKeySpec.Action(
+                label = "√",
+                tokens = listOf(MathKeyToken.Sqrt(withIndex = false)),
+                variants = listOf(
+                    KeyVariant(
+                        label = "∛",
+                        tokens = listOf(
+                            MathKeyToken.Sqrt(withIndex = true),
+                            MathKeyToken.Digit('3'),
+                            MathKeyToken.MoveRight
+                        )
+                    )
+                )
+            )
+        ),
+        listOf(
+            DrawerKeySpec.Action(
+                label = "(",
+                tokens = listOf(MathKeyToken.Paren(open = true))
+            ),
+            DrawerKeySpec.Action(
+                label = ")",
+                tokens = listOf(MathKeyToken.Paren(open = false))
+            ),
+            DrawerKeySpec.Action(
+                label = "π",
+                tokens = listOf(MathKeyToken.Constant(ConstKind.PI))
+            ),
+            DrawerKeySpec.Action(
+                label = "e",
+                tokens = listOf(MathKeyToken.Constant(ConstKind.E))
+            ),
+            DrawerKeySpec.Action(
+                label = "Ans",
+                tokens = listOf(MathKeyToken.Constant(ConstKind.ANS))
+            )
+        )
+    )
+
+    CalcDrawerTab.TRIG -> {
+        val sinFn = trigFuncName("sin", invActive, hypActive)
+        val cosFn = trigFuncName("cos", invActive, hypActive)
+        val tanFn = trigFuncName("tan", invActive, hypActive)
+        listOf(
+            listOf(
+                DrawerKeySpec.Toggle(
+                    label = "INV",
+                    active = invActive,
+                    onToggle = onToggleInv
+                ),
+                DrawerKeySpec.Toggle(
+                    label = "HYP",
+                    active = hypActive,
+                    onToggle = onToggleHyp
+                ),
+                DrawerKeySpec.Action(
+                    label = sinFn,
+                    tokens = listOf(MathKeyToken.Function(sinFn))
+                ),
+                DrawerKeySpec.Action(
+                    label = cosFn,
+                    tokens = listOf(MathKeyToken.Function(cosFn))
+                ),
+                DrawerKeySpec.Action(
+                    label = tanFn,
+                    tokens = listOf(MathKeyToken.Function(tanFn))
+                )
+            ),
+            listOf(
+                DrawerKeySpec.Action(
+                    label = "ln",
+                    tokens = listOf(MathKeyToken.Function("ln"))
+                ),
+                DrawerKeySpec.Action(
+                    label = "log",
+                    tokens = listOf(MathKeyToken.Function("log"))
+                ),
+                DrawerKeySpec.Action(
+                    label = "|x|",
+                    tokens = listOf(MathKeyToken.Function("abs"))
+                ),
+                DrawerKeySpec.Action(
+                    label = "!",
+                    tokens = listOf(MathKeyToken.Operator(OpKind.FACT))
+                ),
+                DrawerKeySpec.Action(
+                    label = ",",
+                    tokens = listOf(MathKeyToken.Operator(OpKind.COMMA))
+                )
+            )
+        )
+    }
+
+    CalcDrawerTab.CALCULUS -> listOf(
+        listOf(
+            DrawerKeySpec.Action(
+                label = "d/dx",
+                tokens = listOf(MathKeyToken.Derivative("x")),
+                accent = true,
+                variants = listOf(
+                    KeyVariant("d/dt", listOf(MathKeyToken.Derivative("t"))),
+                    KeyVariant("d/dy", listOf(MathKeyToken.Derivative("y")))
+                )
+            ),
+            DrawerKeySpec.Action(
+                label = "∫",
+                tokens = listOf(MathKeyToken.Integral(definite = false, variable = "x")),
+                accent = true,
+                variants = listOf(
+                    KeyVariant("∫ₐᵇ", listOf(MathKeyToken.Integral(definite = true, variable = "x")))
+                )
+            ),
+            DrawerKeySpec.Action(
+                label = "∫ₐᵇ",
+                tokens = listOf(MathKeyToken.Integral(definite = true, variable = "x")),
+                accent = true
+            ),
+            DrawerKeySpec.Action(
+                label = "lim",
+                tokens = listOf(MathKeyToken.Limit("x")),
+                accent = true
+            ),
+            DrawerKeySpec.Action(
+                label = "∑",
+                tokens = listOf(MathKeyToken.Sum("n")),
+                accent = true
+            )
+        ),
+        listOf(
+            DrawerKeySpec.Action(
+                label = "y",
+                tokens = listOf(MathKeyToken.Variable("y"))
+            ),
+            DrawerKeySpec.Action(
+                label = "t",
+                tokens = listOf(MathKeyToken.Variable("t"))
+            ),
+            DrawerKeySpec.Action(
+                label = "'",
+                tokens = listOf(MathKeyToken.Operator(OpKind.PRIME))
+            ),
+            DrawerKeySpec.Action(
+                label = "∞",
+                tokens = listOf(MathKeyToken.Constant(ConstKind.INF))
+            ),
+            DrawerKeySpec.Action(
+                label = "=",
+                tokens = listOf(MathKeyToken.Operator(OpKind.EQ))
+            )
+        )
+    )
+}
+
+private fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>> = when (tab) {
+    GraphDrawerTab.FUNCTIONS -> listOf(
+        listOf(
+            DrawerKeySpec.Action(
+                label = "x",
+                tokens = listOf(MathKeyToken.Variable("x")),
+                variants = listOf(
+                    KeyVariant("z", listOf(MathKeyToken.Variable("z"))),
+                    KeyVariant("a", listOf(MathKeyToken.Variable("a"))),
+                    KeyVariant("b", listOf(MathKeyToken.Variable("b")))
+                )
+            ),
+            DrawerKeySpec.Action(
+                label = "y",
+                tokens = listOf(MathKeyToken.Variable("y"))
+            ),
+            DrawerKeySpec.Action(
+                label = "t",
+                tokens = listOf(MathKeyToken.Variable("t"))
+            ),
+            DrawerKeySpec.Action(
+                label = "θ",
+                tokens = listOf(MathKeyToken.Variable("theta"))
+            ),
+            DrawerKeySpec.Action(
+                label = "=",
+                tokens = listOf(MathKeyToken.Operator(OpKind.EQ))
+            )
+        ),
+        listOf(
+            DrawerKeySpec.Action(
+                label = "(",
+                tokens = listOf(MathKeyToken.Paren(open = true))
+            ),
+            DrawerKeySpec.Action(
+                label = ")",
+                tokens = listOf(MathKeyToken.Paren(open = false))
+            ),
+            DrawerKeySpec.Action(
+                label = "xʸ",
+                tokens = listOf(MathKeyToken.Power),
+                variants = listOf(
+                    KeyVariant(
+                        label = "x²",
+                        tokens = listOf(
+                            MathKeyToken.Power,
+                            MathKeyToken.Digit('2'),
+                            MathKeyToken.MoveRight
+                        )
+                    ),
+                    KeyVariant(
+                        label = "x³",
+                        tokens = listOf(
+                            MathKeyToken.Power,
+                            MathKeyToken.Digit('3'),
+                            MathKeyToken.MoveRight
+                        )
+                    ),
+                    KeyVariant(
+                        label = "eˣ",
+                        tokens = listOf(
+                            MathKeyToken.Constant(ConstKind.E),
+                            MathKeyToken.Power
+                        )
+                    )
+                )
+            ),
+            DrawerKeySpec.Action(
+                label = "√",
+                tokens = listOf(MathKeyToken.Sqrt(withIndex = false)),
+                variants = listOf(
+                    KeyVariant(
+                        label = "∛",
+                        tokens = listOf(
+                            MathKeyToken.Sqrt(withIndex = true),
+                            MathKeyToken.Digit('3'),
+                            MathKeyToken.MoveRight
+                        )
+                    )
+                )
+            ),
+            DrawerKeySpec.Action(
+                label = "π",
+                tokens = listOf(MathKeyToken.Constant(ConstKind.PI))
+            )
+        )
+    )
+
+    GraphDrawerTab.TRIG_CONST -> listOf(
+        listOf(
+            DrawerKeySpec.Action(
+                label = "sin",
+                tokens = listOf(MathKeyToken.Function("sin")),
+                variants = listOf(
+                    KeyVariant("asin", listOf(MathKeyToken.Function("asin"))),
+                    KeyVariant("sinh", listOf(MathKeyToken.Function("sinh")))
+                )
+            ),
+            DrawerKeySpec.Action(
+                label = "cos",
+                tokens = listOf(MathKeyToken.Function("cos")),
+                variants = listOf(
+                    KeyVariant("acos", listOf(MathKeyToken.Function("acos"))),
+                    KeyVariant("cosh", listOf(MathKeyToken.Function("cosh")))
+                )
+            ),
+            DrawerKeySpec.Action(
+                label = "tan",
+                tokens = listOf(MathKeyToken.Function("tan")),
+                variants = listOf(
+                    KeyVariant("atan", listOf(MathKeyToken.Function("atan"))),
+                    KeyVariant("tanh", listOf(MathKeyToken.Function("tanh")))
+                )
+            ),
+            DrawerKeySpec.Action(
+                label = "ln",
+                tokens = listOf(MathKeyToken.Function("ln"))
+            ),
+            DrawerKeySpec.Action(
+                label = "log",
+                tokens = listOf(MathKeyToken.Function("log"))
+            )
+        ),
+        listOf(
+            DrawerKeySpec.Action(
+                label = "|x|",
+                tokens = listOf(MathKeyToken.Function("abs"))
+            ),
+            DrawerKeySpec.Action(
+                label = "!",
+                tokens = listOf(MathKeyToken.Operator(OpKind.FACT))
+            ),
+            DrawerKeySpec.Action(
+                label = "e",
+                tokens = listOf(MathKeyToken.Constant(ConstKind.E))
+            ),
+            DrawerKeySpec.Action(
+                label = ",",
+                tokens = listOf(MathKeyToken.Operator(OpKind.COMMA))
+            ),
+            DrawerKeySpec.Action(
+                label = "Ans",
+                tokens = listOf(MathKeyToken.Constant(ConstKind.ANS))
+            )
+        )
+    )
+}
+
 @Composable
-private fun StripChip(
-    label: String,
+private fun LayerControlBar(
+    tabs: List<String>,
+    selectedIndex: Int,
+    drawerExpanded: Boolean,
+    onSelectTab: (Int) -> Unit,
+    onMoveLeft: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveRight: () -> Unit,
+    onMoveDown: () -> Unit,
+    onToggleDrawer: () -> Unit
+) {
+    val colors = MaterialTheme.colorScheme
+    val border = LocalCalculusColors.current.subtleBorder
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(36.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        // Segmented M3E tabs on left
+        Surface(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxHeight(),
+            shape = RoundedCornerShape(18.dp),
+            color = colors.surfaceContainer,
+            border = BorderStroke(1.dp, border)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(2.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                tabs.forEachIndexed { index, label ->
+                    val selected = index == selectedIndex && drawerExpanded
+                    val bg = if (selected) colors.primaryContainer else Color.Transparent
+                    val fg = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
+                    Surface(
+                        onClick = { onSelectTab(index) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        shape = RoundedCornerShape(16.dp),
+                        color = bg,
+                        contentColor = fg
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 12.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Cursor ◀ ▶ + drawer collapse toggle ▾/▴ on right
+        ControlIconPill(
+            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+            contentDescription = "Move cursor left",
+            onClick = onMoveLeft,
+            onLongClick = onMoveUp
+        )
+        ControlIconPill(
+            icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+            contentDescription = "Move cursor right",
+            onClick = onMoveRight,
+            onLongClick = onMoveDown
+        )
+        ControlIconPill(
+            icon = if (drawerExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+            contentDescription = if (drawerExpanded) "Collapse scientific drawer" else "Expand scientific drawer",
+            selected = !drawerExpanded,
+            onClick = onToggleDrawer
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun ControlIconPill(
+    icon: ImageVector,
+    contentDescription: String,
     selected: Boolean = false,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null
 ) {
     val colors = MaterialTheme.colorScheme
     val bg = if (selected) colors.primaryContainer else colors.surfaceContainerHigh
     val fg = if (selected) colors.onPrimaryContainer else colors.onSurface
-    val border = if (selected) colors.primary.copy(alpha = 0.45f) else LocalCalculusColors.current.subtleBorder
+    val shape = RoundedCornerShape(14.dp)
+
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
+        modifier = Modifier
+            .size(width = 36.dp, height = 36.dp)
+            .clip(shape)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            ),
+        shape = shape,
         color = bg,
         contentColor = fg,
-        border = BorderStroke(1.dp, border)
+        border = BorderStroke(1.dp, LocalCalculusColors.current.subtleBorder)
     ) {
-        Box(
-            modifier = Modifier
-                .widthIn(min = 42.dp)
-                .height(36.dp)
-                .padding(horizontal = 10.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                fontSize = 13.5.sp,
-                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                maxLines = 1,
-                overflow = TextOverflow.Clip
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = contentDescription,
+                modifier = Modifier.size(18.dp)
             )
         }
     }
 }
 
 @Composable
-private fun StripIconChip(
-    icon: ImageVector,
-    contentDescription: String,
-    selected: Boolean = false,
-    onClick: () -> Unit
+private fun ScientificDrawerGrid(
+    rows: List<List<DrawerKeySpec>>,
+    style: KeyShapeStyle,
+    hapticsEnabled: Boolean,
+    onExecuteTokens: (tokens: List<MathKeyToken>, fromVariant: Boolean) -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
-    val bg = if (selected) colors.primaryContainer else colors.surfaceContainerHigh
-    val fg = if (selected) colors.onPrimaryContainer else colors.onSurface
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = bg,
-        contentColor = fg,
-        border = BorderStroke(1.dp, LocalCalculusColors.current.subtleBorder)
+    val gap = if (style == KeyShapeStyle.COMPACT) 5.dp else 6.dp
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(gap)
     ) {
-        Box(
+        for (row in rows) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(gap)
+            ) {
+                for (spec in row) {
+                    DrawerKeyButton(
+                        spec = spec,
+                        style = style,
+                        hapticsEnabled = hapticsEnabled,
+                        modifier = Modifier.weight(1f),
+                        onExecuteTokens = onExecuteTokens
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+@Composable
+private fun DrawerKeyButton(
+    spec: DrawerKeySpec,
+    style: KeyShapeStyle,
+    hapticsEnabled: Boolean,
+    modifier: Modifier = Modifier,
+    onExecuteTokens: (tokens: List<MathKeyToken>, fromVariant: Boolean) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val scheme = MaterialTheme.colorScheme
+    val border = LocalCalculusColors.current.subtleBorder
+
+    var showVariantsPopup by remember { mutableStateOf(false) }
+
+    val interactionSource = remember { MutableInteractionSource() }
+    val pressed by interactionSource.collectIsPressedAsState()
+
+    val (restR, pressedR) = when (style) {
+        KeyShapeStyle.COMPACT -> 10.dp to 16.dp
+        KeyShapeStyle.GEOMETRIC -> 13.dp to 20.dp
+        KeyShapeStyle.ROUNDED -> 20.dp to 12.dp
+    }
+    val cornerRadius by animateDpAsState(
+        targetValue = if (pressed || showVariantsPopup) pressedR else restR,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "drawer_key_morph"
+    )
+    val shape = RoundedCornerShape(cornerRadius)
+
+    val label: String
+    val isActiveToggle: Boolean
+    val isAccent: Boolean
+    val variants: List<KeyVariant>
+
+    when (spec) {
+        is DrawerKeySpec.Action -> {
+            label = spec.label
+            isActiveToggle = false
+            isAccent = spec.accent
+            variants = spec.variants
+        }
+        is DrawerKeySpec.Toggle -> {
+            label = spec.label
+            isActiveToggle = spec.active
+            isAccent = false
+            variants = emptyList()
+        }
+    }
+
+    val (bg, fg) = when {
+        isActiveToggle -> scheme.primaryContainer to scheme.onPrimaryContainer
+        isAccent -> scheme.secondaryContainer.copy(alpha = 0.72f) to scheme.onSecondaryContainer
+        else -> scheme.surfaceContainerHigh to scheme.onSurface
+    }
+    val borderColor = if (isActiveToggle) {
+        scheme.primary.copy(alpha = 0.5f)
+    } else {
+        border
+    }
+
+    Box(modifier = modifier) {
+        Surface(
             modifier = Modifier
-                .size(width = 40.dp, height = 36.dp),
-            contentAlignment = Alignment.Center
+                .fillMaxWidth()
+                .height(40.dp)
+                .clip(shape)
+                .combinedClickable(
+                    interactionSource = interactionSource,
+                    indication = androidx.compose.material3.ripple(),
+                    onClick = {
+                        when (spec) {
+                            is DrawerKeySpec.Action -> onExecuteTokens(spec.tokens, false)
+                            is DrawerKeySpec.Toggle -> spec.onToggle()
+                        }
+                    },
+                    onLongClick = if (variants.isNotEmpty()) {
+                        {
+                            if (hapticsEnabled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            }
+                            showVariantsPopup = true
+                        }
+                    } else {
+                        null
+                    }
+                ),
+            shape = shape,
+            color = bg,
+            contentColor = fg,
+            border = BorderStroke(1.dp, borderColor)
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = contentDescription,
-                modifier = Modifier.size(18.dp)
-            )
+            Box(modifier = Modifier.fillMaxSize()) {
+                if (variants.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(top = 5.dp, end = 6.dp)
+                            .size(4.dp)
+                            .clip(CircleShape)
+                            .background(scheme.primary.copy(alpha = 0.78f))
+                    )
+                }
+                Text(
+                    text = label,
+                    modifier = Modifier.align(Alignment.Center),
+                    fontSize = if (label.length >= 4) 13.sp else 14.5.sp,
+                    fontWeight = if (isActiveToggle || isAccent) FontWeight.Bold else FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Clip
+                )
+            }
+        }
+
+        if (showVariantsPopup && variants.isNotEmpty()) {
+            val popupOffsetY = with(density) { (-46).dp.roundToPx() }
+            Popup(
+                alignment = Alignment.TopCenter,
+                offset = IntOffset(0, popupOffsetY),
+                onDismissRequest = { showVariantsPopup = false },
+                properties = PopupProperties(focusable = true)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = scheme.surfaceContainerHighest,
+                    contentColor = scheme.onSurface,
+                    tonalElevation = 6.dp,
+                    shadowElevation = 8.dp,
+                    border = BorderStroke(1.dp, scheme.outlineVariant)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 5.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        for (variant in variants) {
+                            Surface(
+                                onClick = {
+                                    showVariantsPopup = false
+                                    onExecuteTokens(variant.tokens, true)
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = scheme.secondaryContainer,
+                                contentColor = scheme.onSecondaryContainer
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(min = 38.dp)
+                                        .height(34.dp)
+                                        .padding(horizontal = 10.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = variant.label,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -618,10 +1212,10 @@ private fun KeypadButton(
                 Text(
                     text = label,
                     fontSize = when (role) {
-                        KeyRole.DIGIT -> 22.sp
-                        KeyRole.EQUAL -> 26.sp
-                        KeyRole.CLEAR -> 17.sp
-                        KeyRole.OPERATOR -> 21.sp
+                        KeyRole.DIGIT -> 21.sp
+                        KeyRole.EQUAL -> 25.sp
+                        KeyRole.CLEAR -> 16.5.sp
+                        KeyRole.OPERATOR -> 20.sp
                     },
                     fontWeight = if (role == KeyRole.EQUAL || role == KeyRole.CLEAR) {
                         FontWeight.Bold
@@ -676,7 +1270,7 @@ private fun KeypadIconButton(
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                modifier = Modifier.size(22.dp)
+                modifier = Modifier.size(21.dp)
             )
         }
     }

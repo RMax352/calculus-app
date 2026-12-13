@@ -33,6 +33,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Build
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
@@ -77,7 +78,9 @@ fun CalculatorScreen(
     onConsumePendingExpression: () -> Unit,
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
-    onPlotInGraph: (String) -> Unit
+    onPlotInGraph: (String) -> Unit,
+    onOpenGraph: () -> Unit = {},
+    onOpenTools: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val history by viewModel.history.collectAsState(initial = emptyList())
@@ -172,7 +175,30 @@ fun CalculatorScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { viewModel.toggleInlineHistory() }) {
+                IconButton(
+                    onClick = onOpenGraph,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ShowChart,
+                        contentDescription = strings.navGraph,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = onOpenTools,
+                    modifier = Modifier.size(40.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Build,
+                        contentDescription = strings.navTools,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                IconButton(
+                    onClick = { viewModel.toggleInlineHistory() },
+                    modifier = Modifier.size(40.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.History,
                         contentDescription = strings.pullForHistory,
@@ -183,7 +209,10 @@ fun CalculatorScreen(
                         }
                     )
                 }
-                IconButton(onClick = onOpenSettings) {
+                IconButton(
+                    onClick = onOpenSettings,
+                    modifier = Modifier.size(40.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Settings,
                         contentDescription = strings.navSettings

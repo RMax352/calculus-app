@@ -1,0 +1,229 @@
+package com.ahmed.calculus
+
+import com.ahmed.calculus.ui.screens.tools.BeamLoad
+import com.ahmed.calculus.ui.screens.tools.BeamLoadKind
+import com.ahmed.calculus.ui.screens.tools.ForceRow
+import com.ahmed.calculus.ui.screens.tools.KinematicsMode
+import com.ahmed.calculus.ui.screens.tools.MultiBound
+import com.ahmed.calculus.ui.screens.tools.MultiCoord
+import com.ahmed.calculus.ui.screens.tools.SeriesMode
+import com.ahmed.calculus.ui.screens.tools.TangentAreaMode
+import com.ahmed.calculus.ui.screens.tools.ToolCategory
+import com.ahmed.calculus.ui.screens.tools.ToolId
+import com.ahmed.calculus.ui.screens.tools.ToolsCatalog
+import com.ahmed.calculus.ui.screens.tools.ToolsPayloadBuilder
+import com.ahmed.calculus.ui.screens.tools.UnitCategory
+import com.ahmed.calculus.ui.screens.tools.Vector3dOp
+import com.ahmed.calculus.ui.screens.tools.VectorCalcOp
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ToolsCatalogTest {
+
+    private val arabicRegex = Regex("[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF]")
+
+    @Test
+    fun catalogHasExactly15ToolsAcross4Categories() {
+        assertEquals(4, ToolCategory.entries.size)
+        assertEquals(15, ToolId.entries.size)
+        assertEquals(15, ToolsCatalog.allTools.size)
+        assertEquals(ToolId.entries.toSet(), ToolsCatalog.allTools.map { it.id }.toSet())
+
+        val grouped = ToolsCatalog.groupedByCategory(query = "", isPt = true)
+        assertEquals(4, grouped.size)
+
+        val counts = grouped.associate { (cat, list) -> cat to list.size }
+        assertEquals(4, counts[ToolCategory.CALCULUS_ADV])
+        assertEquals(3, counts[ToolCategory.VECTOR_LINEAR])
+        assertEquals(4, counts[ToolCategory.MECH_ENG])
+        assertEquals(4, counts[ToolCategory.COMPLEX_STATS])
+
+        ToolsCatalog.allTools.forEach { tool ->
+            assertTrue("PT title blank for ${tool.id}", tool.titlePt.isNotBlank())
+            assertTrue("EN title blank for ${tool.id}", tool.titleEn.isNotBlank())
+            assertTrue("PT subtitle blank for ${tool.id}", tool.subtitlePt.isNotBlank())
+            assertTrue("EN subtitle blank for ${tool.id}", tool.subtitleEn.isNotBlank())
+            assertFalse("Arabic leaked in ${tool.id}", arabicRegex.containsMatchIn(tool.titlePt + tool.titleEn + tool.subtitlePt + tool.subtitleEn))
+        }
+    }
+
+    @Test
+    fun searchMatchesPtBrEnAndAccentInsensitiveKeywords() {
+        assertEquals(15, ToolsCatalog.search("", isPt = true).size)
+
+        assertTrue(ToolsCatalog.search("viga", isPt = true).any { it.id == ToolId.BEAM })
+        assertTrue(ToolsCatalog.search("beam", isPt = false).any { it.id == ToolId.BEAM })
+        assertTrue(ToolsCatalog.search("estatistica", isPt = true).any { it.id == ToolId.STATS })
+        assertTrue(ToolsCatalog.search("rotacional", isPt = true).any { it.id == ToolId.VECTOR_CALC })
+        assertTrue(ToolsCatalog.search("curl", isPt = false).any { it.id == ToolId.VECTOR_CALC })
+        assertTrue(ToolsCatalog.search("projecao", isPt = true).any { it.id == ToolId.VECTORS_3D })
+        assertTrue(ToolsCatalog.search("laplace", isPt = true).any { it.id == ToolId.ODE_TRANSFORMS })
+        assertTrue(ToolsCatalog.search("fasor", isPt = true).any { it.id == ToolId.COMPLEX_PHASOR })
+        assertTrue(ToolsCatalog.search("mpa", isPt = true).any { it.id == ToolId.UNITS })
+        assertTrue(ToolsCatalog.search("suvat", isPt = true).any { it.id == ToolId.KINEMATICS })
+        assertTrue(ToolsCatalog.search("inflexão", isPt = true).any { it.id == ToolId.FUNC_ANALYZE })
+        assertTrue(ToolsCatalog.search("autovalores", isPt = true).any { it.id == ToolId.MATRIX })
+
+        assertTrue(ToolsCatalog.search("zzzzzz_nonexistent_tool", isPt = true).isEmpty())
+    }
+
+    @Test
+    fun all15DefaultPayloadsAreNonEmptyAndWellFormed() {
+        ToolId.entries.forEach { id ->
+            val p = ToolsCatalog.defaultPayload(id)
+            assertTrue("Empty kind for $id", p.kind.isNotBlank())
+            assertTrue("Empty primary arg 'a' for $id", p.a.isNotBlank())
+        }
+    }
+
+    @Test
+    fun calculusAdvPayloadBuildersMatchApiContracts() {
+        val an = ToolsPayloadBuilder.buildAnalyze("x^3 - 3*x")
+        assertEquals("analyze", an.kind)
+        assertEquals("x^3 - 3*x", an.a)
+
+        val tay = ToolsPayloadBuilder.buildSeries(SeriesMode.TAYLOR, "sin(x)", "0", 5)
+        assertEquals("taylor", tay.kind)
+        assertEquals("sin(x)", tay.a)
+        assertEquals("0", tay.b)
+        assertEquals("5", tay.c)
+
+        val fou = ToolsPayloadBuilder.buildSeries(SeriesMode.FOURIER, "x", "pi", 3)
+        assertEquals("fourier", fou.kind)
+        assertEquals("x", fou.a)
+        assertEquals("pi", fou.b)
+        assertEquals("3", fou.c)
+
+        val tan = ToolsPayloadBuilder.buildTangentOrArea(TangentAreaMode.TANGENT, "x^2 + 1", "2")
+        assertEquals("tangent", tan.kind)
+        assertEquals("x^2 + 1", tan.a)
+        assertEquals("2", tan.b)
+
+        val area = ToolsPayloadBuilder.buildTangentOrArea(TangentAreaMode.AREA, "x", "x^2", "0", "1", false)
+        assertEquals("area", area.kind)
+        assertEquals("x", area.a)
+        assertEquals("x^2", area.b)
+        assertEquals("0", area.c)
+        assertEquals("1", area.d)
+
+        val areaAuto = ToolsPayloadBuilder.buildTangentOrArea(TangentAreaMode.AREA, "4 - x^2", "0", "0", "1", true)
+        assertEquals("", areaAuto.c)
+        assertEquals("", areaAuto.d)
+
+        val bounds = listOf(MultiBound("y", "0", "x"), MultiBound("x", "0", "1"))
+        val multi = ToolsPayloadBuilder.buildMultiIntegral("x*y", MultiCoord.CART, bounds)
+        assertEquals("multi", multi.kind)
+        val obj = JSONObject(multi.b)
+        assertEquals("cart", obj.getString("coord"))
+        assertEquals(2, obj.getJSONArray("spec").length())
+        assertEquals("y", obj.getJSONArray("spec").getJSONArray(0).getString(0))
+
+        val swap = ToolsPayloadBuilder.buildMultiSwap("x*y", bounds)
+        assertEquals("swap", swap.kind)
+        assertEquals(2, JSONArray(swap.b).length())
+    }
+
+    @Test
+    fun vectorAndMatrixPayloadBuildersMatchApiContracts() {
+        val grad = ToolsPayloadBuilder.buildVectorCalc(VectorCalcOp.GRAD, "x^2*y + y*z^2", "", "", "", use3d = true)
+        assertEquals("grad", grad.kind)
+        assertEquals("x,y,z", grad.b)
+
+        val div = ToolsPayloadBuilder.buildVectorCalc(VectorCalcOp.DIV, "", "x^2", "y^2", "z^2", use3d = true)
+        assertEquals("vec", div.kind)
+        assertEquals("x^2, y^2, z^2", div.a)
+        assertEquals("div", div.b)
+        assertEquals("x,y,z", div.c)
+
+        val curl = ToolsPayloadBuilder.buildVectorCalc(VectorCalcOp.CURL, "", "-y", "x", "0", use3d = false)
+        assertEquals("vec", curl.kind)
+        assertEquals("curl", curl.b)
+        assertEquals("x,y,z", curl.c)
+
+        val dot = ToolsPayloadBuilder.buildVectors3d(Vector3dOp.DOT, "1", "2", "3", "4", "-1", "2")
+        assertEquals("vecb", dot.kind)
+        assertEquals("dot", dot.b)
+        assertEquals("1, 2, 3", dot.a)
+        assertEquals("4, -1, 2", dot.c)
+
+        val angle = ToolsPayloadBuilder.buildVectors3d(Vector3dOp.ANGLE, "1", "2", "3", "4", "-1", "2")
+        assertEquals("matrix", angle.kind)
+        assertEquals("angle", angle.b)
+        assertEquals("[[1],[2],[3]]", angle.a)
+        assertEquals("[[4],[-1],[2]]", angle.c)
+
+        val proj = ToolsPayloadBuilder.buildVectors3d(Vector3dOp.PROJ, "1", "2", "3", "4", "-1", "2")
+        assertEquals("matrix", proj.kind)
+        assertEquals("proj", proj.b)
+
+        val solve = ToolsPayloadBuilder.buildMatrix(
+            grid = listOf(listOf("2", "1"), listOf("1", "3")),
+            op = "solve",
+            rhsVector = listOf("5", "7")
+        )
+        assertEquals("matrix", solve.kind)
+        assertEquals("[[2,1],[1,3]]", solve.a)
+        assertEquals("solve", solve.b)
+        assertEquals("[[5],[7]]", solve.c)
+    }
+
+    @Test
+    fun mechEngAndGeneralPayloadBuildersMatchApiContracts() {
+        assertEquals(3, ToolsCatalog.beamPresets.size)
+        val beam = ToolsPayloadBuilder.buildBeam(
+            spanL = "6",
+            loads = listOf(
+                BeamLoad(BeamLoadKind.POINT, "10", "2"),
+                BeamLoad(BeamLoadKind.DISTRIBUTED, "3", "3", "6")
+            )
+        )
+        assertEquals("beam", beam.kind)
+        assertEquals("L=6; P=10@2; w=3@3-6", beam.a)
+
+        val forces = ToolsPayloadBuilder.buildForces(listOf(ForceRow("100", "30"), ForceRow("80", "120")))
+        assertEquals("forces", forces.kind)
+        assertEquals("100 30; 80 120", forces.a)
+
+        val suvat = ToolsPayloadBuilder.buildKinematics(
+            mode = KinematicsMode.SUVAT,
+            s = "", u = "0", v = "", a = "9.81", t = "3",
+            projV0 = "20", projAngle = "30", projH0 = "0", projG = "9.81"
+        )
+        assertEquals("suvat", suvat.kind)
+        assertEquals("u=0; a=9.81; t=3", suvat.a)
+
+        val proj = ToolsPayloadBuilder.buildKinematics(
+            mode = KinematicsMode.PROJECTILE,
+            s = "", u = "", v = "", a = "", t = "",
+            projV0 = "25", projAngle = "45", projH0 = "0", projG = "9.81"
+        )
+        assertEquals("proj", proj.kind)
+        assertEquals("v0=25; angle=45; h0=0; g=9.81", proj.a)
+
+        val uPressure = ToolsPayloadBuilder.buildUnits(UnitCategory.PRESSURE, "10", "MPa", "psi")
+        assertEquals("units", uPressure.kind)
+        assertEquals("10 MPa to psi", uPressure.a)
+
+        val uTorque = ToolsPayloadBuilder.buildUnits(UnitCategory.ENERGY, "", "", "", customExpression = "5 kN * 3 m to N*m")
+        assertEquals("units", uTorque.kind)
+        assertEquals("5 kN * 3 m to N*m", uTorque.a)
+
+        val uTemp = ToolsPayloadBuilder.buildUnits(UnitCategory.TEMP, "100", "C", "F")
+        assertEquals("smart", uTemp.kind)
+        assertEquals("100 C to F", uTemp.a)
+
+        val prac = ToolsPayloadBuilder.buildPracticeGenerate("diff", 2)
+        assertEquals("practice", prac.kind)
+        assertEquals("diff:2", prac.a)
+
+        val chk = ToolsPayloadBuilder.buildPracticeCheck("diff", "x^2", "2*x")
+        assertEquals("check", chk.kind)
+        assertEquals("diff", chk.a)
+        assertEquals("x^2", chk.b)
+        assertEquals("2*x", chk.c)
+    }
+}

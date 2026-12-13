@@ -129,7 +129,7 @@ fun GraphCanvas(
                                 GraphMode.THREE_D -> {
                                     onOrbit3d(pan.x * 0.008f, pan.y * 0.008f, zoom)
                                 }
-                                GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM -> {
+                                GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM -> {
                                     val vp = currentState.viewport
                                     if (abs(zoom - 1f) > 0.001f && centroid != Offset.Unspecified) {
                                         val wx = screenXToWorld(centroid.x, w, vp)
@@ -177,7 +177,7 @@ fun GraphCanvas(
                                         GraphMode.THREE_D -> {
                                             onOrbit3d(pan.x * 0.01f, pan.y * 0.01f, 1f)
                                         }
-                                        GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM -> {
+                                        GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM -> {
                                             val vp = currentState.viewport
                                             val dxW = -pan.x.toDouble() / w * vp.width
                                             val dyW = pan.y.toDouble() / h * vp.height
@@ -201,6 +201,7 @@ fun GraphCanvas(
                     // Drag inertia decay on single-finger release
                     val supportsPanInertia = currentState.mode in setOf(
                         GraphMode.TWO_D,
+                        GraphMode.IMPLICIT,
                         GraphMode.POLAR,
                         GraphMode.PARAM
                     ) || (currentState.mode == GraphMode.BODE && currentState.controlSubMode == ControlSubMode.PHASE)
@@ -233,7 +234,7 @@ fun GraphCanvas(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             when (state.mode) {
-                GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM -> {
+                GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM -> {
                     draw2dScene(
                         state = state,
                         textMeasurer = textMeasurer,

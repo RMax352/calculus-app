@@ -20,6 +20,9 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.math.BigDecimal
+import kotlin.math.abs
+import kotlin.math.floor
 
 class GraphViewModel : ViewModel() {
 
@@ -29,6 +32,9 @@ class GraphViewModel : ViewModel() {
     private val modeCurves = mutableMapOf<GraphMode, List<GraphCurveEntry>>(
         GraphMode.TWO_D to listOf(
             createEntry("sin(x)", colorIndex = 0)
+        ),
+        GraphMode.IMPLICIT to listOf(
+            createEntry("x^2 + y^2 = 9", colorIndex = 0)
         ),
         GraphMode.POLAR to listOf(
             createEntry("2*cos(3*theta)", colorIndex = 0)
@@ -52,6 +58,7 @@ class GraphViewModel : ViewModel() {
 
     private val evalRequests = Channel<Unit>(Channel.CONFLATED)
     private var traceJob: Job? = null
+    private var tableJob: Job? = null
     private var lastAnimNanos: Long = 0L
     private val paramDirection = mutableMapOf<String, Double>()
 
@@ -90,7 +97,7 @@ class GraphViewModel : ViewModel() {
         val snap = _uiState.value
         _uiState.update { it.copy(isEvaluating = true) }
         when (snap.mode) {
-            GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM -> {
+            GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM -> {
                 val specs = snap.curves
                     .filter { it.visible }
                     .mapNotNull { GraphExprHelper.toCurveSpec(it, snap.mode) }
@@ -105,7 +112,7 @@ class GraphViewModel : ViewModel() {
                     xMax = snap.viewport.xMax,
                     yMin = snap.viewport.yMin,
                     yMax = snap.viewport.yMax,
-                    samples = 360
+                    samples = if (snap.mode == GraphMode.IMPLICIT) 560 else 360
                 )
                 val res = withContext(Dispatchers.Default) {
                     RustBridge.eval2d(req)
@@ -184,6 +191,7 @@ class GraphViewModel : ViewModel() {
                 traceMode = false,
                 traceResult = null,
                 keypadVisible = false,
+                showTableSheet = false,
                 playingParam = null
             )
         }
@@ -207,35 +215,42 @@ class GraphViewModel : ViewModel() {
         val cleaned = GraphExprHelper.sanitizeIncomingExpr(rawExpr)
         if (cleaned.isBlank()) return
 
+        val isImplicitEq = cleaned.contains('=') &&
+            GraphExprHelper.containsVarY(cleaned) &&
+            !cleaned.matches(Regex("^\\s*y\\s*=.*", RegexOption.IGNORE_CASE))
+        val targetMode = if (isImplicitEq) GraphMode.IMPLICIT else GraphMode.TWO_D
+
         val cur = _uiState.value
-        if (cur.mode != GraphMode.TWO_D) {
+        if (cur.mode != targetMode) {
             if (cur.mode != GraphMode.BODE) {
                 modeCurves[cur.mode] = cur.curves
             }
         }
-        val existingTwoD = modeCurves[GraphMode.TWO_D].orEmpty()
-        val duplicate = existingTwoD.firstOrNull { it.exprRaw.trim() == cleaned }
+        val existingList = modeCurves[targetMode].orEmpty()
+        val duplicate = existingList.firstOrNull { it.exprRaw.trim() == cleaned }
+        val defaultSeed = if (targetMode == GraphMode.IMPLICIT) "x^2 + y^2 = 9" else "sin(x)"
         val updatedList = if (duplicate != null) {
-            existingTwoD.map { if (it.id == duplicate.id) it.copy(visible = true) else it }
+            existingList.map { if (it.id == duplicate.id) it.copy(visible = true) else it }
         } else {
-            val newEntry = createEntry(cleaned, colorIndex = existingTwoD.size)
-            if (existingTwoD.size == 1 && existingTwoD.first().exprRaw == "sin(x)") {
+            val newEntry = createEntry(cleaned, colorIndex = existingList.size)
+            if (existingList.size == 1 && existingList.first().exprRaw == defaultSeed) {
                 listOf(newEntry)
             } else {
-                existingTwoD + newEntry
+                existingList + newEntry
             }
         }
-        modeCurves[GraphMode.TWO_D] = updatedList
+        modeCurves[targetMode] = updatedList
         val targetId = duplicate?.id ?: updatedList.last().id
         _uiState.update {
             it.copy(
-                mode = GraphMode.TWO_D,
+                mode = targetMode,
                 curves = updatedList,
                 selectedCurveId = targetId,
                 viewport = GraphViewport.Default,
                 traceMode = false,
                 traceResult = null,
-                keypadVisible = false
+                keypadVisible = false,
+                showTableSheet = false
             )
         }
         syncParamsFromState()
@@ -250,6 +265,7 @@ class GraphViewModel : ViewModel() {
         val state = _uiState.value
         val defaultExpr = when (state.mode) {
             GraphMode.TWO_D -> "x^2"
+            GraphMode.IMPLICIT -> "x^2 - y^2 = 1"
             GraphMode.POLAR -> "1+cos(theta)"
             GraphMode.PARAM -> "cos(t)"
             GraphMode.THREE_D -> "cos(x)*sin(y)"
@@ -471,9 +487,313 @@ class GraphViewModel : ViewModel() {
         updateParam(name, nextVal)
     }
 
+    fun applyImplicitPreset(expr: String) {
+        val state = _uiState.value
+        if (state.mode != GraphMode.IMPLICIT) return
+        val targetId = state.selectedCurveId ?: state.curves.firstOrNull()?.id
+        val nextList = if (targetId != null && state.curves.isNotEmpty()) {
+            state.curves.map { c ->
+                if (c.id == targetId) {
+                    c.copy(
+                        exprRaw = expr,
+                        latex = GraphExprHelper.toLatexDisplay(expr),
+                        visible = true
+                    )
+                } else {
+                    c
+                }
+            }
+        } else {
+            listOf(createEntry(expr, colorIndex = 0))
+        }
+        val finalId = targetId ?: nextList.first().id
+        modeCurves[GraphMode.IMPLICIT] = nextList
+        if (state.keypadVisible && state.editingField == GraphEditField.EXPR_X) {
+            editBuffer.setExpression(expr)
+        }
+        _uiState.update {
+            it.copy(
+                curves = nextList,
+                selectedCurveId = finalId,
+                editorLatex = if (it.keypadVisible && it.editingField == GraphEditField.EXPR_X) {
+                    editBuffer.toLatex(showCursor = true)
+                } else {
+                    it.editorLatex
+                },
+                editorPlain = if (it.keypadVisible && it.editingField == GraphEditField.EXPR_X) {
+                    expr
+                } else {
+                    it.editorPlain
+                }
+            )
+        }
+        syncParamsFromState()
+        requestEvaluate()
+    }
+
     // -------------------------------------------------------------------------
-    // Viewport, 3D Orbit & Trace
+    // Table of Values (x | f(x), theta | r(theta), t | x(t) | y(t))
     // -------------------------------------------------------------------------
+
+    fun openTableSheet() {
+        val state = _uiState.value
+        if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) return
+        _uiState.update { it.copy(showTableSheet = true, keypadVisible = false) }
+        evaluateTable()
+    }
+
+    fun closeTableSheet() {
+        _uiState.update { it.copy(showTableSheet = false) }
+    }
+
+    fun updateTableRange(
+        start: String = _uiState.value.tableStart,
+        end: String = _uiState.value.tableEnd,
+        step: String = _uiState.value.tableStep
+    ) {
+        _uiState.update {
+            it.copy(tableStart = start, tableEnd = end, tableStep = step)
+        }
+        evaluateTable()
+    }
+
+    fun evaluateTable() {
+        val state = _uiState.value
+        if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) return
+
+        val paramHeader = when (state.mode) {
+            GraphMode.TWO_D -> "x"
+            GraphMode.POLAR -> "θ"
+            GraphMode.PARAM -> "t"
+            else -> "x"
+        }
+
+        val activeSpecs = state.curves.mapIndexedNotNull { idx, entry ->
+            if (!entry.visible) return@mapIndexedNotNull null
+            val spec = GraphExprHelper.toCurveSpec(entry, state.mode) ?: return@mapIndexedNotNull null
+            if (spec.mode == "implicit") return@mapIndexedNotNull null
+            Triple(idx, entry, spec)
+        }
+
+        val columns = buildList {
+            for ((idx, entry, _) in activeSpecs) {
+                when (state.mode) {
+                    GraphMode.TWO_D -> add(
+                        GraphTableColumn(
+                            curveId = entry.id,
+                            header = "f${idx + 1}(x)",
+                            colorArgb = entry.colorArgb
+                        )
+                    )
+                    GraphMode.POLAR -> add(
+                        GraphTableColumn(
+                            curveId = entry.id,
+                            header = if (activeSpecs.size == 1) "r(θ)" else "r${idx + 1}(θ)",
+                            colorArgb = entry.colorArgb
+                        )
+                    )
+                    GraphMode.PARAM -> {
+                        val suffix = if (activeSpecs.size == 1) "" else "${idx + 1}"
+                        add(
+                            GraphTableColumn(
+                                curveId = entry.id,
+                                header = "x$suffix(t)",
+                                colorArgb = entry.colorArgb
+                            )
+                        )
+                        add(
+                            GraphTableColumn(
+                                curveId = entry.id,
+                                header = "y$suffix(t)",
+                                colorArgb = entry.colorArgb
+                            )
+                        )
+                    }
+                    else -> Unit
+                }
+            }
+        }
+
+        val startVal = GraphExprHelper.parseBoundScalar(state.tableStart)
+        val endVal = GraphExprHelper.parseBoundScalar(state.tableEnd)
+        val stepVal = GraphExprHelper.parseBoundScalar(state.tableStep)
+
+        if (activeSpecs.isEmpty() ||
+            startVal == null || endVal == null || stepVal == null ||
+            !startVal.isFinite() || !endVal.isFinite() || !stepVal.isFinite() ||
+            stepVal <= 1e-9 || endVal < startVal - 1e-12
+        ) {
+            tableJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    tableData = GraphTableData(
+                        paramHeader = paramHeader,
+                        columns = columns,
+                        rows = emptyList(),
+                        cappedAt200 = false
+                    ),
+                    isTableEvaluating = false
+                )
+            }
+            return
+        }
+
+        val rawCount = floor((endVal - startVal) / stepVal + 1e-9).toLong() + 1L
+        val capped = rawCount > 200L
+        val rowCount = rawCount.coerceIn(0L, 200L).toInt()
+        val paramsSnapshot = state.params
+        val modeSnapshot = state.mode
+
+        tableJob?.cancel()
+        _uiState.update { it.copy(isTableEvaluating = true) }
+        tableJob = viewModelScope.launch {
+            val rows = withContext(Dispatchers.Default) {
+                val startBd = BigDecimal.valueOf(startVal)
+                val stepBd = BigDecimal.valueOf(stepVal)
+                List(rowCount) { rowIdx ->
+                    val rawP = startBd.add(stepBd.multiply(BigDecimal.valueOf(rowIdx.toLong()))).toDouble()
+                    val pVal = if (abs(rawP) < 1e-12) 0.0 else rawP
+                    val cells = ArrayList<String>(columns.size)
+                    for ((_, _, spec) in activeSpecs) {
+                        when (modeSnapshot) {
+                            GraphMode.TWO_D -> {
+                                val tr = RustBridge.trace2d(
+                                    Trace2dRequest(
+                                        expr = spec.expr,
+                                        mode = "cart",
+                                        params = paramsSnapshot,
+                                        x = pVal,
+                                        xMin = startVal,
+                                        xMax = endVal.coerceAtLeast(startVal + 1e-6),
+                                        snapPoints = emptyList(),
+                                        snapRadius = 0.0
+                                    )
+                                )
+                                cells.add(
+                                    if (tr.ok && tr.y.isFinite()) GraphExprHelper.formatTableValue(tr.y) else "—"
+                                )
+                            }
+                            GraphMode.POLAR -> {
+                                val evalParams = HashMap(paramsSnapshot).apply {
+                                    put("theta", pVal)
+                                    put("t", pVal)
+                                    put("x", pVal)
+                                }
+                                val sc = RustBridge.evalScalarWithParams(
+                                    expr = spec.expr,
+                                    params = evalParams
+                                )
+                                cells.add(
+                                    if (sc.ok && sc.value != null && sc.value.isFinite()) {
+                                        GraphExprHelper.formatTableValue(sc.value)
+                                    } else {
+                                        "—"
+                                    }
+                                )
+                            }
+                            GraphMode.PARAM -> {
+                                val tr = RustBridge.trace2d(
+                                    Trace2dRequest(
+                                        expr = spec.expr,
+                                        mode = "param",
+                                        exprY = spec.exprY,
+                                        params = paramsSnapshot,
+                                        x = pVal,
+                                        xMin = startVal,
+                                        xMax = endVal.coerceAtLeast(startVal + 1e-6),
+                                        snapPoints = emptyList(),
+                                        snapRadius = 0.0
+                                    )
+                                )
+                                cells.add(
+                                    if (tr.ok && tr.x.isFinite()) GraphExprHelper.formatTableValue(tr.x) else "—"
+                                )
+                                cells.add(
+                                    if (tr.ok && tr.y.isFinite()) GraphExprHelper.formatTableValue(tr.y) else "—"
+                                )
+                            }
+                            else -> Unit
+                        }
+                    }
+                    GraphTableRow(
+                        paramValue = pVal,
+                        paramFormatted = GraphExprHelper.formatTableValue(pVal),
+                        cells = cells
+                    )
+                }
+            }
+            _uiState.update {
+                it.copy(
+                    tableData = GraphTableData(
+                        paramHeader = paramHeader,
+                        columns = columns,
+                        rows = rows,
+                        cappedAt200 = capped
+                    ),
+                    isTableEvaluating = false
+                )
+            }
+        }
+    }
+
+    fun jumpTraceToParam(paramValue: Double) {
+        val state = _uiState.value
+        if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) return
+        val targetCurve = state.curves.firstOrNull { it.id == state.selectedCurveId && it.visible }
+            ?: state.curves.firstOrNull { it.visible }
+            ?: return
+        val spec = GraphExprHelper.toCurveSpec(targetCurve, state.mode) ?: return
+        if (spec.mode == "implicit") return
+
+        _uiState.update {
+            it.copy(showTableSheet = false, traceMode = true)
+        }
+
+        traceJob?.cancel()
+        traceJob = viewModelScope.launch {
+            val res = withContext(Dispatchers.Default) {
+                RustBridge.trace2d(
+                    Trace2dRequest(
+                        expr = spec.expr,
+                        mode = spec.mode,
+                        exprY = spec.exprY,
+                        params = state.params,
+                        x = paramValue,
+                        xMin = state.viewport.xMin,
+                        xMax = state.viewport.xMax,
+                        snapPoints = emptyList(),
+                        snapRadius = 0.0
+                    )
+                )
+            }
+            if (res.ok) {
+                var didPan = false
+                _uiState.update { cur ->
+                    val vp = cur.viewport
+                    val outX = res.x.isFinite() && (res.x < vp.xMin || res.x > vp.xMax)
+                    val outY = res.y.isFinite() && (res.y < vp.yMin || res.y > vp.yMax)
+                    val nextVp = if (outX || outY) {
+                        didPan = true
+                        vp.panByWorld(
+                            dx = if (res.x.isFinite()) res.x - vp.centerX else 0.0,
+                            dy = if (res.y.isFinite()) res.y - vp.centerY else 0.0
+                        )
+                    } else {
+                        vp
+                    }
+                    cur.copy(
+                        viewport = nextVp,
+                        traceMode = true,
+                        traceResult = res,
+                        traceCurveId = targetCurve.id
+                    )
+                }
+                if (didPan) {
+                    requestEvaluate()
+                }
+            }
+        }
+    }
 
     fun zoomAtWorld(worldX: Double, worldY: Double, zoomFactor: Double) {
         _uiState.update { state ->

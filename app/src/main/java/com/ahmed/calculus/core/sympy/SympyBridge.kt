@@ -7,6 +7,7 @@ import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,8 +21,9 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 class SympyBridge(
-    private val translator: Translator
+    private val translatorDeferred: Deferred<Translator>
 ) {
+    constructor(translator: Translator) : this(CompletableDeferred(translator))
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val initStarted = AtomicBoolean(false)
     private val readySignal = CompletableDeferred<Unit>()
@@ -74,13 +76,15 @@ class SympyBridge(
                 val api = apiModule ?: Python.getInstance().getModule("api").also { apiModule = it }
                 api.callAttr("run_limited", kind, a, b, c, d, timeoutSeconds).toString()
             }
+            val translator = translatorDeferred.await()
             val translatedJson = translator.translateSympyJson(rawJson, lang)
             SympyResult.fromJson(translatedJson)
         } catch (t: Throwable) {
             val msg = Translator.sanitizeZeroArabic(t.message ?: "Symbolic evaluation failed")
+            val isPt = lang.trim().lowercase().startsWith("pt")
             SympyResult(
                 ok = false,
-                title = if (translator.isPortuguese(lang)) "Erro" else "Error",
+                title = if (isPt) "Erro" else "Error",
                 result = msg,
                 error = true,
                 errorMessage = msg

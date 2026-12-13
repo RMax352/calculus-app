@@ -235,7 +235,9 @@ fun CalculusApp(
                         onPlotInGraph = { expr ->
                             pendingGraphExpr = expr
                             navController.navigate(Routes.GRAPH) { launchSingleTop = true }
-                        }
+                        },
+                        onOpenGraph = { navigateToRoute(Routes.GRAPH) },
+                        onOpenTools = { navigateToRoute(Routes.TOOLS) }
                     )
                 }
 

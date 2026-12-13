@@ -14,18 +14,39 @@ import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.core.settings.SettingsRepository
 import com.ahmed.calculus.core.sympy.SympyBridge
-import ru.noties.jlatexmath.JLatexMathAndroid
+import com.ahmed.calculus.ui.components.JLatexMathInitializer
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 private class AppRuntime(appContext: Context) {
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     val settingsRepository = SettingsRepository(appContext)
     val historyRepository = HistoryRepository(appContext)
-    val translator: Translator = appContext.assets.open("i18n_pt_en.json").use { stream ->
-        Translator(stream)
+
+    private val _translatorFlow = MutableStateFlow(Translator("{}"))
+    val translatorFlow: StateFlow<Translator> = _translatorFlow.asStateFlow()
+
+    val translatorDeferred: Deferred<Translator> = ioScope.async {
+        val loaded = runCatching {
+            appContext.assets.open("i18n_pt_en.json").use { stream ->
+                Translator(stream)
+            }
+        }.getOrElse { Translator("{}") }
+        _translatorFlow.value = loaded
+        loaded
     }
-    val sympyBridge = SympyBridge(translator)
+
+    val sympyBridge = SympyBridge(translatorDeferred)
 
     init {
-        JLatexMathAndroid.init(appContext)
+        JLatexMathInitializer.initAsync(appContext)
         sympyBridge.startAsync(appContext)
     }
 }
@@ -42,6 +63,7 @@ class MainActivity : ComponentActivity() {
             val settings by runtime.settingsRepository.settings.collectAsState(
                 initial = AppSettings()
             )
+            val translator by runtime.translatorFlow.collectAsState()
 
             LaunchedEffect(settings.keepScreenOn) {
                 if (settings.keepScreenOn) {
@@ -60,7 +82,7 @@ class MainActivity : ComponentActivity() {
                 settingsRepository = runtime.settingsRepository,
                 historyRepository = runtime.historyRepository,
                 sympyBridge = runtime.sympyBridge,
-                translator = runtime.translator
+                translator = translator
             )
         }
     }

@@ -14,6 +14,9 @@ import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -28,18 +31,38 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import ru.noties.jlatexmath.JLatexMathAndroid
 import ru.noties.jlatexmath.JLatexMathDrawable
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
 
-private object JLatexMathInitializer {
-    private val initialized = AtomicBoolean(false)
+object JLatexMathInitializer {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val initStarted = AtomicBoolean(false)
+    private val initLock = Any()
 
-    fun ensureInitialized(context: Context) {
-        if (initialized.compareAndSet(false, true)) {
-            val appContext = context.applicationContext ?: context
-            runCatching { JLatexMathAndroid.init(appContext) }
+    private val _isReady = MutableStateFlow(false)
+    val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
+
+    fun initAsync(appContext: Context) {
+        if (_isReady.value) return
+        if (!initStarted.compareAndSet(false, true)) return
+        val safeContext = appContext.applicationContext ?: appContext
+        scope.launch {
+            synchronized(initLock) {
+                if (!_isReady.value) {
+                    runCatching { JLatexMathAndroid.init(safeContext) }
+                        .onSuccess { _isReady.value = true }
+                        .onFailure { initStarted.set(false) }
+                }
+            }
         }
     }
 }
@@ -68,7 +91,7 @@ private object LatexBitmapCache {
         if (trimmed.isEmpty()) return null
         val sizePxInt = textSizePx.roundToInt().coerceIn(8, 240)
         val key = LatexCacheKey(trimmed, sizePxInt, colorArgb, displayMode)
-        lru.get(key)?.let { return it }
+        synchronized(lru) { lru.get(key) }?.let { return it }
 
         val preparedTex = sanitizeForJLatexMath(trimmed, displayMode)
         return try {
@@ -90,7 +113,7 @@ private object LatexBitmapCache {
             drawable.draw(canvas)
 
             val imageBitmap = bitmap.asImageBitmap()
-            lru.put(key, imageBitmap)
+            synchronized(lru) { lru.put(key, imageBitmap) }
             imageBitmap
         } catch (_: Throwable) {
             null
@@ -141,24 +164,30 @@ fun LatexView(
         return
     }
 
+    val isReady by JLatexMathInitializer.isReady.collectAsState()
     val context = LocalContext.current
     val appContext = context.applicationContext ?: context
-    remember(appContext) {
-        JLatexMathInitializer.ensureInitialized(appContext)
-        true
+    LaunchedEffect(appContext) {
+        if (!isReady) {
+            JLatexMathInitializer.initAsync(appContext)
+        }
     }
 
     val density = LocalDensity.current
     val textSizePx = with(density) { textSizeSp.sp.toPx() }
     val colorArgb = color.toArgb()
 
-    val rendered = remember(tex, textSizePx.roundToInt(), colorArgb, displayMode) {
-        LatexBitmapCache.renderOrNull(
-            tex = tex,
-            textSizePx = textSizePx,
-            colorArgb = colorArgb,
-            displayMode = displayMode
-        )
+    val rendered = if (isReady) {
+        remember(tex, textSizePx.roundToInt(), colorArgb, displayMode) {
+            LatexBitmapCache.renderOrNull(
+                tex = tex,
+                textSizePx = textSizePx,
+                colorArgb = colorArgb,
+                displayMode = displayMode
+            )
+        }
+    } else {
+        null
     }
 
     if (rendered != null) {

@@ -1,5 +1,7 @@
 package com.ahmed.calculus.ui.screens.graph
 
+import android.graphics.Bitmap
+import android.os.Build
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -24,6 +26,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -35,6 +38,8 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.TrackChanges
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
@@ -46,7 +51,10 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SmallFloatingActionButton
@@ -54,20 +62,31 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ahmed.calculus.core.export.SolutionExporter
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
 import com.ahmed.calculus.core.i18n.AppStrings
@@ -75,6 +94,7 @@ import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -91,6 +111,9 @@ fun GraphScreen(
     val strings = AppStrings.forLanguage(settings.language.code)
     val isPt = settings.language.code.startsWith("pt")
     val keyboardController = LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
+    val exportScope = rememberCoroutineScope()
+    val graphicsLayer = rememberGraphicsLayer()
 
     LaunchedEffect(Unit) {
         keyboardController?.hide()
@@ -123,6 +146,12 @@ fun GraphScreen(
         vm.requestEvaluate()
     }
 
+    LaunchedEffect(state.curves, state.params) {
+        if (state.showTableSheet) {
+            vm.evaluateTable()
+        }
+    }
+
     // 60fps parameter animation loop
     LaunchedEffect(state.playingParam) {
         if (state.playingParam != null) {
@@ -150,6 +179,7 @@ fun GraphScreen(
                     ) {
                         val modes = listOf(
                             GraphMode.TWO_D to strings.graphMode2d,
+                            GraphMode.IMPLICIT to if (isPt) "Implícita" else "Implicit",
                             GraphMode.POLAR to strings.graphModePolar,
                             GraphMode.PARAM to strings.graphModeParam,
                             GraphMode.THREE_D to strings.graphMode3d,
@@ -171,7 +201,51 @@ fun GraphScreen(
                     }
                 },
                 actions = {
-                    IconButton(onClick = onOpenSettings) {
+                    if (state.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) {
+                        IconButton(
+                            onClick = vm::openTableSheet,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.TableChart,
+                                contentDescription = if (isPt) "Tabela de valores" else "Table of values"
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            exportScope.launch {
+                                runCatching {
+                                    val rawBitmap = graphicsLayer.toImageBitmap().asAndroidBitmap()
+                                    val safeBitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                        rawBitmap.config == Bitmap.Config.HARDWARE
+                                    ) {
+                                        rawBitmap.copy(Bitmap.Config.ARGB_8888, false) ?: rawBitmap
+                                    } else {
+                                        rawBitmap
+                                    }
+                                    if (safeBitmap.width > 0 && safeBitmap.height > 0) {
+                                        SolutionExporter.shareBitmapPng(
+                                            context = context,
+                                            bitmap = safeBitmap,
+                                            filenamePrefix = "grafico",
+                                            isPt = isPt
+                                        )
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Share,
+                            contentDescription = if (isPt) "Exportar gráfico PNG" else "Export graph PNG"
+                        )
+                    }
+                    IconButton(
+                        onClick = onOpenSettings,
+                        modifier = Modifier.size(40.dp)
+                    ) {
                         Icon(Icons.Rounded.Settings, contentDescription = strings.navSettings)
                     }
                 }
@@ -193,6 +267,14 @@ fun GraphScreen(
                 GraphCanvas(
                     state = state,
                     isPortuguese = isPt,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithContent {
+                            graphicsLayer.record {
+                                this@drawWithContent.drawContent()
+                            }
+                            drawLayer(graphicsLayer)
+                        },
                     onZoomAtWorld = vm::zoomAtWorld,
                     onPanWorld = vm::panWorld,
                     onOrbit3d = vm::orbit3d,
@@ -279,6 +361,7 @@ fun GraphScreen(
                             Text(
                                 text = when (state.mode) {
                                     GraphMode.TWO_D -> if (isPt) "Funções (${state.curves.size})" else "Functions (${state.curves.size})"
+                                    GraphMode.IMPLICIT -> if (isPt) "Implícita (${state.curves.size})" else "Implicit (${state.curves.size})"
                                     GraphMode.POLAR -> "r(θ)"
                                     GraphMode.PARAM -> "(x(t), y(t))"
                                     GraphMode.THREE_D -> "z = f(x, y)"
@@ -289,7 +372,7 @@ fun GraphScreen(
                             )
                         }
 
-                        if (state.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) {
+                        if (state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) {
                             TextButton(onClick = vm::addNewCurve) {
                                 Icon(
                                     Icons.Rounded.Add,
@@ -354,6 +437,17 @@ fun GraphScreen(
                             }
 
                             // Mode-specific expression list
+                            if (state.mode == GraphMode.IMPLICIT) {
+                                ImplicitPresetsStrip(
+                                    isPt = isPt,
+                                    activeExprRaw = state.curves
+                                        .firstOrNull { it.id == state.selectedCurveId }
+                                        ?.exprRaw
+                                        ?: state.curves.firstOrNull()?.exprRaw.orEmpty(),
+                                    onSelectPreset = vm::applyImplicitPreset
+                                )
+                            }
+
                             if (state.mode == GraphMode.BODE) {
                                 BodeExpressionSection(
                                     state = state,
@@ -484,6 +578,301 @@ fun GraphScreen(
             }
         }
     }
+
+    if (state.showTableSheet) {
+        TableOfValuesSheet(
+            state = state,
+            isPt = isPt,
+            onDismiss = vm::closeTableSheet,
+            onRangeChange = vm::updateTableRange,
+            onSelectRow = vm::jumpTraceToParam
+        )
+    }
+}
+
+@Composable
+private fun ImplicitPresetsStrip(
+    isPt: Boolean,
+    activeExprRaw: String,
+    onSelectPreset: (String) -> Unit
+) {
+    val presets = listOf(
+        (if (isPt) "Círculo" else "Circle") to "x^2 + y^2 = 9",
+        (if (isPt) "Hipérbole x^2 - y^2 = 1" else "Hyperbola x^2 - y^2 = 1") to "x^2 - y^2 = 1",
+        (if (isPt) "Lemniscata (x^2+y^2)^2 = 8*(x^2-y^2)" else "Lemniscate (x^2+y^2)^2 = 8*(x^2-y^2)") to
+            "(x^2+y^2)^2 = 8*(x^2-y^2)"
+    )
+    val activeCompact = activeExprRaw.filterNot { it.isWhitespace() }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(bottom = 6.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        presets.forEach { (label, expr) ->
+            val isSelected = activeCompact.equals(expr.filterNot { it.isWhitespace() }, ignoreCase = true)
+            FilterChip(
+                selected = isSelected,
+                onClick = { onSelectPreset(expr) },
+                label = {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        maxLines = 1
+                    )
+                }
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun TableOfValuesSheet(
+    state: GraphUiState,
+    isPt: Boolean,
+    onDismiss: () -> Unit,
+    onRangeChange: (start: String, end: String, step: String) -> Unit,
+    onSelectRow: (Double) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val tabularHeaderStyle = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
+    val tabularCellStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+    val data = state.tableData
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerLow
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(
+                        text = if (isPt) "Tabela de Valores" else "Table of Values",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = if (isPt) {
+                            "Toque em uma linha para posicionar o traço no gráfico"
+                        } else {
+                            "Tap a row to jump graph trace to that point"
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (data?.cappedAt200 == true) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer
+                    ) {
+                        Text(
+                            text = if (isPt) "Máx. 200 linhas" else "Max 200 rows",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = state.tableStart,
+                    onValueChange = { onRangeChange(it, state.tableEnd, state.tableStep) },
+                    label = { Text(if (isPt) "Início" else "Start") },
+                    singleLine = true,
+                    textStyle = tabularCellStyle,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = state.tableEnd,
+                    onValueChange = { onRangeChange(state.tableStart, it, state.tableStep) },
+                    label = { Text(if (isPt) "Fim" else "End") },
+                    singleLine = true,
+                    textStyle = tabularCellStyle,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        imeAction = ImeAction.Next
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedTextField(
+                    value = state.tableStep,
+                    onValueChange = { onRangeChange(state.tableStart, state.tableEnd, it) },
+                    label = { Text(if (isPt) "Passo" else "Step") },
+                    singleLine = true,
+                    textStyle = tabularCellStyle,
+                    keyboardOptions = KeyboardOptions(
+                        keyboardType = KeyboardType.Ascii,
+                        imeAction = ImeAction.Done
+                    ),
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            if (state.isTableEvaluating) {
+                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+            }
+
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 140.dp, max = 380.dp)
+            ) {
+                if (data == null || data.columns.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (isPt) {
+                                "Nenhuma função explícita visível para tabular."
+                            } else {
+                                "No visible explicit function to tabulate."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                } else {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        // Table Header
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = data.paramHeader,
+                                style = tabularHeaderStyle,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.End,
+                                modifier = Modifier.weight(0.85f)
+                            )
+                            data.columns.forEach { col ->
+                                Row(
+                                    modifier = Modifier.weight(1f),
+                                    horizontalArrangement = Arrangement.End,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(col.colorArgb))
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = col.header,
+                                        style = tabularHeaderStyle,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.End
+                                    )
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+
+                        if (data.rows.isEmpty()) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(20.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (isPt) {
+                                        "Verifique Início ≤ Fim e Passo > 0."
+                                    } else {
+                                        "Check Start ≤ End and Step > 0."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        } else {
+                            LazyColumn(modifier = Modifier.fillMaxWidth()) {
+                                itemsIndexed(
+                                    items = data.rows,
+                                    key = { idx, row -> "${idx}_${row.paramFormatted}" }
+                                ) { idx, row ->
+                                    val rowBg = if (idx % 2 == 1) {
+                                        MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.55f)
+                                    } else {
+                                        Color.Transparent
+                                    }
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .background(rowBg)
+                                            .clickable { onSelectRow(row.paramValue) }
+                                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = row.paramFormatted,
+                                            style = tabularCellStyle,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            textAlign = TextAlign.End,
+                                            maxLines = 1,
+                                            modifier = Modifier.weight(0.85f)
+                                        )
+                                        row.cells.forEach { cellText ->
+                                            Text(
+                                                text = cellText,
+                                                style = tabularCellStyle,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                textAlign = TextAlign.End,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+                                    }
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+        }
+    }
 }
 
 @Composable
@@ -534,17 +923,20 @@ private fun CurveCard(
 
                 val prefix = when (mode) {
                     GraphMode.TWO_D -> "f${index + 1}(x) ="
+                    GraphMode.IMPLICIT -> if (curve.exprRaw.contains('=')) "" else "F(x,y) ="
                     GraphMode.POLAR -> "r(θ) ="
                     GraphMode.PARAM -> "x(t) ="
                     GraphMode.THREE_D -> "z ="
                     GraphMode.BODE -> ""
                 }
-                Text(
-                    text = prefix,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-                Spacer(Modifier.width(6.dp))
+                if (prefix.isNotEmpty()) {
+                    Text(
+                        text = prefix,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.width(6.dp))
+                }
 
                 Box(
                     modifier = Modifier

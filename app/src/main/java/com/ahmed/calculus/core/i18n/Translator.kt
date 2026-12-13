@@ -53,8 +53,12 @@ class Translator(jsonString: String) {
         ingestMap(root.optJSONObject("phrases"))
         ingestMap(root.optJSONObject("overrides"))
 
-        val rulesMap = HashMap<String, String>(128)
-        val rulesLowerMap = HashMap<String, String>(128)
+        val rulesMap = HashMap<String, String>(256)
+        val rulesLowerMap = HashMap<String, String>(256)
+        for ((enKey, ptVal) in BUILTIN_RULES_PT) {
+            rulesMap[enKey] = ptVal
+            rulesLowerMap[enKey.trim().lowercase()] = ptVal
+        }
         root.optJSONObject("rules")?.let { rObj ->
             val keys = rObj.keys()
             while (keys.hasNext()) {
@@ -235,6 +239,27 @@ class Translator(jsonString: String) {
             trField("error")
         }
 
+        // Preserve pure LaTeX fields without word n-gram replacement (strip Arabic only if present).
+        if (obj.has("problemLatex") && !obj.isNull("problemLatex")) {
+            obj.put("problemLatex", sanitizeLatex(obj.optString("problemLatex", "")))
+        }
+        if (obj.has("verificationLatex") && !obj.isNull("verificationLatex")) {
+            obj.put("verificationLatex", sanitizeLatex(obj.optString("verificationLatex", "")))
+        }
+
+        val verPt = sanitizeZeroArabic(obj.optString("verificationPt", ""))
+        val verEn = sanitizeZeroArabic(obj.optString("verificationEn", ""))
+        if (obj.has("verificationPt")) obj.put("verificationPt", verPt)
+        if (obj.has("verificationEn")) obj.put("verificationEn", verEn)
+
+        val chosenVer = if (pt) verPt.ifBlank { verEn } else verEn.ifBlank { verPt }
+        val existingVerText = translateText(obj.optString("verificationText", ""), lang)
+        val trCheckNow = obj.optString("check", "")
+        val finalVerText = chosenVer.ifBlank { existingVerText.ifBlank { trCheckNow } }
+        if (finalVerText.isNotEmpty() || obj.has("verificationText")) {
+            obj.put("verificationText", finalVerText)
+        }
+
         obj.optJSONArray("steps")?.let { stepsArr ->
             for (i in 0 until stepsArr.length()) {
                 val item = stepsArr.opt(i)
@@ -259,12 +284,35 @@ class Translator(jsonString: String) {
                         lang = lang
                     )
 
+                    val rawFormulaLatex = item.optString("formulaLatex", "")
+                    val rawSubLatex = item.optString("substitutionLatex", "")
+                    val rawStepLatex = item.optString("stepLatex", "")
+                    val rawLaymanPt = item.optString("laymanPt", "")
+                    val rawLaymanEn = item.optString("laymanEn", "")
+                    val rawLaymanText = item.optString("laymanText", "")
+
+                    val cleanLaymanPt = sanitizeZeroArabic(rawLaymanPt)
+                    val cleanLaymanEn = sanitizeZeroArabic(rawLaymanEn)
+                    val chosenLayman = if (pt) cleanLaymanPt.ifBlank { cleanLaymanEn } else cleanLaymanEn.ifBlank { cleanLaymanPt }
+                    val finalLaymanText = chosenLayman.ifBlank {
+                        translateText(rawLaymanText, lang).ifBlank { trWhy }
+                    }
+                    val finalWhy = trWhy.ifBlank { finalLaymanText }
+
                     item.put("t", translateText(rawT, lang))
                     item.put("ar", translateText(rawAr, lang))
                     item.put("en", trEn.ifBlank { translateText(rawAr, "en") })
                     item.put("rule", trRule)
-                    item.put("why", trWhy)
-                    item.put("whyEn", trWhyEn)
+                    item.put("why", finalWhy)
+                    item.put("whyEn", trWhyEn.ifBlank { cleanLaymanEn })
+                    if (item.has("formulaLatex")) item.put("formulaLatex", sanitizeLatex(rawFormulaLatex))
+                    if (item.has("substitutionLatex")) item.put("substitutionLatex", sanitizeLatex(rawSubLatex))
+                    if (item.has("stepLatex")) item.put("stepLatex", sanitizeLatex(rawStepLatex))
+                    if (item.has("laymanPt")) item.put("laymanPt", cleanLaymanPt)
+                    if (item.has("laymanEn")) item.put("laymanEn", cleanLaymanEn)
+                    if (finalLaymanText.isNotEmpty() || item.has("laymanText")) {
+                        item.put("laymanText", finalLaymanText)
+                    }
 
                     val howArr = item.optJSONArray("how")
                     val howEnArr = item.optJSONArray("howEn")
@@ -367,16 +415,29 @@ class Translator(jsonString: String) {
                     StepSegment(seg.k, if (ARABIC_CHAR_REGEX.containsMatchIn(seg.v)) sanitizeZeroArabic(seg.v) else seg.v)
                 }
             }
+            val cleanLaymanPt = sanitizeZeroArabic(step.laymanPt)
+            val cleanLaymanEn = sanitizeZeroArabic(step.laymanEn)
+            val chosenLayman = if (pt) cleanLaymanPt.ifBlank { cleanLaymanEn } else cleanLaymanEn.ifBlank { cleanLaymanPt }
+            val finalLaymanText = chosenLayman.ifBlank {
+                translateText(step.laymanText, lang).ifBlank { trWhy }
+            }
+            val finalWhy = trWhy.ifBlank { finalLaymanText }
             SympyStep(
                 t = translateText(step.t, lang),
                 ar = translateText(step.ar, lang),
                 en = cleanEn.ifBlank { translateText(step.ar, "en") },
                 rule = trRule,
-                why = trWhy,
-                whyEn = cleanWhyEn,
+                why = finalWhy,
+                whyEn = cleanWhyEn.ifBlank { cleanLaymanEn },
                 how = trHow,
                 howEn = trHowEn,
-                segs = trSegs
+                segs = trSegs,
+                formulaLatex = sanitizeLatex(step.formulaLatex),
+                substitutionLatex = sanitizeLatex(step.substitutionLatex),
+                stepLatex = sanitizeLatex(step.stepLatex),
+                laymanText = finalLaymanText,
+                laymanPt = cleanLaymanPt,
+                laymanEn = cleanLaymanEn
             )
         }
 
@@ -407,10 +468,18 @@ class Translator(jsonString: String) {
             )
         }
 
+        val trCheck = translateText(res.check, lang)
+        val cleanVerPt = sanitizeZeroArabic(res.verificationPt)
+        val cleanVerEn = sanitizeZeroArabic(res.verificationEn)
+        val chosenVer = if (pt) cleanVerPt.ifBlank { cleanVerEn } else cleanVerEn.ifBlank { cleanVerPt }
+        val finalVerText = chosenVer.ifBlank {
+            translateText(res.verificationText, lang).ifBlank { trCheck }
+        }
+
         return res.copy(
             title = translateText(res.title, lang),
             result = translateText(res.result, lang),
-            check = translateText(res.check, lang),
+            check = trCheck,
             errRaw = translateText(res.errRaw, lang),
             errorMessage = translateText(res.errorMessage, lang),
             problem = translateText(res.problem, lang),
@@ -418,7 +487,12 @@ class Translator(jsonString: String) {
             steps = translatedSteps,
             sections = translatedSections,
             textbook = translatedTextbook,
-            suggest = translatedSuggest
+            suggest = translatedSuggest,
+            problemLatex = sanitizeLatex(res.problemLatex),
+            verificationLatex = sanitizeLatex(res.verificationLatex),
+            verificationText = finalVerText,
+            verificationPt = cleanVerPt,
+            verificationEn = cleanVerEn
         )
     }
 
@@ -466,6 +540,115 @@ class Translator(jsonString: String) {
             s = s.replace(" :", ":").replace(" ,", ",").replace(" .", ".")
             return s.trim()
         }
+
+        fun sanitizeLatex(tex: String): String {
+            if (tex.isEmpty()) return ""
+            return if (ARABIC_CHAR_REGEX.containsMatchIn(tex)) {
+                sanitizeZeroArabic(tex)
+            } else {
+                tex
+            }
+        }
+
+        private val BUILTIN_RULES_PT: Map<String, String> = mapOf(
+            "Problem statement" to "Enunciado do problema",
+            "Inner derivative" to "Derivada interna",
+            "Logarithmic differentiation" to "Derivação logarítmica",
+            "Direct differentiation" to "Derivação direta",
+            "Higher-order derivative" to "Derivada de ordem superior",
+            "Constant integration rule" to "Integral de constante",
+            "Power integration rule" to "Regra da potência (integral)",
+            "Exponential integration rule" to "Integral exponencial",
+            "Logarithmic integration rule" to "Integral logarítmica",
+            "Standard integral formula" to "Fórmula padrão de integral",
+            "Compute parts differentials" to "Cálculo de du e v",
+            "Cyclic integration by parts" to "Integração por partes cíclica",
+            "Trigonometric substitution" to "Substituição trigonométrica",
+            "Algebraic rewrite" to "Reescrita algébrica",
+            "Antiderivative" to "Primitiva",
+            "Indeterminate form check" to "Verificação de indeterminação",
+            "One-sided limits" to "Limites laterais",
+            "Sum or difference of cubes" to "Soma ou diferença de cubos",
+            "Substitute limit value" to "Substituir valor do limite",
+            "Linear setup" to "Equação linear",
+            "Isolate variable" to "Isolar a variável",
+            "Quadratic setup" to "Equação quadrática",
+            "Factor equation" to "Fatoração da equação",
+            "Critical points" to "Pontos críticos",
+            "Sign test on interval" to "Teste de sinal no intervalo",
+            "Solution set" to "Conjunto solução",
+            "System setup" to "Montagem do sistema",
+            "Augmented matrix" to "Matriz aumentada",
+            "Factored form" to "Forma fatorada",
+            "Substitute into formula" to "Substituir na fórmula",
+            "Combine and simplify" to "Agrupar e simplificar",
+            "Taylor expansion formula" to "Fórmula da série de Taylor",
+            "Evaluate derivative at center" to "Avaliar derivada no centro",
+            "Geometric sum formula" to "Soma de progressão geométrica",
+            "Matrix setup" to "Matriz inicial",
+            "Elementary row operation" to "Operação elementar de linha",
+            "First-order linear form" to "Forma linear de 1ª ordem",
+            "Integrate both sides" to "Integrar ambos os lados",
+            "Characteristic roots" to "Raízes características",
+            "Homogeneous solution" to "Solução homogênea",
+            "Particular solution" to "Solução particular",
+            "General solution" to "Solução geral",
+            "Solve for constants" to "Determinar as constantes",
+            "Equilibrium solutions" to "Soluções de equilíbrio",
+            "Exactness test" to "Teste de exatidão",
+            "Potential function" to "Função potencial",
+            "Homogeneous ODE" to "EDO homogênea",
+            "Bernoulli substitution" to "Substituição de Bernoulli",
+            "Cauchy-Euler equation" to "Equação de Cauchy-Euler",
+            "Back-substitution" to "Retornar à variável original",
+            "Transform definition" to "Definição da transformada",
+            "Transform table rule" to "Regra da tabela",
+            "First shifting theorem" to "Primeiro teorema do deslocamento",
+            "Time shifting theorem" to "Teorema do deslocamento no tempo",
+            "Frequency differentiation" to "Derivação na frequência",
+            "Frequency integration" to "Integração na frequência",
+            "Term transform" to "Transformada do termo",
+            "Partial fractions" to "Frações parciais",
+            "Polynomial long division" to "Divisão polinomial",
+            "Factor denominator" to "Fatorar denominador",
+            "Partial fraction template" to "Modelo de frações parciais",
+            "Clear denominators" to "Eliminar denominadores",
+            "Equate coefficients" to "Igualar coeficientes",
+            "Solve for coefficients" to "Resolver coeficientes",
+            "Common denominator" to "Denominador comum",
+            "Combine numerators" to "Combinar numeradores",
+            "Initial value theorem" to "Teorema do valor inicial",
+            "Final value theorem" to "Teorema do valor final",
+            "Laplace derivative rule" to "Regra da derivada de Laplace",
+            "Transform both sides" to "Transformar ambos os lados",
+            "Solve algebraically" to "Resolver algebricamente",
+            "Inverse transform" to "Transformada inversa",
+            "Convolution theorem" to "Teorema da convolução",
+            "Periodic function formula" to "Fórmula de função periódica",
+            "Partial derivative" to "Derivada parcial",
+            "Second partial derivative" to "Segunda derivada parcial",
+            "Clairaut's theorem" to "Teorema de Clairaut",
+            "Numerical integration" to "Integração numérica",
+            "Table of values" to "Tabela de valores",
+            "Trapezoid rule" to "Regra dos trapézios",
+            "Simpson's rule" to "Regra de Simpson",
+            "Exact value" to "Valor exato",
+            "Decimal approximation" to "Aproximação decimal",
+            "Intermediate result" to "Resultado intermediário",
+            "Final conclusion" to "Conclusão final",
+            "Domain" to "Domínio",
+            "Range" to "Imagem",
+            "x-intercepts" to "Raízes (eixo x)",
+            "y-intercept" to "Intercepto no eixo y",
+            "First derivative" to "Primeira derivada",
+            "Second derivative" to "Segunda derivada",
+            "Critical point" to "Ponto crítico",
+            "Inflection points" to "Pontos de inflexão",
+            "Concave up" to "Concavidade para cima",
+            "Concave down" to "Concavidade para baixo",
+            "Asymptotes" to "Assíntotas",
+            "Algebraic transformation" to "Transformação algébrica"
+        )
 
         /**
          * Convenience loader for JVM tests regardless of whether Gradle's CWD is repo root or `app/`.

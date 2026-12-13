@@ -8,6 +8,7 @@ import adv as A
 import ctrl as CTL
 import trans as TRN
 import units as U
+import pedagogy
 from engine import x, y, z, t, P, PR, S, same, InputError, norm, SESSION, DEFS
 
 _CACHE = {}
@@ -289,7 +290,7 @@ def _alabel(s):
             return ar, en, rest
     return None
 
-def finalize(r, kind, a='', b=''):
+def finalize(r, kind, a='', b='', c='', d=''):
     steps = []
     for s in r.get('steps', []) or []:
         if isinstance(s, dict):
@@ -327,6 +328,10 @@ def finalize(r, kind, a='', b=''):
         except Exception:
             pass
     r['textbook'] = textbook(r, kind, a, b)
+    try:
+        pedagogy.enrich_response(r, kind, a, b, c, d)
+    except Exception:
+        pass
     return r
 
 # ------------------------------------------------------------ رسم
@@ -1374,7 +1379,14 @@ def _run(kind, a, b, c, d):
         if 'route' not in res:
             return finalize(res, res.get('kind', 'smart'), a)
         r, k, aa = exec_route(res['route'], res['args'])
-        r = finalize(r, k, aa, res['args'][1] if len(res['args']) > 1 else '')
+        r = finalize(
+            r,
+            k,
+            aa,
+            res['args'][1] if len(res['args']) > 1 else '',
+            res['args'][2] if len(res['args']) > 2 else '',
+            res['args'][3] if len(res['args']) > 3 else '',
+        )
         if 'suggest' in res: r['suggest'] = res['suggest']
         r['kind'] = k
         r['input'] = a
@@ -1430,7 +1442,7 @@ def _run(kind, a, b, c, d):
     elif kind == 'check': return A.check_answer(a, b, c)
     else:
         raise InputError("نوع غير معروف")
-    return finalize(r, k, aa, b)
+    return finalize(r, k, aa, b, c, d)
 
 
 def _decfmt(n):

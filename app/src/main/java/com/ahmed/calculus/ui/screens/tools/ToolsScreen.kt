@@ -1,9 +1,10 @@
 package com.ahmed.calculus.ui.screens.tools
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,20 +21,26 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Backspace
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
-import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Menu
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
@@ -48,9 +55,12 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,16 +70,20 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.ahmed.calculus.core.export.SolutionExporter
 import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
@@ -79,9 +93,10 @@ import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
-import com.ahmed.calculus.core.sympy.SympyStep
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
+import com.ahmed.calculus.ui.components.StepsBottomSheet
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -101,28 +116,70 @@ fun ToolsScreen(
     val lang = settings.language.code
     val isPt = lang.startsWith("pt")
     val keyboardController = LocalSoftwareKeyboardController.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
 
-    LaunchedEffect(Unit) {
-        keyboardController?.hide()
-    }
+    var stepsSheetResult by remember { mutableStateOf<SympyResult?>(null) }
+    var stepsSheetPlotExpr by remember { mutableStateOf<String?>(null) }
+
     LaunchedEffect(state.keypadVisible) {
         if (state.keypadVisible) keyboardController?.hide()
     }
+    LaunchedEffect(state.selectedTool) {
+        if (state.selectedTool != null) keyboardController?.hide()
+    }
+
+    BackHandler(enabled = state.selectedTool != null) {
+        if (state.keypadVisible) {
+            vm.hideKeypad()
+        } else {
+            vm.selectTool(null)
+        }
+    }
+
+    val activeDescriptor = state.selectedTool?.let { ToolsCatalog.descriptor(it) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onOpenDrawer) {
-                        Icon(Icons.Rounded.Menu, contentDescription = strings.toolsTitle)
+                    if (activeDescriptor != null) {
+                        IconButton(onClick = { vm.selectTool(null) }) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = if (isPt) "Todas as ferramentas" else "All tools"
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = onOpenDrawer) {
+                            Icon(Icons.Rounded.Menu, contentDescription = strings.toolsTitle)
+                        }
                     }
                 },
                 title = {
-                    Text(
-                        text = strings.toolsTitle,
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                    if (activeDescriptor != null) {
+                        Column {
+                            Text(
+                                text = activeDescriptor.title(isPt),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (isPt) "← Todas as ferramentas" else "← All tools",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1
+                            )
+                        }
+                    } else {
+                        Text(
+                            text = strings.toolsTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 },
                 actions = {
                     IconButton(onClick = onOpenSettings) {
@@ -142,234 +199,300 @@ fun ToolsScreen(
                 LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
             }
 
-            // Tool Category Tabs
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val tabs = listOf(
-                    ToolTab.MULTI to strings.toolMultiIntegral,
-                    ToolTab.MATRIX to strings.toolMatrix,
-                    ToolTab.ODE_TRANS to strings.toolOdeLaplace,
-                    ToolTab.UNITS to strings.toolUnits,
-                    ToolTab.PRACTICE to strings.toolPractice
+            if (state.selectedTool == null) {
+                ToolsHubView(
+                    query = state.searchQuery,
+                    isPt = isPt,
+                    onQueryChange = vm::setSearchQuery,
+                    onSelectTool = vm::selectTool
                 )
-                tabs.forEach { (tab, label) ->
-                    FilterChip(
-                        selected = state.activeTab == tab,
-                        onClick = { vm.selectTab(tab) },
-                        label = { Text(label, maxLines = 1) }
-                    )
-                }
-            }
-
-            // Scrollable main content
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                when (state.activeTab) {
-                    ToolTab.MULTI -> MultiIntegralSection(
-                        state = state,
-                        strings = strings,
-                        isPt = isPt,
-                        onSelectCoord = vm::setMultiCoord,
-                        onToggle3d = vm::toggle3dCartesian,
-                        onEditIntegrand = vm::editMultiIntegrand,
-                        onEditBound = vm::editMultiBound,
-                        onCompute = { vm.computeMulti(sympyBridge, lang) },
-                        onSwapOrder = { vm.swapMultiOrder(sympyBridge, lang) }
-                    )
-                    ToolTab.MATRIX -> MatrixSection(
-                        state = state,
-                        strings = strings,
-                        isPt = isPt,
-                        onResize = vm::resizeMatrix,
-                        onEditCell = vm::editMatrixCell,
-                        onSelectOp = vm::selectMatrixOp,
-                        onCompute = { vm.computeMatrix(sympyBridge, lang) }
-                    )
-                    ToolTab.ODE_TRANS -> OdeTransformSection(
-                        state = state,
-                        strings = strings,
-                        isPt = isPt,
-                        onSelectOp = vm::selectOdeOp,
-                        onSelectPreset = vm::setOdePreset,
-                        onEditExpr = vm::editOdeExpr,
-                        onCompute = { vm.computeOdeOrTransform(sympyBridge, lang) }
-                    )
-                    ToolTab.UNITS -> UnitsSection(
-                        state = state,
-                        strings = strings,
-                        isPt = isPt,
-                        onSelectCategory = vm::selectUnitCategory,
-                        onSelectFrom = vm::setUnitFrom,
-                        onSelectTo = vm::setUnitTo,
-                        onSwapUnits = vm::swapUnits,
-                        onDigit = vm::appendUnitDigit,
-                        onCompute = { vm.computeUnits(sympyBridge, lang) }
-                    )
-                    ToolTab.PRACTICE -> PracticeSection(
-                        state = state,
-                        strings = strings,
-                        isPt = isPt,
-                        translator = translator,
-                        lang = lang,
-                        onSelectTopic = vm::selectPracticeTopic,
-                        onSelectLevel = vm::selectPracticeLevel,
-                        onNewProblem = { vm.generatePracticeProblem(sympyBridge, lang) },
-                        onEditAnswer = vm::editPracticeAnswer,
-                        onCheckAnswer = { vm.checkPracticeAnswer(sympyBridge, lang) }
-                    )
-                }
-
-                if (state.isLoading) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
-                        Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = if (isPt) "Calculando..." else "Computing...",
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                    }
-                }
-
-                // Shared SymPy Result card for Multi / Matrix / ODE / Units
-                if (state.activeTab != ToolTab.PRACTICE) {
-                    state.result?.let { res ->
-                        val cleanRes = translator.translateSympyResult(res, lang)
-                        val plotExpr = when (state.activeTab) {
-                            ToolTab.MULTI -> state.multiIntegrand
-                            ToolTab.ODE_TRANS -> cleanRes.result.takeIf { it.isNotBlank() && !cleanRes.error }
-                            else -> null
-                        }
-                        val calcExpr = when (state.activeTab) {
-                            ToolTab.MULTI -> state.multiIntegrand
-                            ToolTab.ODE_TRANS -> state.odeExpr
-                            else -> cleanRes.result.takeIf { it.isNotBlank() && !cleanRes.error }
-                        }
-                        SympyResultCard(
-                            result = cleanRes,
-                            strings = strings,
-                            isPt = isPt,
-                            plotCandidate = plotExpr,
-                            calcCandidate = calcExpr,
-                            onPlotInGraph = onPlotInGraph,
-                            onOpenInCalculator = onOpenInCalculator
-                        )
-                    }
-                }
-
-                Spacer(Modifier.height(12.dp))
-            }
-
-            // Dedicated MathKeypad Dock (never system QWERTY keyboard)
-            AnimatedVisibility(visible = state.keypadVisible && state.activeTab != ToolTab.UNITS) {
+            } else {
+                val toolId = state.selectedTool!!
                 Column(
                     modifier = Modifier
+                        .weight(1f)
                         .fillMaxWidth()
-                        .background(MaterialTheme.colorScheme.surfaceContainer)
-                        .padding(top = 6.dp, bottom = 6.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
+                    when (toolId) {
+                        ToolId.FUNC_ANALYZE -> FuncAnalyzeSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onEditExpr = { vm.openFieldEditor(ActiveEditorField.AnalyzeExpr, state.analyzeExpr) },
+                            onPreset = { vm.applyAnalyzePreset(it, sympyBridge, lang) },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.TAYLOR_FOURIER -> TaylorFourierSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onSelectMode = vm::setSeriesMode,
+                            onStepOrder = vm::stepSeriesOrder,
+                            onEditExpr = { vm.openFieldEditor(ActiveEditorField.SeriesExpr, state.seriesExpr) },
+                            onEditParam = { vm.openFieldEditor(ActiveEditorField.SeriesParam, state.seriesParam) },
+                            onPreset = { vm.applySeriesPreset(it, sympyBridge, lang) },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.TANGENT_AREA -> TangentAreaSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onSelectMode = vm::setTangentAreaMode,
+                            onToggleAutoBounds = vm::toggleAreaAutoBounds,
+                            onEditF = { vm.openFieldEditor(ActiveEditorField.TanAreaF, state.tanAreaF) },
+                            onEditSecond = { vm.openFieldEditor(ActiveEditorField.TanAreaSecond, state.tanAreaSecond) },
+                            onEditXMin = { vm.openFieldEditor(ActiveEditorField.TanAreaXMin, state.tanAreaXMin) },
+                            onEditXMax = { vm.openFieldEditor(ActiveEditorField.TanAreaXMax, state.tanAreaXMax) },
+                            onPreset = { vm.applyTangentAreaPreset(it, sympyBridge, lang) },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.MULTI_INTEGRAL -> MultiIntegralSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onSelectCoord = vm::setMultiCoord,
+                            onToggle3d = vm::toggle3dCartesian,
+                            onEditIntegrand = { vm.openFieldEditor(ActiveEditorField.MultiIntegrand, state.multiIntegrand) },
+                            onEditBound = { idx, isUpper ->
+                                val b = state.multiBounds.getOrNull(idx) ?: return@MultiIntegralSection
+                                vm.openFieldEditor(
+                                    ActiveEditorField.MultiBoundField(idx, isUpper),
+                                    if (isUpper) b.hi else b.lo
+                                )
+                            },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) },
+                            onSwapOrder = { vm.swapMultiOrder(sympyBridge, lang) }
+                        )
+                        ToolId.VECTOR_CALC -> VectorCalcSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onSelectOp = vm::setVectorCalcOp,
+                            onToggle3d = vm::toggleVectorCalc3d,
+                            onEditScalar = { vm.openFieldEditor(ActiveEditorField.VecScalar, state.vecScalarExpr) },
+                            onEditFx = { vm.openFieldEditor(ActiveEditorField.VecFx, state.vecFx) },
+                            onEditFy = { vm.openFieldEditor(ActiveEditorField.VecFy, state.vecFy) },
+                            onEditFz = { vm.openFieldEditor(ActiveEditorField.VecFz, state.vecFz) },
+                            onPreset = { sc, fx, fy, fz ->
+                                vm.applyVectorCalcPreset(sc, fx, fy, fz, sympyBridge, lang)
+                            },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.VECTORS_3D -> Vectors3dSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onSelectOp = vm::setVector3dOp,
+                            onEditComp = { isSecond, axis ->
+                                val v = if (!isSecond) {
+                                    when (axis) { 0 -> state.uX; 1 -> state.uY; else -> state.uZ }
+                                } else {
+                                    when (axis) { 0 -> state.vX; 1 -> state.vY; else -> state.vZ }
+                                }
+                                vm.openFieldEditor(ActiveEditorField.Vec3dComp(isSecond, axis), v)
+                            },
+                            onPreset = { ux, uy, uz, vx, vy, vz ->
+                                vm.applyVectors3dPreset(ux, uy, uz, vx, vy, vz, sympyBridge, lang)
+                            },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.MATRIX -> MatrixSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onResize = vm::resizeMatrix,
+                            onEditCell = { r, c ->
+                                val v = state.matrixGrid.getOrNull(r)?.getOrNull(c) ?: "0"
+                                vm.openFieldEditor(ActiveEditorField.MatrixCell(r, c), v)
+                            },
+                            onEditRhs = { r ->
+                                val v = state.matrixRhs.getOrNull(r) ?: "0"
+                                vm.openFieldEditor(ActiveEditorField.MatrixRhsCell(r), v)
+                            },
+                            onSelectOp = vm::selectMatrixOp,
+                            onPreset = { grid, op, rhs ->
+                                vm.applyMatrixPreset(grid, op, rhs, sympyBridge, lang)
+                            },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.BEAM -> BeamSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onEditSpan = { vm.openFieldEditor(ActiveEditorField.BeamSpan, state.beamSpanL) },
+                            onEditLoad = { idx, part ->
+                                val ld = state.beamLoads.getOrNull(idx) ?: return@BeamSection
+                                val cur = when (part) {
+                                    0 -> ld.magnitude
+                                    1 -> ld.posOrStart
+                                    else -> ld.endPos
+                                }
+                                vm.openFieldEditor(ActiveEditorField.BeamLoadField(idx, part), cur)
+                            },
+                            onAddLoad = vm::addBeamLoad,
+                            onRemoveLoad = vm::removeBeamLoad,
+                            onPreset = { vm.applyBeamPreset(it, sympyBridge, lang) },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.FORCES -> ForcesSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onEditForce = { idx, isAngle ->
+                                val row = state.forceRows.getOrNull(idx) ?: return@ForcesSection
+                                vm.openFieldEditor(
+                                    ActiveEditorField.ForceField(idx, isAngle),
+                                    if (isAngle) row.angleDeg else row.magnitude
+                                )
+                            },
+                            onAddForce = vm::addForceRow,
+                            onRemoveForce = vm::removeForceRow,
+                            onPreset = { vm.applyForcesPreset(it, sympyBridge, lang) },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.KINEMATICS -> KinematicsSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onSelectMode = vm::setKinematicsMode,
+                            onEditSuvat = { sym ->
+                                val cur = when (sym) {
+                                    "s" -> state.suvatS
+                                    "u" -> state.suvatU
+                                    "v" -> state.suvatV
+                                    "a" -> state.suvatA
+                                    else -> state.suvatT
+                                }
+                                vm.openFieldEditor(ActiveEditorField.SuvatField(sym), cur)
+                            },
+                            onClearSuvat = vm::clearSuvatField,
+                            onEditProj = { key ->
+                                val cur = when (key) {
+                                    "v0" -> state.projV0
+                                    "angle" -> state.projAngle
+                                    "h0" -> state.projH0
+                                    else -> state.projG
+                                }
+                                vm.openFieldEditor(ActiveEditorField.ProjectileField(key), cur)
+                            },
+                            onSuvatPreset = { vm.applySuvatPreset(it, sympyBridge, lang) },
+                            onProjPreset = { vm.applyProjectilePreset(it, sympyBridge, lang) },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.ODE_TRANSFORMS -> OdeTransformSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onSelectOp = vm::selectOdeOp,
+                            onPreset = { vm.applyOdePreset(it, sympyBridge, lang) },
+                            onEditExpr = { vm.openFieldEditor(ActiveEditorField.OdeExpr, state.odeExpr) },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.COMPLEX_PHASOR -> ComplexPhasorSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onEditExpr = { vm.openFieldEditor(ActiveEditorField.ComplexExpr, state.complexExpr) },
+                            onPreset = { vm.applyComplexPreset(it, sympyBridge, lang) },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.STATS -> StatsSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onDigit = vm::appendStatsDigit,
+                            onCommitValue = vm::commitStatsEntry,
+                            onRemoveValue = vm::removeStatsValue,
+                            onClearAll = vm::clearAllStatsValues,
+                            onPreset = { vm.applyStatsPreset(it, sympyBridge, lang) },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.UNITS -> UnitsSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onSelectCategory = vm::selectUnitCategory,
+                            onSelectFrom = vm::setUnitFrom,
+                            onSelectTo = vm::setUnitTo,
+                            onSwapUnits = vm::swapUnits,
+                            onDigit = vm::appendUnitDigit,
+                            onPreset = { vm.applyUnitPreset(it, sympyBridge, lang) },
+                            onCompute = { vm.computeCurrentTool(sympyBridge, lang) }
+                        )
+                        ToolId.PRACTICE -> PracticeSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            translator = translator,
+                            lang = lang,
+                            onSelectTopic = vm::selectPracticeTopic,
+                            onSelectLevel = vm::selectPracticeLevel,
+                            onNewProblem = { vm.generatePracticeProblem(sympyBridge, lang) },
+                            onEditAnswer = { vm.openFieldEditor(ActiveEditorField.PracticeAnswer, state.practiceUserAnswer) },
+                            onCheckAnswer = { vm.checkPracticeAnswer(sympyBridge, lang) }
+                        )
+                    }
+
+                    if (state.isLoading) {
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(MaterialTheme.colorScheme.surface)
-                                .padding(horizontal = 10.dp, vertical = 6.dp)
-                                .horizontalScroll(rememberScrollState())
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            LatexView(
-                                tex = state.activeEditorLatex.ifBlank { "\\fgcolor{#FFA451}{\\vert}" },
-                                textSizeSp = 18f,
-                                color = MaterialTheme.colorScheme.onSurface
+                            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.5.dp)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = if (isPt) "Calculando..." else "Computing...",
+                                style = MaterialTheme.typography.bodyMedium
                             )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        FilledTonalIconButton(onClick = vm::hideKeypad) {
-                            Icon(Icons.Rounded.Check, contentDescription = strings.close)
                         }
                     }
 
-                    // Contextual variable chips for Tools (r, theta, phi, rho, z, s, w, n, ', =)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState())
-                            .padding(horizontal = 10.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        val extraVars = when (state.activeTab) {
-                            ToolTab.MULTI -> listOf("z", "r", "theta", "phi", "rho")
-                            ToolTab.ODE_TRANS -> listOf("s", "w", "n", "z")
-                            ToolTab.MATRIX -> listOf("a", "b", "k")
-                            ToolTab.PRACTICE -> listOf("x", "a", "b")
-                            ToolTab.UNITS -> emptyList()
-                        }
-                        extraVars.forEach { v ->
-                            val label = when (v) {
-                                "theta" -> "θ"
-                                "phi" -> "φ"
-                                "rho" -> "ρ"
-                                else -> v
-                            }
-                            FilterChip(
-                                selected = false,
-                                onClick = { vm.onInsertToken(MathKeyToken.Variable(v)) },
-                                label = { Text(label) }
+                    if (toolId != ToolId.PRACTICE) {
+                        state.result?.let { res ->
+                            val cleanRes = translator.translateSympyResult(res, lang)
+                            val plotExpr = resolvePlotCandidate(toolId, state, cleanRes)
+                            val calcExpr = resolveCalcCandidate(toolId, state, cleanRes)
+                            RichToolResultCard(
+                                result = cleanRes,
+                                strings = strings,
+                                isPt = isPt,
+                                plotCandidate = plotExpr,
+                                calcCandidate = calcExpr,
+                                onOpenSteps = {
+                                    stepsSheetResult = cleanRes
+                                    stepsSheetPlotExpr = plotExpr
+                                },
+                                onExportPdf = {
+                                    scope.launch {
+                                        SolutionExporter.shareSolutionPdf(context, cleanRes, isPt)
+                                    }
+                                },
+                                onPlotInGraph = onPlotInGraph,
+                                onOpenInCalculator = onOpenInCalculator
                             )
                         }
-                        if (state.activeTab == ToolTab.ODE_TRANS) {
-                            FilterChip(
-                                selected = false,
-                                onClick = vm::onInsertPrime,
-                                label = { Text("'") }
-                            )
-                            FilterChip(
-                                selected = false,
-                                onClick = { vm.onInsertToken(MathKeyToken.Operator(OpKind.EQ)) },
-                                label = { Text("=") }
-                            )
-                        }
-                        FilterChip(
-                            selected = false,
-                            onClick = { vm.onInsertToken(MathKeyToken.MoveLeft) },
-                            label = { Text("◀") }
-                        )
-                        FilterChip(
-                            selected = false,
-                            onClick = { vm.onInsertToken(MathKeyToken.MoveRight) },
-                            label = { Text("▶") }
-                        )
                     }
 
-                    MathKeypad(
-                        keyShapeStyle = settings.keyShapeStyle,
-                        hapticsEnabled = settings.hapticsEnabled,
-                        showGraphKeys = true,
-                        showCalculusStrip = false,
-                        decimalSeparator = settings.decimalSeparator,
-                        isSolving = state.isLoading,
+                    Spacer(Modifier.height(14.dp))
+                }
+
+                // Dedicated MathKeypad Dock for symbolic/numeric fields
+                val usesInlineKeypad = toolId == ToolId.UNITS || toolId == ToolId.STATS
+                AnimatedVisibility(visible = state.keypadVisible && !usesInlineKeypad) {
+                    ToolMathKeypadDock(
+                        toolId = toolId,
+                        state = state,
+                        settings = settings,
+                        strings = strings,
+                        onHide = vm::hideKeypad,
                         onInsertToken = vm::onInsertToken,
+                        onInsertPrime = vm::onInsertPrime,
                         onBackspace = vm::onBackspace,
                         onClear = vm::onClearEditor,
                         onSubmit = { vm.onKeypadSubmit(sympyBridge, lang) }
@@ -378,10 +501,485 @@ fun ToolsScreen(
             }
         }
     }
+
+    stepsSheetResult?.let { sheetRes ->
+        StepsBottomSheet(
+            result = sheetRes,
+            strings = strings,
+            graphableExpr = stepsSheetPlotExpr,
+            onDismiss = { stepsSheetResult = null },
+            onPlotInGraph = onPlotInGraph
+        )
+    }
+}
+
+private fun resolvePlotCandidate(
+    toolId: ToolId,
+    state: ToolsUiState,
+    res: SympyResult
+): String? {
+    if (res.error || !res.ok) return null
+    return when (toolId) {
+        ToolId.FUNC_ANALYZE -> state.analyzeExpr.takeIf { it.isNotBlank() }
+        ToolId.TAYLOR_FOURIER -> state.seriesExpr.takeIf { it.isNotBlank() }
+        ToolId.TANGENT_AREA -> state.tanAreaF.takeIf { it.isNotBlank() }
+        ToolId.MULTI_INTEGRAL -> state.multiIntegrand.takeIf { it.isNotBlank() }
+        ToolId.ODE_TRANSFORMS -> res.result.takeIf { it.isNotBlank() }
+        else -> null
+    }
+}
+
+private fun resolveCalcCandidate(
+    toolId: ToolId,
+    state: ToolsUiState,
+    res: SympyResult
+): String? {
+    if (res.error || !res.ok) return null
+    return when (toolId) {
+        ToolId.FUNC_ANALYZE -> state.analyzeExpr
+        ToolId.TAYLOR_FOURIER -> state.seriesExpr
+        ToolId.TANGENT_AREA -> state.tanAreaF
+        ToolId.MULTI_INTEGRAL -> state.multiIntegrand
+        ToolId.ODE_TRANSFORMS -> state.odeExpr
+        ToolId.COMPLEX_PHASOR -> state.complexExpr
+        else -> res.result.takeIf { it.isNotBlank() }
+    }
 }
 
 // =============================================================================
-// Tool 1: Multiple Integrals
+// Hub Mode: Instant Search + 4 Categorized 2-Column M3E Tonal Card Grids
+// =============================================================================
+
+@Composable
+private fun ToolsHubView(
+    query: String,
+    isPt: Boolean,
+    onQueryChange: (String) -> Unit,
+    onSelectTool: (ToolId) -> Unit
+) {
+    val grouped = remember(query, isPt) {
+        ToolsCatalog.groupedByCategory(query, isPt)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 14.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        // Instant M3E Search Bar
+        OutlinedTextField(
+            value = query,
+            onValueChange = onQueryChange,
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true,
+            shape = RoundedCornerShape(28.dp),
+            leadingIcon = {
+                Icon(
+                    imageVector = Icons.Rounded.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            },
+            trailingIcon = {
+                if (query.isNotEmpty()) {
+                    IconButton(onClick = { onQueryChange("") }) {
+                        Icon(Icons.Rounded.Close, contentDescription = if (isPt) "Limpar" else "Clear")
+                    }
+                }
+            },
+            placeholder = {
+                Text(
+                    text = if (isPt) "Buscar entre 15 ferramentas (vigas, Laplace, vetores...)"
+                    else "Search 15 tools (beams, Laplace, vectors...)",
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            },
+            colors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                focusedBorderColor = MaterialTheme.colorScheme.primary,
+                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+            )
+        )
+
+        if (grouped.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(24.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Search,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(32.dp)
+                    )
+                    Text(
+                        text = if (isPt) "Nenhuma ferramenta encontrada para \"$query\""
+                        else "No tools matched \"$query\"",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            }
+        } else {
+            grouped.forEach { (category, tools) ->
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    ) {
+                        Icon(
+                            imageVector = category.icon,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = category.title(isPt),
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+
+                    // 2-column M3E tonal card grid
+                    tools.chunked(2).forEach { rowItems ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            rowItems.forEach { tool ->
+                                ToolHubCard(
+                                    tool = tool,
+                                    isPt = isPt,
+                                    onClick = { onSelectTool(tool.id) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            if (rowItems.size == 1) {
+                                Spacer(modifier = Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+    }
+}
+
+@Composable
+private fun ToolHubCard(
+    tool: ToolDescriptor,
+    isPt: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        modifier = modifier.height(126.dp),
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer,
+                contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                modifier = Modifier.size(38.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = tool.icon,
+                        contentDescription = null,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = tool.title(isPt),
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = tool.subtitle(isPt),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 1. FUNC_ANALYZE
+// =============================================================================
+
+@Composable
+private fun FuncAnalyzeSection(
+    state: ToolsUiState,
+    strings: UiStrings,
+    isPt: Boolean,
+    onEditExpr: () -> Unit,
+    onPreset: (ExprPreset) -> Unit,
+    onCompute: () -> Unit
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PresetChipRow(
+                presets = ToolsCatalog.analyzePresets,
+                isPt = isPt,
+                onSelect = onPreset
+            )
+            FieldLabel(if (isPt) "Função f(x)" else "Function f(x)")
+            ClickableLatexField(
+                rawExpr = state.analyzeExpr,
+                isActive = state.keypadVisible && state.activeField == ActiveEditorField.AnalyzeExpr,
+                onClick = onEditExpr
+            )
+            Button(
+                onClick = onCompute,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.isLoading
+            ) {
+                Text(if (isPt) "Analisar função" else "Analyze function")
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 2. TAYLOR_FOURIER
+// =============================================================================
+
+@Composable
+private fun TaylorFourierSection(
+    state: ToolsUiState,
+    strings: UiStrings,
+    isPt: Boolean,
+    onSelectMode: (SeriesMode) -> Unit,
+    onStepOrder: (Int) -> Unit,
+    onEditExpr: () -> Unit,
+    onEditParam: () -> Unit,
+    onPreset: (ExprPreset) -> Unit,
+    onCompute: () -> Unit
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.seriesMode == SeriesMode.TAYLOR,
+                    onClick = { onSelectMode(SeriesMode.TAYLOR) },
+                    label = { Text(if (isPt) "Série de Taylor" else "Taylor Series") }
+                )
+                FilterChip(
+                    selected = state.seriesMode == SeriesMode.FOURIER,
+                    onClick = { onSelectMode(SeriesMode.FOURIER) },
+                    label = { Text(if (isPt) "Série de Fourier" else "Fourier Series") }
+                )
+            }
+
+            PresetChipRow(
+                presets = if (state.seriesMode == SeriesMode.TAYLOR) ToolsCatalog.taylorPresets else ToolsCatalog.fourierPresets,
+                isPt = isPt,
+                onSelect = onPreset
+            )
+
+            FieldLabel(if (isPt) "Função f(x)" else "Function f(x)")
+            ClickableLatexField(
+                rawExpr = state.seriesExpr,
+                isActive = state.keypadVisible && state.activeField == ActiveEditorField.SeriesExpr,
+                onClick = onEditExpr
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    FieldLabel(
+                        if (state.seriesMode == SeriesMode.TAYLOR) {
+                            if (isPt) "Centro x₀" else "Center x₀"
+                        } else {
+                            if (isPt) "Meio-período L" else "Half-period L"
+                        }
+                    )
+                    ClickableLatexField(
+                        rawExpr = state.seriesParam,
+                        isActive = state.keypadVisible && state.activeField == ActiveEditorField.SeriesParam,
+                        onClick = onEditParam
+                    )
+                }
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    FieldLabel(
+                        if (state.seriesMode == SeriesMode.TAYLOR) {
+                            if (isPt) "Ordem n" else "Order n"
+                        } else {
+                            if (isPt) "Harmônicos N" else "Terms N"
+                        }
+                    )
+                    DimensionStepper(
+                        label = "${state.seriesOrder}",
+                        canMinus = state.seriesOrder > 1,
+                        canPlus = state.seriesOrder < (if (state.seriesMode == SeriesMode.TAYLOR) 10 else 6),
+                        onMinus = { onStepOrder(-1) },
+                        onPlus = { onStepOrder(1) }
+                    )
+                }
+            }
+
+            Button(
+                onClick = onCompute,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.isLoading
+            ) {
+                Text(strings.compute)
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 3. TANGENT_AREA
+// =============================================================================
+
+@Composable
+private fun TangentAreaSection(
+    state: ToolsUiState,
+    strings: UiStrings,
+    isPt: Boolean,
+    onSelectMode: (TangentAreaMode) -> Unit,
+    onToggleAutoBounds: () -> Unit,
+    onEditF: () -> Unit,
+    onEditSecond: () -> Unit,
+    onEditXMin: () -> Unit,
+    onEditXMax: () -> Unit,
+    onPreset: (ExprPreset) -> Unit,
+    onCompute: () -> Unit
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.tanAreaMode == TangentAreaMode.TANGENT,
+                    onClick = { onSelectMode(TangentAreaMode.TANGENT) },
+                    label = { Text(if (isPt) "Reta Tangente" else "Tangent Line") }
+                )
+                FilterChip(
+                    selected = state.tanAreaMode == TangentAreaMode.AREA,
+                    onClick = { onSelectMode(TangentAreaMode.AREA) },
+                    label = { Text(if (isPt) "Área entre Curvas" else "Area Between Curves") }
+                )
+            }
+
+            PresetChipRow(
+                presets = if (state.tanAreaMode == TangentAreaMode.TANGENT) ToolsCatalog.tangentPresets else ToolsCatalog.areaPresets,
+                isPt = isPt,
+                onSelect = onPreset
+            )
+
+            FieldLabel(if (isPt) "Curva f(x)" else "Curve f(x)")
+            ClickableLatexField(
+                rawExpr = state.tanAreaF,
+                isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaF,
+                onClick = onEditF
+            )
+
+            FieldLabel(
+                if (state.tanAreaMode == TangentAreaMode.TANGENT) {
+                    if (isPt) "Ponto de tangência x₀" else "Tangent point x₀"
+                } else {
+                    if (isPt) "Segunda curva g(x)" else "Second curve g(x)"
+                }
+            )
+            ClickableLatexField(
+                rawExpr = state.tanAreaSecond,
+                isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaSecond,
+                onClick = onEditSecond
+            )
+
+            if (state.tanAreaMode == TangentAreaMode.AREA) {
+                FilterChip(
+                    selected = state.tanAreaAutoBounds,
+                    onClick = onToggleAutoBounds,
+                    label = {
+                        Text(
+                            if (isPt) "Usar interseções automáticas" else "Auto-find intersections"
+                        )
+                    }
+                )
+                if (!state.tanAreaAutoBounds) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FieldLabel("xₘᵢₙ")
+                            ClickableLatexField(
+                                rawExpr = state.tanAreaXMin,
+                                isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaXMin,
+                                onClick = onEditXMin
+                            )
+                        }
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            FieldLabel("xₘₐₓ")
+                            ClickableLatexField(
+                                rawExpr = state.tanAreaXMax,
+                                isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaXMax,
+                                onClick = onEditXMax
+                            )
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = onCompute,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.isLoading
+            ) {
+                Text(strings.compute)
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 4. MULTI_INTEGRAL
 // =============================================================================
 
 @Composable
@@ -401,11 +999,7 @@ private fun MultiIntegralSection(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                text = strings.coordinates,
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            FieldLabel(strings.coordinates)
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -426,29 +1020,19 @@ private fun MultiIntegralSection(
                     FilterChip(
                         selected = state.multiBounds.size == 3,
                         onClick = onToggle3d,
-                        label = { Text(if (state.multiBounds.size == 3) "3D (dx dy dz)" else "2D (dx dy)") }
+                        label = { Text(if (state.multiBounds.size == 3) "3D (dz dy dx)" else "2D (dy dx)") }
                     )
                 }
             }
 
-            // Integrand field
-            Text(
-                text = if (isPt) "Integrando f" else "Integrand f",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            FieldLabel(if (isPt) "Integrando f" else "Integrand f")
             ClickableLatexField(
                 rawExpr = state.multiIntegrand,
-                isActive = state.keypadVisible && state.multiEditTarget == MultiEditTarget.INTEGRAND,
+                isActive = state.keypadVisible && state.activeField == ActiveEditorField.MultiIntegrand,
                 onClick = onEditIntegrand
             )
 
-            // Bounds (inner to outer)
-            Text(
-                text = if (isPt) "Limites (de dentro para fora)" else "Bounds (inner to outer)",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            FieldLabel(if (isPt) "Limites (de dentro para fora)" else "Bounds (inner to outer)")
             state.multiBounds.forEachIndexed { idx, bound ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -469,8 +1053,7 @@ private fun MultiIntegralSection(
                         ClickableLatexField(
                             rawExpr = bound.lo,
                             isActive = state.keypadVisible &&
-                                state.multiEditTarget == MultiEditTarget.BOUND_LO &&
-                                state.multiEditBoundIndex == idx,
+                                state.activeField == ActiveEditorField.MultiBoundField(idx, false),
                             onClick = { onEditBound(idx, false) }
                         )
                     }
@@ -479,8 +1062,7 @@ private fun MultiIntegralSection(
                         ClickableLatexField(
                             rawExpr = bound.hi,
                             isActive = state.keypadVisible &&
-                                state.multiEditTarget == MultiEditTarget.BOUND_HI &&
-                                state.multiEditBoundIndex == idx,
+                                state.activeField == ActiveEditorField.MultiBoundField(idx, true),
                             onClick = { onEditBound(idx, true) }
                         )
                     }
@@ -518,7 +1100,242 @@ private fun MultiIntegralSection(
 }
 
 // =============================================================================
-// Tool 2: Matrices
+// 5. VECTOR_CALC (Grad, Div, Curl, Laplacian with friendly Fx, Fy, Fz fields)
+// =============================================================================
+
+@Composable
+private fun VectorCalcSection(
+    state: ToolsUiState,
+    strings: UiStrings,
+    isPt: Boolean,
+    onSelectOp: (VectorCalcOp) -> Unit,
+    onToggle3d: () -> Unit,
+    onEditScalar: () -> Unit,
+    onEditFx: () -> Unit,
+    onEditFy: () -> Unit,
+    onEditFz: () -> Unit,
+    onPreset: (scalar: String, fx: String, fy: String, fz: String) -> Unit,
+    onCompute: () -> Unit
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val ops = listOf(
+                VectorCalcOp.GRAD to if (isPt) "∇f Gradiente" else "∇f Gradient",
+                VectorCalcOp.DIV to if (isPt) "∇·F Divergente" else "∇·F Divergence",
+                VectorCalcOp.CURL to if (isPt) "∇×F Rotacional" else "∇×F Curl",
+                VectorCalcOp.LAP to if (isPt) "∇²f Laplaciano" else "∇²f Laplacian"
+            )
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                ops.forEach { (op, label) ->
+                    FilterChip(
+                        selected = state.vectorCalcOp == op,
+                        onClick = { onSelectOp(op) },
+                        label = { Text(label) }
+                    )
+                }
+            }
+
+            // Presets tailored to the active differential operator
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                when (state.vectorCalcOp) {
+                    VectorCalcOp.GRAD -> {
+                        AssistChip(
+                            onClick = { onPreset("x^2*y + y*z^2", "", "", "") },
+                            label = { Text("x²y + yz²") }
+                        )
+                        AssistChip(
+                            onClick = { onPreset("sin(x*y) + z^2", "", "", "") },
+                            label = { Text("sin(xy) + z²") }
+                        )
+                    }
+                    VectorCalcOp.LAP -> {
+                        AssistChip(
+                            onClick = { onPreset("x^2 + y^2 + z^2", "", "", "") },
+                            label = { Text("x² + y² + z²") }
+                        )
+                        AssistChip(
+                            onClick = { onPreset("x^3 - 3*x*y^2", "", "", "") },
+                            label = { Text(if (isPt) "Harmônica (x³−3xy²)" else "Harmonic (x³−3xy²)") }
+                        )
+                    }
+                    VectorCalcOp.DIV -> {
+                        AssistChip(
+                            onClick = { onPreset("", "x^2*y", "y^2*z", "z^2*x") },
+                            label = { Text("(x²y, y²z, z²x)") }
+                        )
+                        AssistChip(
+                            onClick = { onPreset("", "x", "y", "z") },
+                            label = { Text(if (isPt) "Radial (x, y, z)" else "Radial (x, y, z)") }
+                        )
+                    }
+                    VectorCalcOp.CURL -> {
+                        AssistChip(
+                            onClick = { onPreset("", "-y", "x", "0") },
+                            label = { Text(if (isPt) "Vórtice (−y, x, 0)" else "Vortex (−y, x, 0)") }
+                        )
+                        AssistChip(
+                            onClick = { onPreset("", "x*z", "y*z", "-(x^2+y^2)") },
+                            label = { Text("(xz, yz, −x²−y²)") }
+                        )
+                    }
+                }
+            }
+
+            if (state.vectorCalcOp != VectorCalcOp.CURL) {
+                FilterChip(
+                    selected = state.vectorCalc3d,
+                    onClick = onToggle3d,
+                    label = { Text(if (state.vectorCalc3d) "3D (x, y, z)" else "2D (x, y)") }
+                )
+            }
+
+            if (!state.vectorCalcOp.isVectorField) {
+                FieldLabel(
+                    if (isPt) "Campo escalar f(${if (state.vectorCalc3d) "x, y, z" else "x, y"})"
+                    else "Scalar field f(${if (state.vectorCalc3d) "x, y, z" else "x, y"})"
+                )
+                ClickableLatexField(
+                    rawExpr = state.vecScalarExpr,
+                    isActive = state.keypadVisible && state.activeField == ActiveEditorField.VecScalar,
+                    onClick = onEditScalar
+                )
+            } else {
+                FieldLabel(if (isPt) "Componentes do campo vetorial F = (Fx, Fy, Fz)" else "Vector field components F = (Fx, Fy, Fz)")
+                LabeledLatexRow("Fx", state.vecFx, state.keypadVisible && state.activeField == ActiveEditorField.VecFx, onEditFx)
+                LabeledLatexRow("Fy", state.vecFy, state.keypadVisible && state.activeField == ActiveEditorField.VecFy, onEditFy)
+                if (state.vectorCalc3d || state.vectorCalcOp == VectorCalcOp.CURL) {
+                    LabeledLatexRow("Fz", state.vecFz, state.keypadVisible && state.activeField == ActiveEditorField.VecFz, onEditFz)
+                }
+            }
+
+            Button(
+                onClick = onCompute,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.isLoading
+            ) {
+                Text(strings.compute)
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 6. VECTORS_3D
+// =============================================================================
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun Vectors3dSection(
+    state: ToolsUiState,
+    strings: UiStrings,
+    isPt: Boolean,
+    onSelectOp: (Vector3dOp) -> Unit,
+    onEditComp: (isSecond: Boolean, axis: Int) -> Unit,
+    onPreset: (String, String, String, String, String, String) -> Unit,
+    onCompute: () -> Unit
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val ops = listOf(
+                Vector3dOp.DOT to if (isPt) "Escalar u·v" else "Dot u·v",
+                Vector3dOp.CROSS to if (isPt) "Vetorial u×v" else "Cross u×v",
+                Vector3dOp.ANGLE to if (isPt) "Ângulo θ" else "Angle θ",
+                Vector3dOp.PROJ to if (isPt) "Projeção proj_v(u)" else "Proj_v(u)",
+                Vector3dOp.NORM to if (isPt) "Norma ‖u‖" else "Norm ‖u‖",
+                Vector3dOp.UNIT to if (isPt) "Versor û" else "Unit û"
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ops.forEach { (op, label) ->
+                    FilterChip(
+                        selected = state.vec3dOp == op,
+                        onClick = { onSelectOp(op) },
+                        label = { Text(label) }
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AssistChip(
+                    onClick = { onPreset("1", "2", "3", "4", "-1", "2") },
+                    label = { Text("(1,2,3) & (4,-1,2)") }
+                )
+                AssistChip(
+                    onClick = { onPreset("3", "4", "12", "1", "0", "0") },
+                    label = { Text(if (isPt) "Pitagórico (3,4,12)" else "Pythagorean (3,4,12)") }
+                )
+                AssistChip(
+                    onClick = { onPreset("1", "0", "0", "0", "1", "0") },
+                    label = { Text(if (isPt) "Ortogonais î, ĵ" else "Orthogonal î, ĵ") }
+                )
+            }
+
+            FieldLabel(if (isPt) "Vetor u = (ux, uy, uz)" else "Vector u = (ux, uy, uz)")
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("ux" to state.uX, "uy" to state.uY, "uz" to state.uZ).forEachIndexed { idx, (lbl, v) ->
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(lbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ClickableLatexField(
+                            rawExpr = v,
+                            isActive = state.keypadVisible && state.activeField == ActiveEditorField.Vec3dComp(false, idx),
+                            onClick = { onEditComp(false, idx) }
+                        )
+                    }
+                }
+            }
+
+            if (state.vec3dOp.usesSecondVector) {
+                FieldLabel(if (isPt) "Vetor v = (vx, vy, vz)" else "Vector v = (vx, vy, vz)")
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf("vx" to state.vX, "vy" to state.vY, "vz" to state.vZ).forEachIndexed { idx, (lbl, v) ->
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(lbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            ClickableLatexField(
+                                rawExpr = v,
+                                isActive = state.keypadVisible && state.activeField == ActiveEditorField.Vec3dComp(true, idx),
+                                onClick = { onEditComp(true, idx) }
+                            )
+                        }
+                    }
+                }
+            }
+
+            Button(
+                onClick = onCompute,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.isLoading
+            ) {
+                Text(strings.compute)
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 7. MATRIX & LINEAR SYSTEMS
 // =============================================================================
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -529,7 +1346,9 @@ private fun MatrixSection(
     isPt: Boolean,
     onResize: (Int, Int) -> Unit,
     onEditCell: (Int, Int) -> Unit,
+    onEditRhs: (Int) -> Unit,
     onSelectOp: (String) -> Unit,
+    onPreset: (List<List<String>>, String, List<String>) -> Unit,
     onCompute: () -> Unit
 ) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -537,7 +1356,34 @@ private fun MatrixSection(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            // Dimension controls
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AssistChip(
+                    onClick = { onPreset(listOf(listOf("1", "2"), listOf("3", "4")), "det", listOf("5", "7")) },
+                    label = { Text("2×2 det") }
+                )
+                AssistChip(
+                    onClick = { onPreset(listOf(listOf("2", "1"), listOf("1", "3")), "solve", listOf("5", "7")) },
+                    label = { Text(if (isPt) "Sistema 2×2 Ax=b" else "2×2 System Ax=b") }
+                )
+                AssistChip(
+                    onClick = {
+                        onPreset(
+                            listOf(listOf("2", "1", "-1"), listOf("-3", "-1", "2"), listOf("-2", "1", "2")),
+                            "solve",
+                            listOf("8", "-11", "-3")
+                        )
+                    },
+                    label = { Text(if (isPt) "Sistema 3×3 Ax=b" else "3×3 System Ax=b") }
+                )
+                AssistChip(
+                    onClick = { onPreset(listOf(listOf("4", "1"), listOf("1", "4")), "eig", listOf("1", "1")) },
+                    label = { Text(if (isPt) "Autovalores 2×2" else "2×2 Eigen") }
+                )
+            }
+
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -559,69 +1405,77 @@ private fun MatrixSection(
                 )
             }
 
-            // Visual editable M x N grid
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(MaterialTheme.colorScheme.surfaceContainerLowest)
-                    .padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            val showRhs = state.selectedMatrixOp == "solve"
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                for (r in 0 until state.matrixRows) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        for (c in 0 until state.matrixCols) {
-                            val valText = state.matrixGrid.getOrNull(r)?.getOrNull(c) ?: "0"
-                            val isEditing = state.keypadVisible && state.editingCell == (r to c)
-                            Surface(
-                                onClick = { onEditCell(r, c) },
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(44.dp)
-                                    .border(
-                                        width = if (isEditing) 1.5.dp else 1.dp,
-                                        color = if (isEditing) {
-                                            MaterialTheme.colorScheme.primary
-                                        } else {
-                                            MaterialTheme.colorScheme.outlineVariant
-                                        },
-                                        shape = RoundedCornerShape(10.dp)
-                                    ),
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (isEditing) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-                                } else {
-                                    MaterialTheme.colorScheme.surface
-                                }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(
-                                        text = valText.ifBlank { "0" },
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        fontWeight = FontWeight.Medium,
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MaterialTheme.colorScheme.surfaceContainerLowest)
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    for (r in 0 until state.matrixRows) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            for (c in 0 until state.matrixCols) {
+                                val valText = state.matrixGrid.getOrNull(r)?.getOrNull(c) ?: "0"
+                                val isEditing = state.keypadVisible && state.activeField == ActiveEditorField.MatrixCell(r, c)
+                                MatrixCellBox(
+                                    text = valText,
+                                    isEditing = isEditing,
+                                    onClick = { onEditCell(r, c) },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
+                        }
+                    }
+                }
+
+                if (showRhs) {
+                    Text("=", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Column(
+                        modifier = Modifier
+                            .width(72.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.35f))
+                            .padding(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        for (r in 0 until state.matrixRows) {
+                            val bVal = state.matrixRhs.getOrNull(r) ?: "0"
+                            val isEditing = state.keypadVisible && state.activeField == ActiveEditorField.MatrixRhsCell(r)
+                            MatrixCellBox(
+                                text = bVal,
+                                isEditing = isEditing,
+                                onClick = { onEditRhs(r) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
                         }
                     }
                 }
             }
 
-            // Matrix operations
             val ops = listOf(
                 "det" to "det(A)",
                 "inv" to "A⁻¹",
                 "rref" to "RREF",
-                "eig" to if (isPt) "Autovalores (eig)" else "Eigen (eig)",
-                "rank" to if (isPt) "Posto (rank)" else "Rank",
-                "transpose" to "Aᵀ"
+                "solve" to "Ax = b",
+                "eig" to if (isPt) "Autovalores" else "Eigen",
+                "rank" to if (isPt) "Posto" else "Rank",
+                "transpose" to "Aᵀ",
+                "trace" to "tr(A)",
+                "lu" to "LU",
+                "qr" to "QR"
             )
             FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 ops.forEach { (op, label) ->
@@ -645,26 +1499,480 @@ private fun MatrixSection(
 }
 
 @Composable
-private fun DimensionStepper(
-    label: String,
-    canMinus: Boolean,
-    canPlus: Boolean,
-    onMinus: () -> Unit,
-    onPlus: () -> Unit
+private fun MatrixCellBox(
+    text: String,
+    isEditing: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onMinus, enabled = canMinus, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Rounded.Remove, contentDescription = null)
+    Surface(
+        onClick = onClick,
+        modifier = modifier
+            .height(44.dp)
+            .border(
+                width = if (isEditing) 1.5.dp else 1.dp,
+                color = if (isEditing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                shape = RoundedCornerShape(10.dp)
+            ),
+        shape = RoundedCornerShape(10.dp),
+        color = if (isEditing) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+        } else {
+            MaterialTheme.colorScheme.surface
         }
-        Text(text = label, style = MaterialTheme.typography.labelLarge)
-        IconButton(onClick = onPlus, enabled = canPlus, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Rounded.Add, contentDescription = null)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = text.ifBlank { "0" },
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                maxLines = 1
+            )
         }
     }
 }
 
 // =============================================================================
-// Tool 3: ODEs & Transforms
+// 8. BEAM (Simply Supported Beam Builder + 3 Engineering Presets)
+// =============================================================================
+
+@Composable
+private fun BeamSection(
+    state: ToolsUiState,
+    strings: UiStrings,
+    isPt: Boolean,
+    onEditSpan: () -> Unit,
+    onEditLoad: (index: Int, part: Int) -> Unit,
+    onAddLoad: (BeamLoadKind) -> Unit,
+    onRemoveLoad: (Int) -> Unit,
+    onPreset: (BeamPreset) -> Unit,
+    onCompute: () -> Unit
+) {
+    val previewSpec = remember(state.beamSpanL, state.beamLoads) {
+        ToolsPayloadBuilder.serializeBeamSpec(state.beamSpanL, state.beamLoads)
+    }
+
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ToolsCatalog.beamPresets.forEach { preset ->
+                    AssistChip(
+                        onClick = { onPreset(preset) },
+                        label = { Text(preset.label(isPt), maxLines = 1) }
+                    )
+                }
+            }
+
+            LabeledLatexRow(
+                label = if (isPt) "Vão L (m)" else "Span L (m)",
+                value = state.beamSpanL,
+                isActive = state.keypadVisible && state.activeField == ActiveEditorField.BeamSpan,
+                onClick = onEditSpan
+            )
+
+            FieldLabel(if (isPt) "Carregamentos (Apoio A em x=0, B em x=L)" else "Loads (Support A at x=0, B at x=L)")
+
+            state.beamLoads.forEachIndexed { idx, load ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = if (load.kind == BeamLoadKind.POINT) {
+                                    if (isPt) "Carga Pontual P #${idx + 1}" else "Point Load P #${idx + 1}"
+                                } else {
+                                    if (isPt) "Carga Distribuída w #${idx + 1}" else "Distributed Load w #${idx + 1}"
+                                },
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            if (state.beamLoads.size > 1) {
+                                IconButton(
+                                    onClick = { onRemoveLoad(idx) },
+                                    modifier = Modifier.size(28.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = if (isPt) "Remover" else "Remove",
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (load.kind == BeamLoadKind.POINT) "P (kN)" else "w (kN/m)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                ClickableLatexField(
+                                    rawExpr = load.magnitude,
+                                    isActive = state.keypadVisible && state.activeField == ActiveEditorField.BeamLoadField(idx, 0),
+                                    onClick = { onEditLoad(idx, 0) }
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = if (load.kind == BeamLoadKind.POINT) "x (m)" else "x₁ (m)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                ClickableLatexField(
+                                    rawExpr = load.posOrStart,
+                                    isActive = state.keypadVisible && state.activeField == ActiveEditorField.BeamLoadField(idx, 1),
+                                    onClick = { onEditLoad(idx, 1) }
+                                )
+                            }
+                            if (load.kind == BeamLoadKind.DISTRIBUTED) {
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = "x₂ (m)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    ClickableLatexField(
+                                        rawExpr = load.endPos,
+                                        isActive = state.keypadVisible && state.activeField == ActiveEditorField.BeamLoadField(idx, 2),
+                                        onClick = { onEditLoad(idx, 2) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedButton(
+                    onClick = { onAddLoad(BeamLoadKind.POINT) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isPt) "Pontual (P)" else "Point (P)", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = { onAddLoad(BeamLoadKind.DISTRIBUTED) },
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isPt) "Distribuída (w)" else "UDL (w)", maxLines = 1)
+                }
+            }
+
+            Surface(
+                shape = RoundedCornerShape(10.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Text(
+                    text = previewSpec,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                )
+            }
+
+            Button(
+                onClick = onCompute,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.isLoading
+            ) {
+                Text(if (isPt) "Calcular Reações e Mmáx" else "Compute Reactions & Mmax")
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 9. FORCES (Coplanar Forces Resultant)
+// =============================================================================
+
+@Composable
+private fun ForcesSection(
+    state: ToolsUiState,
+    strings: UiStrings,
+    isPt: Boolean,
+    onEditForce: (index: Int, isAngle: Boolean) -> Unit,
+    onAddForce: () -> Unit,
+    onRemoveForce: (Int) -> Unit,
+    onPreset: (ForcesPreset) -> Unit,
+    onCompute: () -> Unit
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ToolsCatalog.forcesPresets.forEach { preset ->
+                    AssistChip(
+                        onClick = { onPreset(preset) },
+                        label = { Text(preset.label(isPt), maxLines = 1) }
+                    )
+                }
+            }
+
+            FieldLabel(if (isPt) "Forças Coplanares (Módulo F e Ângulo θ° a partir de +x)" else "Coplanar Forces (Magnitude F & Angle θ° from +x)")
+
+            state.forceRows.forEachIndexed { idx, row ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.secondaryContainer,
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("F${idx + 1}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(if (isPt) "Módulo (N)" else "Mag (N)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ClickableLatexField(
+                            rawExpr = row.magnitude,
+                            isActive = state.keypadVisible && state.activeField == ActiveEditorField.ForceField(idx, false),
+                            onClick = { onEditForce(idx, false) }
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("θ (°)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        ClickableLatexField(
+                            rawExpr = row.angleDeg,
+                            isActive = state.keypadVisible && state.activeField == ActiveEditorField.ForceField(idx, true),
+                            onClick = { onEditForce(idx, true) }
+                        )
+                    }
+                    if (state.forceRows.size > 1) {
+                        IconButton(
+                            onClick = { onRemoveForce(idx) },
+                            modifier = Modifier.size(32.dp)
+                        ) {
+                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+            }
+
+            OutlinedButton(
+                onClick = onAddForce,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(4.dp))
+                Text(if (isPt) "Adicionar força" else "Add force")
+            }
+
+            Button(
+                onClick = onCompute,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.isLoading
+            ) {
+                Text(strings.compute)
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 10. KINEMATICS (SUVAT & Projectiles)
+// =============================================================================
+
+@Composable
+private fun KinematicsSection(
+    state: ToolsUiState,
+    strings: UiStrings,
+    isPt: Boolean,
+    onSelectMode: (KinematicsMode) -> Unit,
+    onEditSuvat: (String) -> Unit,
+    onClearSuvat: (String) -> Unit,
+    onEditProj: (String) -> Unit,
+    onSuvatPreset: (SuvatPreset) -> Unit,
+    onProjPreset: (ProjectilePreset) -> Unit,
+    onCompute: () -> Unit
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(
+                    selected = state.kinematicsMode == KinematicsMode.SUVAT,
+                    onClick = { onSelectMode(KinematicsMode.SUVAT) },
+                    label = { Text(if (isPt) "MRUV (SUVAT)" else "SUVAT Motion") }
+                )
+                FilterChip(
+                    selected = state.kinematicsMode == KinematicsMode.PROJECTILE,
+                    onClick = { onSelectMode(KinematicsMode.PROJECTILE) },
+                    label = { Text(if (isPt) "Lançamento Oblíquo" else "Projectile") }
+                )
+            }
+
+            if (state.kinematicsMode == KinematicsMode.SUVAT) {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ToolsCatalog.suvatPresets.forEach { preset ->
+                        AssistChip(
+                            onClick = { onSuvatPreset(preset) },
+                            label = { Text(preset.label(isPt), maxLines = 1) }
+                        )
+                    }
+                }
+
+                val filledCount = listOf(state.suvatS, state.suvatU, state.suvatV, state.suvatA, state.suvatT)
+                    .count { it.isNotBlank() }
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = if (filledCount == 3) {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
+                    } else {
+                        MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f)
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (isPt) "Preencha exatamente 3 grandezas ($filledCount/3 preenchidas)"
+                        else "Fill in exactly 3 quantities ($filledCount/3 filled)",
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+
+                val suvatFields = listOf(
+                    Triple("s", if (isPt) "s — Deslocamento (m)" else "s — Displacement (m)", state.suvatS),
+                    Triple("u", if (isPt) "u — Vel. inicial (m/s)" else "u — Initial vel. (m/s)", state.suvatU),
+                    Triple("v", if (isPt) "v — Vel. final (m/s)" else "v — Final vel. (m/s)", state.suvatV),
+                    Triple("a", if (isPt) "a — Aceleração (m/s²)" else "a — Acceleration (m/s²)", state.suvatA),
+                    Triple("t", if (isPt) "t — Tempo (s)" else "t — Time (s)", state.suvatT)
+                )
+                suvatFields.forEach { (sym, label, value) ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            ClickableLatexField(
+                                rawExpr = value,
+                                isActive = state.keypadVisible && state.activeField == ActiveEditorField.SuvatField(sym),
+                                onClick = { onEditSuvat(sym) }
+                            )
+                        }
+                        if (value.isNotBlank()) {
+                            IconButton(onClick = { onClearSuvat(sym) }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+
+                Button(
+                    onClick = onCompute,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.isLoading && filledCount == 3
+                ) {
+                    Text(strings.compute)
+                }
+            } else {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ToolsCatalog.projectilePresets.forEach { preset ->
+                        AssistChip(
+                            onClick = { onProjPreset(preset) },
+                            label = { Text(preset.label(isPt), maxLines = 1) }
+                        )
+                    }
+                }
+
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        FieldLabel("v₀ (m/s)")
+                        ClickableLatexField(
+                            rawExpr = state.projV0,
+                            isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("v0"),
+                            onClick = { onEditProj("v0") }
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        FieldLabel(if (isPt) "Ângulo θ (°)" else "Angle θ (°)")
+                        ClickableLatexField(
+                            rawExpr = state.projAngle,
+                            isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("angle"),
+                            onClick = { onEditProj("angle") }
+                        )
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        FieldLabel(if (isPt) "Altura inicial h₀ (m)" else "Initial height h₀ (m)")
+                        ClickableLatexField(
+                            rawExpr = state.projH0,
+                            isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("h0"),
+                            onClick = { onEditProj("h0") }
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        FieldLabel("g (m/s²)")
+                        ClickableLatexField(
+                            rawExpr = state.projG,
+                            isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("g"),
+                            onClick = { onEditProj("g") }
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = onCompute,
+                    modifier = Modifier.fillMaxWidth(),
+                    enabled = !state.isLoading
+                ) {
+                    Text(strings.compute)
+                }
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 11. ODE_TRANSFORMS
 // =============================================================================
 
 @Composable
@@ -673,7 +1981,7 @@ private fun OdeTransformSection(
     strings: UiStrings,
     isPt: Boolean,
     onSelectOp: (String) -> Unit,
-    onSelectPreset: (String) -> Unit,
+    onPreset: (String) -> Unit,
     onEditExpr: () -> Unit,
     onCompute: () -> Unit
 ) {
@@ -705,7 +2013,7 @@ private fun OdeTransformSection(
             }
 
             val presets = when (state.odeOp) {
-                "ode" -> listOf("y'+y=0", "y''+4*y=0", "y'-2*x*y=0", "y'+2*y=e^(-x)")
+                "ode" -> listOf("y' + 2*y = e^(-x)", "y'' + 4*y = 0", "y' + 2*y = 0, y(0) = 3", "y' - 2*x*y = 0")
                 "laplace" -> listOf("t^2*e^(-3*t)", "sin(2*t)", "cos(3*t)*e^(-t)")
                 "ilaplace" -> listOf("1/(s^2+4)", "s/(s^2+2*s+5)", "1/(s*(s+1))")
                 "ftrans" -> listOf("e^(-abs(t))", "e^(-t^2)")
@@ -721,7 +2029,7 @@ private fun OdeTransformSection(
                 ) {
                     presets.forEach { preset ->
                         AssistChip(
-                            onClick = { onSelectPreset(preset) },
+                            onClick = { onPreset(preset) },
                             label = { Text(preset, maxLines = 1) }
                         )
                     }
@@ -730,7 +2038,7 @@ private fun OdeTransformSection(
 
             ClickableLatexField(
                 rawExpr = state.odeExpr,
-                isActive = state.keypadVisible,
+                isActive = state.keypadVisible && state.activeField == ActiveEditorField.OdeExpr,
                 onClick = onEditExpr
             )
 
@@ -746,7 +2054,153 @@ private fun OdeTransformSection(
 }
 
 // =============================================================================
-// Tool 4: Units (Pure numeric keypad + unit chips, zero QWERTY keyboard)
+// 12. COMPLEX_PHASOR
+// =============================================================================
+
+@Composable
+private fun ComplexPhasorSection(
+    state: ToolsUiState,
+    strings: UiStrings,
+    isPt: Boolean,
+    onEditExpr: () -> Unit,
+    onPreset: (ExprPreset) -> Unit,
+    onCompute: () -> Unit
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PresetChipRow(
+                presets = ToolsCatalog.complexPresets,
+                isPt = isPt,
+                onSelect = onPreset
+            )
+            FieldLabel(if (isPt) "Expressão complexa / fasor (use i)" else "Complex / phasor expression (use i)")
+            ClickableLatexField(
+                rawExpr = state.complexExpr,
+                isActive = state.keypadVisible && state.activeField == ActiveEditorField.ComplexExpr,
+                onClick = onEditExpr
+            )
+            Button(
+                onClick = onCompute,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !state.isLoading
+            ) {
+                Text(strings.compute)
+            }
+        }
+    }
+}
+
+// =============================================================================
+// 13. STATS (Interactive Sample Chips + Inline Numeric Pad)
+// =============================================================================
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StatsSection(
+    state: ToolsUiState,
+    strings: UiStrings,
+    isPt: Boolean,
+    onDigit: (String) -> Unit,
+    onCommitValue: () -> Unit,
+    onRemoveValue: (Int) -> Unit,
+    onClearAll: () -> Unit,
+    onPreset: (ExprPreset) -> Unit,
+    onCompute: () -> Unit
+) {
+    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            PresetChipRow(
+                presets = ToolsCatalog.statsPresets,
+                isPt = isPt,
+                onSelect = onPreset
+            )
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FieldLabel(
+                    if (isPt) "Amostra (n = ${state.statsValues.size})"
+                    else "Sample (n = ${state.statsValues.size})"
+                )
+                if (state.statsValues.isNotEmpty()) {
+                    AssistChip(
+                        onClick = onClearAll,
+                        label = { Text(if (isPt) "Limpar tudo" else "Clear all") }
+                    )
+                }
+            }
+
+            if (state.statsValues.isNotEmpty()) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    state.statsValues.forEachIndexed { idx, v ->
+                        InputChip(
+                            selected = false,
+                            onClick = { onRemoveValue(idx) },
+                            label = { Text(v) },
+                            trailingIcon = {
+                                if (state.statsValues.size > 1) {
+                                    Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp))
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Entry preview + Add button
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(
+                        text = state.statsEntryBuffer.ifBlank { if (isPt) "Digite um valor..." else "Enter value..." },
+                        style = MaterialTheme.typography.titleMedium,
+                        color = if (state.statsEntryBuffer.isBlank()) {
+                            MaterialTheme.colorScheme.onSurfaceVariant
+                        } else {
+                            MaterialTheme.colorScheme.onSurface
+                        },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+                FilledTonalButton(
+                    onClick = onCommitValue,
+                    enabled = state.statsEntryBuffer.isNotBlank()
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text(if (isPt) "Adicionar" else "Add")
+                }
+            }
+
+            InlineNumericPad(
+                actionLabel = strings.compute,
+                onDigit = onDigit,
+                onAction = onCompute
+            )
+        }
+    }
+}
+
+// =============================================================================
+// 14. UNITS (Mechanical Engineering Presets + Dimensional Converter)
 // =============================================================================
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -760,6 +2214,7 @@ private fun UnitsSection(
     onSelectTo: (String) -> Unit,
     onSwapUnits: () -> Unit,
     onDigit: (String) -> Unit,
+    onPreset: (UnitPreset) -> Unit,
     onCompute: () -> Unit
 ) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -767,28 +2222,32 @@ private fun UnitsSection(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val catLabels = listOf(
-                UnitCategory.LENGTH to if (isPt) "Comprimento" else "Length",
-                UnitCategory.SPEED to if (isPt) "Velocidade" else "Speed",
-                UnitCategory.TEMP to if (isPt) "Temperatura" else "Temperature",
-                UnitCategory.PRESSURE to if (isPt) "Pressão" else "Pressure",
-                UnitCategory.MASS to if (isPt) "Massa" else "Mass",
-                UnitCategory.ENERGY to if (isPt) "Energia" else "Energy"
-            )
+            FieldLabel(if (isPt) "Atalhos de Engenharia Mecânica" else "Mechanical Engineering Presets")
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                catLabels.forEach { (cat, label) ->
-                    FilterChip(
-                        selected = state.unitCategory == cat,
-                        onClick = { onSelectCategory(cat) },
-                        label = { Text(label) }
+                ToolsCatalog.unitPresets.forEach { preset ->
+                    AssistChip(
+                        onClick = { onPreset(preset) },
+                        label = { Text(preset.label(isPt), maxLines = 1) }
                     )
                 }
             }
 
-            // Value readout
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                UnitCategory.entries.forEach { cat ->
+                    FilterChip(
+                        selected = state.unitCustomExpr.isBlank() && state.unitCategory == cat,
+                        onClick = { onSelectCategory(cat) },
+                        label = { Text(cat.label(isPt)) }
+                    )
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -801,29 +2260,33 @@ private fun UnitsSection(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = state.unitValue.ifBlank { "0" },
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "${state.unitFrom} → ${state.unitTo}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    if (state.unitCustomExpr.isNotBlank()) {
+                        Text(
+                            text = state.unitCustomExpr,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    } else {
+                        Text(
+                            text = state.unitValue.ifBlank { "0" },
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = "${state.unitFrom} → ${state.unitTo}",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
             }
 
-            // From -> To unit chips
-            Text(
-                text = if (isPt) "De:" else "From:",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            FieldLabel(if (isPt) "De:" else "From:")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 state.unitCategory.units.forEach { u ->
                     FilterChip(
-                        selected = state.unitFrom == u,
+                        selected = state.unitCustomExpr.isBlank() && state.unitFrom == u,
                         onClick = { onSelectFrom(u) },
                         label = { Text(u) }
                     )
@@ -835,11 +2298,7 @@ private fun UnitsSection(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = if (isPt) "Para:" else "To:",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                FieldLabel(if (isPt) "Para:" else "To:")
                 FilledTonalIconButton(onClick = onSwapUnits, modifier = Modifier.size(34.dp)) {
                     Icon(Icons.Rounded.SwapHoriz, contentDescription = null)
                 }
@@ -847,73 +2306,24 @@ private fun UnitsSection(
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 state.unitCategory.units.forEach { u ->
                     FilterChip(
-                        selected = state.unitTo == u,
+                        selected = state.unitCustomExpr.isBlank() && state.unitTo == u,
                         onClick = { onSelectTo(u) },
                         label = { Text(u) }
                     )
                 }
             }
 
-            // Dedicated inline numeric keypad
-            val rows = listOf(
-                listOf("7", "8", "9", "DEL"),
-                listOf("4", "5", "6", "AC"),
-                listOf("1", "2", "3", "-"),
-                listOf("0", ".", "=")
+            InlineNumericPad(
+                actionLabel = strings.compute,
+                onDigit = onDigit,
+                onAction = onCompute
             )
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                rows.forEach { row ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        row.forEach { key ->
-                            val weight = if (key == "=") 2f else 1f
-                            val isAction = key == "="
-                            Surface(
-                                onClick = {
-                                    if (isAction) onCompute() else onDigit(key)
-                                },
-                                modifier = Modifier
-                                    .weight(weight)
-                                    .height(44.dp),
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isAction) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceContainerHigh
-                                }
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    if (key == "DEL") {
-                                        Icon(
-                                            Icons.AutoMirrored.Rounded.Backspace,
-                                            contentDescription = "Backspace",
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    } else {
-                                        Text(
-                                            text = if (isAction) strings.compute else key,
-                                            style = MaterialTheme.typography.titleMedium,
-                                            color = if (isAction) {
-                                                MaterialTheme.colorScheme.onPrimary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurface
-                                            }
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
 
 // =============================================================================
-// Tool 5: Practice
+// 15. PRACTICE
 // =============================================================================
 
 @Composable
@@ -1017,14 +2427,10 @@ private fun PracticeSection(
                     }
                 }
 
-                Text(
-                    text = if (isPt) "Sua resposta:" else "Your answer:",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                FieldLabel(if (isPt) "Sua resposta:" else "Your answer:")
                 ClickableLatexField(
                     rawExpr = state.practiceUserAnswer,
-                    isActive = state.keypadVisible,
+                    isActive = state.keypadVisible && state.activeField == ActiveEditorField.PracticeAnswer,
                     onClick = onEditAnswer
                 )
 
@@ -1042,11 +2448,7 @@ private fun PracticeSection(
                 val isOk = clean.correct
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (isOk) {
-                        MaterialTheme.colorScheme.primaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.errorContainer
-                    },
+                    color = if (isOk) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -1057,11 +2459,7 @@ private fun PracticeSection(
                             Icon(
                                 imageVector = if (isOk) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
                                 contentDescription = null,
-                                tint = if (isOk) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                }
+                                tint = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
@@ -1081,11 +2479,7 @@ private fun PracticeSection(
                             LatexView(
                                 tex = expTex,
                                 textSizeSp = 18f,
-                                color = if (isOk) {
-                                    MaterialTheme.colorScheme.onPrimaryContainer
-                                } else {
-                                    MaterialTheme.colorScheme.onErrorContainer
-                                }
+                                color = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
                             )
                         }
                     }
@@ -1096,8 +2490,458 @@ private fun PracticeSection(
 }
 
 // =============================================================================
-// Shared UI Helpers
+// Shared Rich Result Card (LaTeX + Sections + StepsBottomSheet + Export PDF)
 // =============================================================================
+
+@Composable
+private fun RichToolResultCard(
+    result: SympyResult,
+    strings: UiStrings,
+    isPt: Boolean,
+    plotCandidate: String?,
+    calcCandidate: String?,
+    onOpenSteps: () -> Unit,
+    onExportPdf: () -> Unit,
+    onPlotInGraph: (String) -> Unit,
+    onOpenInCalculator: (String) -> Unit
+) {
+    val isError = result.error || !result.ok
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(20.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = result.title.ifBlank { if (isPt) "Resultado" else "Result" },
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                )
+                val verif = result.verificationText.ifBlank {
+                    if (isPt) result.verificationPt else result.verificationEn
+                }.ifBlank { result.check }
+                if (verif.isNotBlank() && !isError) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = verif,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+
+            if (result.latex.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                            .horizontalScroll(rememberScrollState())
+                    ) {
+                        LatexView(
+                            tex = result.latex,
+                            textSizeSp = 21f,
+                            displayMode = true,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
+            }
+
+            if (result.result.isNotBlank()) {
+                Text(
+                    text = result.result,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
+                )
+            }
+
+            if (result.decimal.isNotBlank()) {
+                Text(
+                    text = "≈ ${result.decimal}",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+
+            if (result.sections.isNotEmpty()) {
+                HorizontalDivider()
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    result.sections.forEach { sec ->
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceContainerLow,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (sec.title.isNotBlank()) {
+                                    Text(
+                                        text = sec.title,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                if (sec.latex.isNotBlank()) {
+                                    Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                        LatexView(
+                                            tex = sec.latex,
+                                            textSizeSp = 16f,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                } else if (sec.value.isNotBlank()) {
+                                    Text(
+                                        text = sec.value,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!isError) {
+                HorizontalDivider()
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (result.steps.isNotEmpty()) {
+                        FilledTonalButton(
+                            onClick = onOpenSteps,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = if (isPt) "Ver passo a passo" else "Step-by-step",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    OutlinedButton(
+                        onClick = onExportPdf,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.PictureAsPdf,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (isPt) "Exportar PDF" else "Export PDF",
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (plotCandidate != null || calcCandidate != null) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        if (plotCandidate != null) {
+                            FilledTonalButton(
+                                onClick = { onPlotInGraph(plotCandidate) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(strings.plotInGraph, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                        if (calcCandidate != null) {
+                            OutlinedButton(
+                                onClick = { onOpenInCalculator(calcCandidate) },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp)
+                            ) {
+                                Icon(Icons.Rounded.Calculate, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(strings.openInCalculator, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =============================================================================
+// Shared UI Helpers & Docked MathKeypad
+// =============================================================================
+
+@Composable
+private fun ToolMathKeypadDock(
+    toolId: ToolId,
+    state: ToolsUiState,
+    settings: AppSettings,
+    strings: UiStrings,
+    onHide: () -> Unit,
+    onInsertToken: (MathKeyToken) -> Unit,
+    onInsertPrime: () -> Unit,
+    onBackspace: () -> Unit,
+    onClear: () -> Unit,
+    onSubmit: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(top = 6.dp, bottom = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                LatexView(
+                    tex = state.activeEditorLatex.ifBlank { "\\fgcolor{#FFA451}{\\vert}" },
+                    textSizeSp = 18f,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            FilledTonalIconButton(onClick = onHide) {
+                Icon(Icons.Rounded.Check, contentDescription = strings.close)
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState())
+                .padding(horizontal = 10.dp, vertical = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            val extraVars = when (toolId) {
+                ToolId.MULTI_INTEGRAL -> listOf("z", "r", "theta", "phi", "rho")
+                ToolId.VECTOR_CALC -> listOf("x", "y", "z")
+                ToolId.ODE_TRANSFORMS -> listOf("s", "w", "n", "z")
+                ToolId.COMPLEX_PHASOR -> listOf("i", "e", "pi")
+                ToolId.MATRIX -> listOf("a", "b", "k")
+                else -> listOf("x", "y", "t")
+            }
+            extraVars.forEach { v ->
+                val label = when (v) {
+                    "theta" -> "θ"
+                    "phi" -> "φ"
+                    "rho" -> "ρ"
+                    "pi" -> "π"
+                    else -> v
+                }
+                FilterChip(
+                    selected = false,
+                    onClick = { onInsertToken(MathKeyToken.Variable(v)) },
+                    label = { Text(label) }
+                )
+            }
+            if (toolId == ToolId.ODE_TRANSFORMS) {
+                FilterChip(selected = false, onClick = onInsertPrime, label = { Text("'") })
+                FilterChip(
+                    selected = false,
+                    onClick = { onInsertToken(MathKeyToken.Operator(OpKind.EQ)) },
+                    label = { Text("=") }
+                )
+                FilterChip(
+                    selected = false,
+                    onClick = { onInsertToken(MathKeyToken.Operator(OpKind.COMMA)) },
+                    label = { Text(",") }
+                )
+            }
+            FilterChip(selected = false, onClick = { onInsertToken(MathKeyToken.MoveLeft) }, label = { Text("◀") })
+            FilterChip(selected = false, onClick = { onInsertToken(MathKeyToken.MoveRight) }, label = { Text("▶") })
+        }
+
+        MathKeypad(
+            keyShapeStyle = settings.keyShapeStyle,
+            hapticsEnabled = settings.hapticsEnabled,
+            showGraphKeys = true,
+            showCalculusStrip = false,
+            decimalSeparator = settings.decimalSeparator,
+            isSolving = state.isLoading,
+            onInsertToken = onInsertToken,
+            onBackspace = onBackspace,
+            onClear = onClear,
+            onSubmit = onSubmit
+        )
+    }
+}
+
+@Composable
+private fun PresetChipRow(
+    presets: List<ExprPreset>,
+    isPt: Boolean,
+    onSelect: (ExprPreset) -> Unit
+) {
+    if (presets.isEmpty()) return
+    Row(
+        modifier = Modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        presets.forEach { preset ->
+            AssistChip(
+                onClick = { onSelect(preset) },
+                label = { Text(preset.label(isPt), maxLines = 1) }
+            )
+        }
+    }
+}
+
+@Composable
+private fun FieldLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+@Composable
+private fun LabeledLatexRow(
+    label: String,
+    value: String,
+    isActive: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(10.dp),
+            color = MaterialTheme.colorScheme.secondaryContainer
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+            )
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            ClickableLatexField(rawExpr = value, isActive = isActive, onClick = onClick)
+        }
+    }
+}
+
+@Composable
+private fun DimensionStepper(
+    label: String,
+    canMinus: Boolean,
+    canPlus: Boolean,
+    onMinus: () -> Unit,
+    onPlus: () -> Unit
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        IconButton(onClick = onMinus, enabled = canMinus, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Rounded.Remove, contentDescription = null)
+        }
+        Text(text = label, style = MaterialTheme.typography.labelLarge)
+        IconButton(onClick = onPlus, enabled = canPlus, modifier = Modifier.size(34.dp)) {
+            Icon(Icons.Rounded.Add, contentDescription = null)
+        }
+    }
+}
+
+@Composable
+private fun InlineNumericPad(
+    actionLabel: String,
+    onDigit: (String) -> Unit,
+    onAction: () -> Unit
+) {
+    val rows = listOf(
+        listOf("7", "8", "9", "DEL"),
+        listOf("4", "5", "6", "AC"),
+        listOf("1", "2", "3", "-"),
+        listOf("0", ".", "=")
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        rows.forEach { row ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                row.forEach { key ->
+                    val weight = if (key == "=") 2f else 1f
+                    val isAction = key == "="
+                    Surface(
+                        onClick = { if (isAction) onAction() else onDigit(key) },
+                        modifier = Modifier
+                            .weight(weight)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (isAction) {
+                            MaterialTheme.colorScheme.primary
+                        } else {
+                            MaterialTheme.colorScheme.surfaceContainerHigh
+                        }
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            if (key == "DEL") {
+                                Icon(
+                                    Icons.AutoMirrored.Rounded.Backspace,
+                                    contentDescription = "Backspace",
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            } else {
+                                Text(
+                                    text = if (isAction) actionLabel else key,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = if (isAction) {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
 
 @Composable
 private fun ClickableLatexField(
@@ -1147,217 +2991,6 @@ private fun ClickableLatexField(
                 textSizeSp = 18f,
                 color = MaterialTheme.colorScheme.onSurface
             )
-        }
-    }
-}
-
-@Composable
-private fun SympyResultCard(
-    result: SympyResult,
-    strings: UiStrings,
-    isPt: Boolean,
-    plotCandidate: String?,
-    calcCandidate: String?,
-    onPlotInGraph: (String) -> Unit,
-    onOpenInCalculator: (String) -> Unit
-) {
-    var expandedSteps by remember(result) { mutableStateOf(true) }
-    val isError = result.error || !result.ok
-
-    ElevatedCard(modifier = Modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = result.title.ifBlank { if (isPt) "Resultado" else "Result" },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                )
-                if (result.check.isNotBlank()) {
-                    Text(
-                        text = result.check,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.tertiary
-                    )
-                }
-            }
-
-            if (result.latex.isNotBlank()) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                ) {
-                    LatexView(
-                        tex = result.latex,
-                        textSizeSp = 22f,
-                        displayMode = true,
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                }
-            }
-            if (result.result.isNotBlank()) {
-                Text(
-                    text = result.result,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                )
-            }
-            if (result.decimal.isNotBlank()) {
-                Text(
-                    text = "≈ ${result.decimal}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            if (result.steps.isNotEmpty()) {
-                HorizontalDivider()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { expandedSteps = !expandedSteps }
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = strings.showStepsCount(result.steps.size),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
-                AnimatedVisibility(visible = expandedSteps) {
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        result.steps.forEachIndexed { idx, step ->
-                            StepRow(index = idx + 1, step = step, strings = strings)
-                        }
-                    }
-                }
-            }
-
-            if (!isError && (plotCandidate != null || calcCandidate != null)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (calcCandidate != null) {
-                        OutlinedButton(
-                            onClick = { onOpenInCalculator(calcCandidate) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.Rounded.Calculate, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.openInCalculator, maxLines = 1)
-                        }
-                    }
-                    if (plotCandidate != null) {
-                        OutlinedButton(
-                            onClick = { onPlotInGraph(plotCandidate) },
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text(strings.plotInGraph, maxLines = 1)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun StepRow(
-    index: Int,
-    step: SympyStep,
-    strings: UiStrings
-) {
-    var showWhy by remember(step) { mutableStateOf(false) }
-
-    Surface(
-        shape = RoundedCornerShape(10.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(10.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "$index. ${step.rule.ifBlank { step.en }}",
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.primary
-                )
-                if (step.why.isNotBlank() || step.whyEn.isNotBlank()) {
-                    IconButton(
-                        onClick = { showWhy = !showWhy },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.HelpOutline,
-                            contentDescription = strings.whyRuleTitle,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            if (step.segs.isNotEmpty()) {
-                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    step.segs.forEach { seg ->
-                        if (seg.k == "m") {
-                            Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                LatexView(
-                                    tex = seg.v,
-                                    textSizeSp = 15f,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                        } else if (seg.v.isNotBlank()) {
-                            Text(
-                                text = seg.v,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-            } else if (step.t.isNotBlank()) {
-                Text(
-                    text = step.t,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-
-            AnimatedVisibility(visible = showWhy) {
-                Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.6f),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text(
-                        text = step.why.ifBlank { step.whyEn },
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.padding(8.dp)
-                    )
-                }
-            }
         }
     }
 }

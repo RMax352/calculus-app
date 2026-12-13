@@ -11,11 +11,31 @@ import kotlin.math.PI
 
 enum class GraphMode {
     TWO_D,
+    IMPLICIT,
     POLAR,
     PARAM,
     THREE_D,
     BODE
 }
+
+data class GraphTableColumn(
+    val curveId: String,
+    val header: String,
+    val colorArgb: Long
+)
+
+data class GraphTableRow(
+    val paramValue: Double,
+    val paramFormatted: String,
+    val cells: List<String>
+)
+
+data class GraphTableData(
+    val paramHeader: String = "x",
+    val columns: List<GraphTableColumn> = emptyList(),
+    val rows: List<GraphTableRow> = emptyList(),
+    val cappedAt200: Boolean = false
+)
 
 enum class ControlSubMode(val wireKind: String) {
     BODE("bode"),
@@ -119,7 +139,13 @@ data class GraphUiState(
     val panelExpanded: Boolean = true,
     val keypadVisible: Boolean = false,
     val editorLatex: String = "",
-    val editorPlain: String = ""
+    val editorPlain: String = "",
+    val showTableSheet: Boolean = false,
+    val tableStart: String = "-5",
+    val tableEnd: String = "5",
+    val tableStep: String = "0.5",
+    val tableData: GraphTableData? = null,
+    val isTableEvaluating: Boolean = false
 )
 
 object GraphPalette {
@@ -177,6 +203,32 @@ object GraphExprHelper {
         return VAR_Y_REGEX.containsMatchIn(norm)
     }
 
+    fun normalizeImplicitForRust(raw: String): String? {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return null
+        val eqIdx = trimmed.indexOf('=')
+        return if (eqIdx >= 0) {
+            val lhs = normalizeForRust(trimmed.substring(0, eqIdx))
+            val rhs = normalizeForRust(trimmed.substring(eqIdx + 1).trimStart('='))
+            if (lhs.isEmpty() || rhs.isEmpty()) null else "($lhs)-($rhs)"
+        } else {
+            val norm = normalizeForRust(trimmed)
+            norm.ifEmpty { null }
+        }
+    }
+
+    fun formatTableValue(v: Double): String {
+        if (!v.isFinite()) return "—"
+        if (kotlin.math.abs(v) < 1e-11) return "0"
+        val av = kotlin.math.abs(v)
+        return when {
+            av >= 1e6 || av < 1e-4 -> String.format(java.util.Locale.US, "%.4e", v)
+            kotlin.math.abs(v - kotlin.math.round(v)) < 1e-9 && av < 1e9 ->
+                kotlin.math.round(v).toLong().toString()
+            else -> String.format(java.util.Locale.US, "%.4f", v).trimEnd('0').trimEnd('.')
+        }
+    }
+
     fun toCurveSpec(entry: GraphCurveEntry, mode: GraphMode): CurveSpec? {
         val raw = entry.exprRaw.trim()
         if (raw.isEmpty()) return null
@@ -185,14 +237,14 @@ object GraphExprHelper {
                 val eqIdx = raw.indexOf('=')
                 if (eqIdx >= 0) {
                     val lhs = raw.substring(0, eqIdx).trim()
-                    val rhs = raw.substring(eqIdx + 1).trim()
+                    val rhs = raw.substring(eqIdx + 1).trimStart('=').trim()
                     if (rhs.isEmpty()) return null
                     if (lhs.equals("y", ignoreCase = true) && !containsVarY(rhs)) {
                         buildCartSpec(entry, normalizeForRust(rhs))
                     } else if (lhs.equals("f(x)", ignoreCase = true) && !containsVarY(rhs)) {
                         buildCartSpec(entry, normalizeForRust(rhs))
                     } else {
-                        val implicitExpr = "(${normalizeForRust(lhs)})-(${normalizeForRust(rhs)})"
+                        val implicitExpr = normalizeImplicitForRust(raw) ?: return null
                         CurveSpec(id = entry.id, expr = implicitExpr, mode = "implicit")
                     }
                 } else if (containsVarY(raw)) {
@@ -200,6 +252,10 @@ object GraphExprHelper {
                 } else {
                     buildCartSpec(entry, normalizeForRust(raw))
                 }
+            }
+            GraphMode.IMPLICIT -> {
+                val implicitExpr = normalizeImplicitForRust(raw) ?: return null
+                CurveSpec(id = entry.id, expr = implicitExpr, mode = "implicit")
             }
             GraphMode.POLAR -> {
                 val body = raw.replace(Regex("^\\s*r\\s*=\\s*", RegexOption.IGNORE_CASE), "")
