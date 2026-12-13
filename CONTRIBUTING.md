@@ -1,11 +1,35 @@
-# Contributing
+# Contribuindo com `d/dx M3E` (Fork Experimental)
 
-Thanks for helping. Three things make a report or patch easy to use:
+Contribuições, relatos de bug e melhorias são bem-vindos. Para manter o projeto consistente, observe estas diretrizes:
 
-1. **Bugs**: open an issue with the exact input (as typed on the keypad), what you expected, what you got, the app version and a screenshot.
-2. **Fix the class, not the case**: if `x=2` fails, ask which family of inputs fails. Add a generator or a list of cases to `tests/` so the whole class stays fixed.
-3. **Keep the rules**: no INTERNET permission, keypad-only input, no plain-text math (typeset with KaTeX), and no prose inside step math.
+## 1. Relatos de Bug
+Abra uma issue contendo:
+- A expressão exata digitada no teclado ou ferramenta utilizada.
+- O resultado esperado e o resultado obtido.
+- A versão do app (`Configurações` ou tag da Release) e, se possível, uma captura de tela.
 
-Before a pull request, run the Python suites from `app/src/main/python` (`PYTHONPATH=. python3 ../../../../tests/<suite>.py`) and the keypad UI test in `tests/ui`.
-Do not copy code or assets from other calculator apps. Ideas are fine; code under GPL or other licenses is not.
-Translations: wording fixes for es, fr, de, pt, tr are welcome, since they were not reviewed by native speakers.
+## 2. Regras Arquiteturais Obrigatórias
+- **Zero permissão de rede:** nunca adicionar `android.permission.INTERNET` ou dependências que exijam acesso online.
+- **Zero `WebView`:** toda UI deve permanecer nativa em Kotlin + Jetpack Compose Material 3 Expressive, com fórmulas renderizadas por `JLaTeXMath-Android`.
+- **Compatibilidade Python 3.10:** todo código em `app/src/main/python/` roda no Chaquopy com Python `3.10`. Valide sempre com `ast.parse(..., feature_version=(3, 10))`.
+- **Corrigir a classe do problema:** ao corrigir um erro no motor simbólico ou pedagógico, adicione casos de regressão em `tests/` cobrindo a família inteira da entrada.
+- **Licença limpa:** não copie código ou assets de aplicativos sob licenças incompatíveis com MIT (ex.: GPL).
+
+## 3. Verificações Antes de um Pull Request
+```bash
+# 1. Testes Rust
+cd rust && cargo test --release
+
+# 2. Validação sintática Python 3.10 + suítes SymPy
+cd ../app/src/main/python
+python3 -c "import ast, glob; [ast.parse(open(f).read(), f, feature_version=(3,10)) for f in glob.glob('*.py')]"
+PYTHONPATH=. python3 ../../../../tests/pedagogy_suite.py
+PYTHONPATH=. python3 ../../../../tests/valid_suite.py
+PYTHONPATH=. python3 ../../../../tests/step_suite.py
+PYTHONPATH=. python3 ../../../../tests/ode_suite.py
+PYTHONPATH=. python3 ../../../../tests/laplace_suite.py
+
+# 3. Testes unitários Kotlin JVM
+cd ../../../..
+gradle testDebugUnitTest
+```

@@ -1,3 +1,24 @@
+## v2.1.0-compose-m3e (Fork Experimental)
+Evolução focada em didática passo a passo, ergonomia do teclado, organização de ferramentas e redução de tamanho do APK:
+- **Motor Pedagógico Feynman (`app/src/main/python/pedagogy.py`)**: integrado ao `finalize(...)` do `api.py`, gera `problemLatex`, `verificationLatex`, `formulaLatex`, `substitutionLatex`, `stepLatex`, `laymanPt`/`En` e títulos semânticos de regra, eliminando ASCII cru (`(e^u)'`, `(exp(x))'`), rótulos vagos (`"Passo"`, `"✓"`) e vazamento de árabe em `pt-BR`/`en`.
+- **Teclado M3E de 3 Abas sem Rolagem Horizontal (`MathKeypad.kt`)**: gaveta científica fixa `2×5` (`Álgebra | Trig | Cálculo`), botões de cursor `<` `>`, recolhimento rápido e popups de toque longo (`x`, `xʸ`, `√`, `d/dx`, `∫`).
+- **Passo a Passo Duplo (`StepsBottomSheet.kt`)**: alternância entre modo `Didático` (padrão) e `Resumido`, renderização nativa via `JLaTeXMath-Android`, banner de verificação em LaTeX e exportação offline para PDF (`SolutionExporter.kt` + `FileProvider`).
+- **Hub de Engenharia Categorizado (`ToolsScreen.kt`, `ToolsCatalog.kt`)**: busca instantânea e 4 categorias em grade de 2 colunas com 15 ferramentas verificadas (`80/80` payloads `ok=true`).
+- **Gráficos Implícitos e Exportação PNG (`GraphScreen.kt`, `graph2d.rs`)**: suporte a `F(x,y) = 0` via Marching Squares em Rust com presets (`Círculo`, `Hipérbole`, `Lemniscata`), tabela de valores em `ModalBottomSheet` e exportação PNG.
+- **Atalhos de 1 Toque e Otimização R8**: botões diretos para Gráficos e Ferramentas na barra superior da calculadora; ativação de `minifyEnabled true` + `shrinkResources true` + `proguard-rules.pro` reduzindo o APK ARM64 de `29.7 MB` para `17.77 MB` (`-40.2%`).
+- **Compatibilidade Python 3.10**: validação estrita com `ast.parse(..., feature_version=(3, 10))` para o runtime Chaquopy.
+
+## v2.0.0-compose-m3e (Fork Experimental)
+Reescrita arquitetural completa sobre o fork limpo de `Abohamada24/calculus-app` (`v0.42.0-beta.1`):
+- **Interface 100% Nativa**: abandono definitivo de `WebView`, `KaTeX` e `MathLive`; reconstrução completa em **Kotlin + Jetpack Compose Material 3 Expressive** (semente `#003320`, Light, Dark, True OLED e Dynamic Color).
+- **Motor Numérico e Gráfico em Rust (`rust/calc-core` -> `libcalc_core.so`)**: avaliador escalar (`DEG`/`RAD`/`GRAD`, `!`, `%`, formatos normal/sci/eng), plotagem 2D adaptativa com descontinuidades, polar, paramétrica, 3D e Controle (Bode, Nyquist, Plano de Fase RK4) via JNI.
+- **Entrada Tipada (`ExprBuffer` / `MathNode`)**: geração determinística de `toLatex()`, `toRustExpr()` e `toSympyCmd()`.
+- **100% Offline**: remoção total de telemetria, atualizador remoto e permissão `android.permission.INTERNET`.
+
+---
+
+<!-- Histórico original do projeto base Abohamada24/calculus-app abaixo -->
+
 ## v0.42.0-beta.1
 New feature (ranked list #1): numerical integration with steps.
 - "integral 0 to 1 x^2 dx n=4" (also "from a to b of f(x) dx with n = 4", "trapezoid", "simpson", "numerical", and the Arabic form) now shows the whole exam answer: h, a table of values, the trapezoid sum with the numbers substituted, the Simpson sum with the numbers substituted, and the exact value with both errors when a closed form exists.

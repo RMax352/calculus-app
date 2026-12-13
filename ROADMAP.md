@@ -1,29 +1,27 @@
-# Roadmap
+# Roadmap (Fork Experimental `d/dx M3E`)
 
-Plans, not promises. Ideas come from user feedback and from reading other open projects (ideas only, no code or assets copied).
+Planos de evolução deste fork experimental, sem garantias de prazo.
 
-## Done
-- **v0.40 (beta)**: user-defined functions: define, save, call, evaluate, differentiate, integrate and plot them (for example `L(t) = integral of t*e^(-s*t) from 0 to oo dt`, then `L(t^2)`).
-- **v0.25**: Bode, Nyquist and phase-portrait plots for engineering courses.
-- **v0.24**: prime factors and number facts for integer input (as sympy_gamma shows).
-- **v0.20**: sub-steps inside a step (tap to expand), as in step-by-step solvers like mathsteps.
-- **v0.13**: **PDF export of steps** (Android print dialog, offline) and graph **Trace** (tap or drag to read x and y).
+## Concluído no Fork (`v2.0.0` a `v2.1.0-compose-m3e`)
+- Reescrita completa em **Kotlin + Jetpack Compose Material 3 Expressive** (`#003320`, Light, Dark, True OLED, Dynamic Color), eliminando `WebView`.
+- Motor numérico e gráfico nativo em **Rust (`libcalc_core.so` via JNI)** com suporte a `eval_scalar`, curvas 2D adaptativas, polar, paramétrica, implícito (`F(x,y) = 0` via Marching Squares), 3D e Controle (Bode, Nyquist, RK4).
+- Motor pedagógico passo a passo (`pedagogy.py`) com modos `Didático` e `Resumido`, renderização offline via `JLaTeXMath-Android` e exportação offline de PDF.
+- Teclado M3E de 3 abas (`Álgebra | Trig | Cálculo`) sem rolagem horizontal, cursores `<` `>` e popups de toque longo.
+- Hub de Engenharia categorizado com 15 ferramentas verificadas e busca instantânea.
+- Tabela de valores e exportação PNG nos gráficos.
+- Redução de tamanho com R8 (`29.7 MB` -> `17.77 MB`).
 
-## Next
-- **Interactive graph**: sliders for parameters, pinch zoom, tap on an extremum to read it.
-- Translate the long step sentences in es, fr, de, pt, tr.
+## Próximos Passos
+- **Trava de proporção `1:1` no `GraphCanvas`**: derivar `yMin`/`yMax` a partir de `xMin`/`xMax` e da razão de aspecto do canvas para que circunferências e figuras implícitas não fiquem elípticas em telas verticais.
+- **Otimização de *cold start* (`< 450 ms`)**: gerar Baseline Profiles do Jetpack Compose e adiar a inicialização do runtime Chaquopy (`Python.start`) até o primeiro cálculo simbólico ou frame ocioso.
+- **Sliders interativos de parâmetros nos gráficos**: animar constantes como `a`, `b`, `k` em tempo real aproveitando o motor Rust.
+- **Toque em pontos críticos no gráfico**: destacar raízes, extremos e interseções diretamente sobre a curva.
 
-## Later
-- Scan or handwriting input (needs an offline model; size and licence to be checked).
-- j-notation and polar-angle display for complex numbers and phasors.
-- Mortgage / finance helpers and theme colours (as in simple calculator apps).
-- Known gaps: integral of `sqrt(tan x)` (no closed form; the app says so instead of answering wrong), matrices in Ans, compound units like `5 kN * 3 m`.
+## Futuro
+- Suporte a múltiplas ABIs pré-compiladas (`armeabi-v7a`, `x86_64`) via GitHub Actions Release workflow.
+- Expansão de idiomas da camada pedagógica além de `pt-BR` e `en`.
+- Entrada por câmera/OCR offline caso exista modelo leve sob licença permissiva.
 
-## Reference projects and licences
-| Project | Licence (GitHub API) | Use |
-|---|---|---|
-| tranleduy2000/ncalc | GPL-3.0, archived | idea only (feature list, LaTeX results) |
-| axkr/symja_android_library | GPL-3.0 | idea only |
-| FossifyOrg/Calculator | GPL-3.0 | idea only |
-| google/mathsteps | Apache-2.0, archived | idea only (sub-steps with change types) |
-| sympy/sympy_gamma | not stated | idea only |
+## Projetos de Referência (apenas inspiração de ideias, zero cópia de código)
+- [`Abohamada24/calculus-app`](https://github.com/Abohamada24/calculus-app) (MIT): base do motor simbólico SymPy e origem deste fork.
+- `sadellie/unitto`, `zeevy/android-calculator`, `FossifyOrg/Calculator`: referências visuais de ergonomia em Material 3 para Android (nenhum código ou asset copiado).

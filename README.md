@@ -1,114 +1,180 @@
-<p align="center"><img src="docs/banner.png" alt="d/dx banner" width="100%"></p>
+<p align="center">
+  <strong>Português (pt-BR)</strong> | <a href="README.en.md">English</a>
+</p>
+
+<h1 align="center">d/dx M3E (Fork Experimental)</h1>
 
 <p align="center">
-<a href="../../releases/latest"><img alt="release" src="https://img.shields.io/github/v/release/Abohamada24/calculus-app"></a>
-<a href="LICENSE"><img alt="license" src="https://img.shields.io/badge/license-MIT-blue"></a>
-<img alt="platform" src="https://img.shields.io/badge/platform-Android%20%7C%20desktop-3ddc84">
-<img alt="offline" src="https://img.shields.io/badge/internet%20permission-none-success">
-<img alt="languages" src="https://img.shields.io/badge/languages-7-orange">
-<img alt="ads" src="https://img.shields.io/badge/ads-none-lightgrey">
+  <strong>Calculadora científica, simbólica e gráfica 100% offline para Android</strong><br>
+  Jetpack Compose Material 3 Expressive + Rust (JNI) + SymPy (Chaquopy) + JLaTeXMath nativo
 </p>
 
 <p align="center">
-<a href="https://github.com/Abohamada24/calculus-app/releases/latest"><img alt="Download the app (APK)" src="https://img.shields.io/badge/%E2%AC%87%20DOWNLOAD%20THE%20APP-Android%20APK-3ddc84?style=for-the-badge&logoColor=white" height="56"></a>
+  <a href="https://github.com/RMax352/calculus-app/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/RMax352/calculus-app?include_prereleases&color=003320"></a>
+  <a href="LICENSE"><img alt="Licença MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+  <img alt="Plataforma Android ARM64" src="https://img.shields.io/badge/Android-ARM64%20(API%2024%2B)-3ddc84">
+  <img alt="Sem permissão de Internet" src="https://img.shields.io/badge/INTERNET%20permission-none-success">
+  <img alt="Stack" src="https://img.shields.io/badge/Kotlin%20Compose%20%7C%20Rust%20%7C%20SymPy-003320">
 </p>
-<p align="center"><sub>Tap the green button to open the latest release page. (<a href="../../releases">All versions and notes</a>)</sub></p>
 
-### Install in 4 steps (no GitHub knowledge needed)
-1. On your Android phone, tap the green **DOWNLOAD THE APP** button above. It opens the release page. Scroll down to **Assets** and tap **calculus-arm64.apk**. If your browser warns that the file "may be harmful", tap **Download anyway**. The app is safe and has no internet permission.
-2. Open the downloaded file `calculus-arm64.apk` (from the browser's downloads, or the **Files / Downloads** app).
-3. If Android asks, tap **Settings** and turn on **Allow from this source**, then go back and tap **Install**.
-4. Open **d/dx** and type your problem. It works fully offline.
-
-<div dir="rtl" align="right">
-
-### التثبيت في 4 خطوات
-1. من موبايل الأندرويد اضغط الزرار الأخضر **DOWNLOAD THE APP** فوق. هيفتح صفحة الإصدار، انزل لتحت لحد **Assets** واضغط **calculus-arm64.apk**. لو المتصفح قال إن الملف "ممكن يكون ضار" اضغط **تنزيل على أي حال**. التطبيق آمن ومفيهوش صلاحية إنترنت.
-2. افتح الملف `calculus-arm64.apk` من تنزيلات المتصفح أو من تطبيق **الملفات / Downloads**.
-3. لو أندرويد سأل، اضغط **الإعدادات** وفعّل **السماح من هذا المصدر**، وارجع واضغط **تثبيت**.
-4. افتح **d/dx** واكتب مسألتك. بيشتغل بدون إنترنت.
-
-</div>
-
-> Not sure which file? Download the one ending in `.apk` (not the source zip).
-
-# d/dx: free offline calculus solver for Android
-
-**Type it. Solve it. See every step.** Derivatives, integrals, limits, differential equations and Laplace transforms
-with step-by-step solutions. No account, no ads, and the app does not even have the INTERNET permission.
-Built for engineering students. A built-in keypad (no system keyboard) enters math, and results are typeset as real math.
+> [!IMPORTANT]
+> **Projeto Experimental e Atribuição:** Este repositório é um **projeto experimental pessoal** de Ruan Max Santos Góis, desenvolvido como fork e reescrita arquitetural baseada no projeto original [**d/dx** (`Abohamada24/calculus-app`)](https://github.com/Abohamada24/calculus-app), distribuído sob licença MIT. O núcleo simbólico em Python/SymPy deriva do trabalho excelente do projeto original; toda a interface de usuário, o motor numérico e gráfico em Rust, a camada pedagógica passo a passo (`pedagogy.py`), a renderização LaTeX nativa e a organização em Jetpack Compose Material 3 Expressive foram construídos do zero neste fork.
 
 <p align="center">
-<img src="docs/screenshots/integral.png" width="260" alt="Integral with steps and graph">
-<img src="docs/screenshots/cubic.png" width="260" alt="Cubic equation and keypad">
-<img src="docs/screenshots/limit.png" width="260" alt="Limit with steps">
+  <a href="https://github.com/RMax352/calculus-app/releases/latest">
+    <img alt="Baixar APK (ARM64)" src="https://img.shields.io/badge/BAIXAR%20APK-Android%20ARM64%20(17.77%20MB)-003320?style=for-the-badge" height="48">
+  </a>
 </p>
-<sub>Screenshots are real renders of the current UI in headless Chrome (same page the Android WebView loads), not mock-ups.</sub>
 
-## Features
-- **Calculus**: derivatives, single and multiple integrals (nested to any depth), limits, series, differential equations, Laplace / Fourier / Z transforms.
-- **Step by step**, with a `?` button that explains why each rule is used (38 rules).
-- **Algebra**: equations, systems, inequalities, cubic and quartic roots (long Cardano forms shown as numbers), complex numbers, matrices, vectors.
-- **Variables and memory**: `a=5` then use `a` later, Ans, registers, undo / redo, history and library.
-- **Function analysis**: domain, range, intercepts, extrema, inflection points, asymptotes. Plots with zoom.
-- **Practice generator** in three difficulty levels; every answer is computed, not stored.
-- **Export PDF** of the steps and **Trace** on graphs.
-- **Units**, exact / decimal toggle, share solution with steps.
-- **Typeset math everywhere**, offline (KaTeX and MathLive bundled).
-- **Languages**: English (default), Arabic (right-to-left), Spanish, French, German, Portuguese, Turkish, Chinese (Simplified).
-- **Private**: no INTERNET permission, everything runs on the device with an embedded SymPy engine.
+<p align="center">
+  <sub>Versão atual: <code>v2.1.0-compose-m3e</code> (<code>versionCode 310</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
+</p>
 
-## Usage examples
-| Type | You get |
-|---|---|
-| `∫ x e^x dx` | `(x - 1) e^x` with the by-parts steps and a graph |
-| `lim x→0 (√(x+1) - 1)/x` | `1/2` with the conjugate steps |
-| `x³ - 2x - 5 = 0` | `x ≈ 2.0946` plus the complex pair |
-| `a=5` then `2a + 1` | `11` |
-| `d/dx (x² sin x)` | product rule steps |
+---
 
-## Install
-1. Open the [latest release](../../releases/latest) and download `calculus-arm64.apk`
-   (most modern phones). Releases ship this APK and the source zip.
-2. Allow installs from your browser or file manager when Android asks.
-3. Open **d/dx**. No setup, no sign-in.
+## Capturas Reais (Dispositivo Android Físico)
 
-Other CPU types (`armeabi-v7a`, `x86_64`, `x86`, universal) are not published; build one yourself:
-`gradle assembleRelease -Pabis=armeabi-v7a` (see below). The APKs are signed with a **debug key** (not a Play Store build).
+Todas as imagens abaixo são capturas diretas da versão `2.1.0-compose-m3e` executando em um smartphone Android ARM64 real (não são mockups nem renderizações de navegador).
 
-### Desktop (Windows, macOS, Linux)
-Same engine and screen, offline, in your browser on 127.0.0.1. See [`desktop/README.md`](desktop/README.md).
-Zips come from the "Desktop builds" workflow (Actions tab). Linux was tested by the author;
-**Windows and macOS builds are untested on real machines and unsigned.**
+<p align="center">
+  <img src="docs/screenshots/v21_calc_keypad.png" width="210" alt="Calculadora científica e teclado M3E de 3 abas">
+  <img src="docs/screenshots/v21_steps_didactic.png" width="210" alt="Passo a passo didático estilo Feynman em LaTeX nativo">
+  <img src="docs/screenshots/v21_tools_hub.png" width="210" alt="Hub categorizado com 15 ferramentas de engenharia">
+  <img src="docs/screenshots/v21_graph_implicit.png" width="210" alt="Gráfico implícito F(x,y)=0 em Rust via Marching Squares">
+</p>
 
-## Tested coverage (honest)
-- 13 Python suites (valid, steps, linear algebra, ODE forms, inequalities, paste, nested integrals 140, polynomial roots 120, and more).
-- 480 variable cases, 612 typeset-converter cases, 54 keypad UI checks in headless Chrome.
-- Bugs are treated as classes: a general fix, generated cases, kept as regression tests (see the [changelog](CHANGELOG.md)).
-- **Not covered**: the Android WebView on every device. The author tested on one real phone; most versions are checked only in headless Chrome.
+1. **Calculadora e Teclado M3E:** Abertura direta em calculadora científica com teclado próprio sem rolagem horizontal, gaveta fixa `2×5` em 3 abas (`Álgebra | Trig | Cálculo`), cursores `<` `>`, variantes por toque longo e atalhos de 1 toque para Gráficos e Ferramentas.
+2. **Passo a Passo Didático (Modo Feynman):** Alternância entre modo `Didático` e `Resumido`, cabeçalho com o problema em LaTeX puro, fórmula da regra, substituição explícita, explicação em linguagem clara (`pt-BR` e `en`), verificação da resposta e exportação offline para PDF.
+3. **Hub de Engenharia (15 Ferramentas):** Busca instantânea e 4 categorias em grade de 2 colunas cobrindo Cálculo, Álgebra Linear/Vetores, Mecânica/Engenharia e EDOs/Transformadas/Estatística.
+4. **Gráficos em Rust:** Modos explícito, polar, paramétrico e implícito (`F(x,y) = 0` via Marching Squares em `libcalc_core.so`), zoom por pinça, rastreio (*trace*), tabela de valores e exportação em PNG.
 
-## Roadmap
-See [`ROADMAP.md`](ROADMAP.md): interactive graph, PDF export of steps, scan input, Bode / Nyquist, and more.
+---
 
-## Build from source
-Requirements: JDK 17, Android SDK (build-tools, platform 34), Gradle 8.7.
+## O que Mudou em Relação ao `d/dx` Original
+
+| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.1.0) |
+| :--- | :--- | :--- |
+| **Interface (UI)** | WebView único (`index.html` + JS) | 100% nativo em **Kotlin + Jetpack Compose Material 3 Expressive** (semente `#003320`, Light, Dark, True OLED e Dynamic Color) |
+| **Renderização LaTeX** | KaTeX + MathLive em WebView | **JLaTeXMath-Android** nativo offline com inicialização assíncrona e cache LRU de bitmaps |
+| **Entrada Matemática** | Campo MathLive/WebView | **`ExprBuffer` tipado** (`MathNode`) gerando de forma determinística `toLatex()`, `toRustExpr()` e `toSympyCmd()`, com teclado M3E de 3 abas e toque longo |
+| **Cálculo Numérico e Gráficos** | JavaScript / Python | **Rust nativo (`libcalc_core.so` via JNI)**: avaliador escalar (`DEG/RAD/GRAD`, `!`, `%`), plotagem 2D adaptativa com detecção de descontinuidades, polar, paramétrica, **Marching Squares implícito**, 3D e Controle (Bode, Nyquist, Plano de Fase RK4) |
+| **Passo a Passo** | Saída compacta focada em síntese | Nova camada **`pedagogy.py`** integrada ao `api.py`: gera `problemLatex`, `formulaLatex`, `substitutionLatex`, `verificationLatex` e explicação didática (`Didático` / `Resumido`) sem vazamento de árabe em `pt-BR`/`en` |
+| **Organização de Ferramentas** | Abas separadas | **Hub de Engenharia** categorizado com busca instantânea e 15 ferramentas verificadas |
+| **Tamanho e Privacidade** | APK ~30 MB, sem `INTERNET` | **17.77 MB** com R8 (`minifyEnabled` + `shrinkResources`), **0** permissões `INTERNET`, **0** instâncias de `WebView` |
+
+---
+
+## Arquitetura Técnica
+
+A arquitetura completa e o histórico das decisões técnicas (incluindo por que a tentativa inicial com WebView/Vite/MathLive foi descartada) estão detalhados em [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+
+```mermaid
+flowchart TD
+    UI["Kotlin + Jetpack Compose M3E\nSeed #003320 | Light / Dark / True OLED | Dynamic Color"]
+    EXPR["ExprBuffer Tipado (MathNode)\nGera LaTeX, expressão Rust e comando SymPy"]
+    LATEX["JLaTeXMath-Android\nRenderização offline + cache LRU"]
+    RUST["Rust JNI (libcalc_core.so)\neval_scalar | eval2d / Marching Squares | trace2d | eval3d | Bode/Nyquist/RK4"]
+    PY["Chaquopy Python 3.10 + SymPy 1.12\napi.py + engine.py + odes.py + pedagogy.py"]
+    EXPORT["Exportação Offline\nPdfDocument (PDF) + PNG via FileProvider"]
+
+    UI --> EXPR
+    UI --> LATEX
+    UI --> EXPORT
+    EXPR --> RUST
+    EXPR --> PY
+    PY --> LATEX
 ```
-gradle assembleRelease                      # arm64-v8a by default
-gradle assembleRelease -Pabis=arm64-v8a,x86_64
+
+---
+
+## Catálogo das 15 Ferramentas de Engenharia
+
+Todas as 15 ferramentas (80 payloads de teste) foram validadas contra o motor Python `api.run(...)` com resposta `ok=true`:
+
+- **Cálculo e Análise:** Análise de Funções (domínio, extremos, inflexão, assíntotas), Séries de Taylor e Fourier, Reta Tangente e Área entre Curvas, Integrais Múltiplas.
+- **Vetores e Álgebra Linear:** Cálculo Vetorial (gradiente, divergente, rotacional), Vetores 3D (produto escalar, vetorial, projeção), Matrizes (determinante, inversa, autovalores, RREF).
+- **Mecânica e Engenharia:** Vigas (reações, esforço cortante e momento fletor), Estática de Forças, Cinemática.
+- **Equações Diferenciais, Controle e Utilidades:** EDOs e Transformadas (Laplace, Fourier, Z), Números Complexos e Fasores, Estatística Descritiva, Conversor de Unidades, Gerador de Exercícios Práticos.
+
+---
+
+## Instalação no Android (APK Pronto)
+
+1. Acesse a [página de Releases](https://github.com/RMax352/calculus-app/releases/latest) e baixe `calculus-m3e-arm64.apk` (`17.77 MB`).
+2. *(Opcional)* Verifique a integridade comparando com `SHA256SUMS.txt`:
+   ```text
+   9cb448d852ae06a585bfcd638683ddb1474852900ba380bda677655c85cbdc20  calculus-m3e-arm64.apk
+   ```
+3. Abra o arquivo no gerenciador de arquivos do Android, permita a instalação de fontes desconhecidas se solicitado e instale.
+
+> [!NOTE]
+> Assim como no projeto original `d/dx`, o APK publicado na Release é assinado com uma **chave de debug** (*debug key*), não sendo uma build da Play Store. O aplicativo não possui `android.permission.INTERNET` e opera 100% offline.
+
+---
+
+## Compilação a Partir do Código-Fonte
+
+### Pré-requisitos
+- JDK 17
+- Android SDK (`compileSdk 35`, `targetSdk 34`, `minSdk 24`) e Android NDK (para compilar o núcleo Rust)
+- Rust toolchain + alvo `aarch64-linux-android` + [`cargo-ndk`](https://github.com/bbqsrc/cargo-ndk)
+- Gradle 8.7+ (o Chaquopy baixa automaticamente `sympy==1.12` e `mpmath==1.3.0` durante o build)
+
+### Passo a Passo
+```bash
+# 1. Compilar a biblioteca nativa Rust (libcalc_core.so) para ARM64
+cd rust/calc-core
+cargo ndk -t arm64-v8a -o ../../app/src/main/jniLibs build --release --features android
+
+# 2. Voltar à raiz e compilar o APK Release (com R8 ativado)
+cd ../..
+gradle assembleRelease -Pabis=arm64-v8a
 ```
-Layout: `app/src/main/assets/index.html` (UI), `i18n.js` + `i18n_data.js` (languages), `app/src/main/python/` (math engine), `tests/`.
-Run tests from `app/src/main/python`: `PYTHONPATH=. python3 ../../../../tests/valid_suite.py`. UI tests live in `tests/ui`.
-The vendored `sympy` (1.12) and `mpmath` (1.3.0) folders are not committed (size); copy them from PyPI or use the full source zip of a release.
 
-## Languages: honest status
-English and Arabic are complete. Spanish, French, German, Portuguese, Turkish and Chinese cover all screens, menus and rule titles;
-long step sentences and some errors still show in English. All translations are AI-made and **not reviewed by native speakers** (Turkish and Chinese are the least certain).
+O APK gerado fica em `app/build/outputs/apk/release/app-release.apk`.
 
-## Contributing
-See [`CONTRIBUTING.md`](CONTRIBUTING.md). Bug reports with the exact input and a screenshot are the most useful thing.
+### Executando os Testes
+```bash
+# Testes unitários do núcleo Rust (15 testes)
+cd rust && cargo test --release
 
-## Third-party components
-SymPy (BSD-3-Clause), mpmath (BSD), MathLive (MIT), KaTeX (MIT), Chaquopy (Python on Android).
+# Validação sintática estrita para Python 3.10 (versão embutida no Chaquopy)
+cd ../app/src/main/python
+python3 -c "import ast, glob; [ast.parse(open(f).read(), f, feature_version=(3,10)) for f in glob.glob('*.py')]; print('AST 3.10 OK')"
 
-## License
-MIT, see [`LICENSE`](LICENSE). Copyright (c) Abohamada24.
+# Suítes Python (requer sympy==1.12 e mpmath==1.3.0 instalados)
+PYTHONPATH=. python3 ../../../../tests/pedagogy_suite.py
+PYTHONPATH=. python3 ../../../../tests/valid_suite.py
+PYTHONPATH=. python3 ../../../../tests/step_suite.py
+PYTHONPATH=. python3 ../../../../tests/ode_suite.py
+PYTHONPATH=. python3 ../../../../tests/laplace_suite.py
+
+# Testes unitários JVM Kotlin (31 testes)
+cd ../../../..
+gradle testDebugUnitTest
+```
+
+---
+
+## Cobertura de Testes e Limitações Conhecidas (Relato Honesto)
+
+### O que está verificado
+- **Rust (`calc-core`):** `15/15` testes passando (`cargo test --release`).
+- **Kotlin JVM:** `31/31` testes passando (`ExprBufferTest`: 11, `TranslatorTest`: 11, `ToolsCatalogTest`: 6, `RustModelsTest`: 3).
+- **Python / SymPy:** `pedagogy_suite.py` (0 falhas), `valid_suite.py`, `step_suite.py`, `ode_suite.py` (`25/25`), `laplace_suite.py` (`122/122`) e `15/15` ferramentas (`80/80` payloads).
+- **Auditoria no APK e em dispositivo real:** `aapt2 dump permissions` confirma 0 permissões `INTERNET`, `0` referências a `WebView`, `0` erros no `logcat` sob R8 e verificação visual das 4 telas principais em aparelho físico.
+
+### Limitações conhecidas na v2.1.0
+- **Tempo de inicialização a frio (*cold start*):** A meta interna era `< 450 ms`, porém as 3 medições reais via `am start -W` no dispositivo registraram `960 ms`, `644 ms` e `832 ms` (média de `812 ms`), principalmente pelo custo de inicialização do Jetpack Compose e do runtime Chaquopy.
+- **Proporção de eixos no gráfico implícito em modo retrato:** A janela padrão `[-8, 8] × [-6, 6]` ainda não trava a proporção `1:1` mundo/pixel em telas verticais altas, fazendo circunferências como `x² + y² = 9` aparecerem levemente elípticas até o ajuste manual de zoom.
+- **ABI publicada:** Apenas `arm64-v8a` está disponível pré-compilado na Release; outras arquiteturas exigem build local.
+- **Idiomas na interface Compose:** A interface nativa e a camada pedagógica cobrem `pt-BR` e `en` (os demais idiomas do `d/dx` original ainda não foram portados para o app Compose).
+
+---
+
+## Componentes de Terceiros e Licença
+
+- **Projeto base:** [`Abohamada24/calculus-app`](https://github.com/Abohamada24/calculus-app) (Licença MIT)
+- **Bibliotecas principais:** SymPy (BSD-3-Clause), mpmath (BSD), Chaquopy (MIT), JLaTeXMath-Android (GPL-2.0 with Classpath Exception / Apache-2.0 wrapper), Jetpack Compose / Material 3 (Apache-2.0), serde / num-complex / jni-rs (MIT/Apache-2.0).
+
+Distribuído sob a licença **MIT**. Consulte [`LICENSE`](LICENSE) para os termos completos e créditos de autoria.
