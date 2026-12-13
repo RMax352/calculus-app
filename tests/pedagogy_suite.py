@@ -58,13 +58,15 @@ def check_invariants(label, r):
 # ---------------------------------------------------------------------------
 # 1. Deterministic ascii_math_to_latex unit checks
 # ---------------------------------------------------------------------------
+_exp_u_tex = pedagogy.ascii_math_to_latex("(e^u)' = e^u·u'")
 check(
-    pedagogy.ascii_math_to_latex("(e^u)' = e^u·u'") == r"\frac{d}{dx}\left(e^{u}\right) = e^{u}\cdot u'",
-    f"ascii_math_to_latex (e^u)' got: {pedagogy.ascii_math_to_latex('(e^u)\' = e^u·u\'')!r}",
+    _exp_u_tex == r"\frac{d}{dx}\left(e^{u}\right) = e^{u}\cdot u'",
+    f"ascii_math_to_latex (e^u)' got: {_exp_u_tex!r}",
 )
+_exp_x_tex = pedagogy.ascii_math_to_latex("(exp(x))' = exp(x)")
 check(
-    pedagogy.ascii_math_to_latex("(exp(x))' = exp(x)") == r"\frac{d}{dx}\left(e^{x}\right) = e^{x}",
-    f"ascii_math_to_latex (exp(x))' got: {pedagogy.ascii_math_to_latex('(exp(x))\' = exp(x)')!r}",
+    _exp_x_tex == r"\frac{d}{dx}\left(e^{x}\right) = e^{x}",
+    f"ascii_math_to_latex (exp(x))' got: {_exp_x_tex!r}",
 )
 check(
     r'\sqrt{' in pedagogy.ascii_math_to_latex('sqrt(x+1)'),
