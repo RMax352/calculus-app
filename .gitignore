@@ -9,3 +9,5 @@ build/
 app/build/
 .cxx/
 app/src/main/jniLibs/
+.stitch.json
+.stitch/
