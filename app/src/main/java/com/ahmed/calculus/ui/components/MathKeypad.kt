@@ -51,6 +51,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -65,6 +67,7 @@ import com.ahmed.calculus.core.expr.OpKind
 import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.settings.KeyShapeStyle
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
+import com.ahmed.calculus.ui.theme.LocalUiStrings
 
 private enum class KeyRole {
     DIGIT,
@@ -126,6 +129,7 @@ fun MathKeypad(
     onSubmit: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val strings = LocalUiStrings.current
     var activeCalcTab by rememberSaveable { mutableStateOf(CalcDrawerTab.ALGEBRA) }
     var activeGraphTab by rememberSaveable { mutableStateOf(GraphDrawerTab.FUNCTIONS) }
     var drawerExpanded by rememberSaveable { mutableStateOf(true) }
@@ -439,7 +443,7 @@ fun MathKeypad(
             )
             KeypadIconButton(
                 icon = Icons.AutoMirrored.Rounded.Backspace,
-                contentDescription = "Backspace",
+                contentDescription = strings.backspace,
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
@@ -844,6 +848,7 @@ private fun LayerControlBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val border = LocalCalculusColors.current.subtleBorder
+    val strings = LocalUiStrings.current
 
     Row(
         modifier = Modifier
@@ -901,19 +906,19 @@ private fun LayerControlBar(
         // Cursor ◀ ▶ + drawer collapse toggle ▾/▴ on right
         ControlIconPill(
             icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-            contentDescription = "Move cursor left",
+            contentDescription = strings.moveCursorLeft,
             onClick = onMoveLeft,
             onLongClick = onMoveUp
         )
         ControlIconPill(
             icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = "Move cursor right",
+            contentDescription = strings.moveCursorRight,
             onClick = onMoveRight,
             onLongClick = onMoveDown
         )
         ControlIconPill(
             icon = if (drawerExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-            contentDescription = if (drawerExpanded) "Collapse scientific drawer" else "Expand scientific drawer",
+            contentDescription = if (drawerExpanded) strings.collapseScientificDrawer else strings.expandScientificDrawer,
             selected = !drawerExpanded,
             onClick = onToggleDrawer
         )
@@ -1051,12 +1056,16 @@ private fun DrawerKeyButton(
         border
     }
 
+    val strings = LocalUiStrings.current
+    val spokenLabel = strings.keyLabelSpoken(label)
+
     Box(modifier = modifier) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(40.dp)
                 .clip(shape)
+                .semantics { contentDescription = spokenLabel }
                 .combinedClickable(
                     interactionSource = interactionSource,
                     indication = androidx.compose.material3.ripple(),
@@ -1126,11 +1135,13 @@ private fun DrawerKeyButton(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         for (variant in variants) {
+                            val variantSpoken = strings.keyLabelSpoken(variant.label)
                             Surface(
                                 onClick = {
                                     showVariantsPopup = false
                                     onExecuteTokens(variant.tokens, true)
                                 },
+                                modifier = Modifier.semantics { contentDescription = variantSpoken },
                                 shape = RoundedCornerShape(14.dp),
                                 color = scheme.secondaryContainer,
                                 contentColor = scheme.onSecondaryContainer
@@ -1181,11 +1192,14 @@ private fun KeypadButton(
     )
     val shape = RoundedCornerShape(cornerRadius)
     val (bg, fg) = colorsForRole(role, isSolving)
+    val strings = LocalUiStrings.current
+    val spokenLabel = strings.keyLabelSpoken(label)
 
     Surface(
         modifier = modifier
             .height(height)
             .clip(shape)
+            .semantics { contentDescription = spokenLabel }
             .combinedClickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),

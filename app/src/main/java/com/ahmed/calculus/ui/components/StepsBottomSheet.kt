@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -64,6 +65,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -673,11 +677,18 @@ private fun DidacticStepCard(
             // Expandable micro-steps (step.how)
             if (microSteps.isNotEmpty()) {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    val microStateDesc = if (isMicroExpanded) {
+                        if (isPt) AppStrings.PtBr.expandedState else AppStrings.En.expandedState
+                    } else {
+                        if (isPt) AppStrings.PtBr.collapsedState else AppStrings.En.collapsedState
+                    }
                     Row(
                         modifier = Modifier
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onToggleMicro)
-                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                            .semantics { stateDescription = microStateDesc }
+                            .clickable(role = Role.Button, onClick = onToggleMicro)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {

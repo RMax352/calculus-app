@@ -1,5 +1,7 @@
 package com.ahmed.calculus.core.expr
 
+import com.ahmed.calculus.core.i18n.MathSpeechFormatter
+
 class ExprBuffer {
     private var nextSlotCounter = 1
     private val slotRegistry = mutableMapOf<String, Slot>()
@@ -728,6 +730,9 @@ class ExprBuffer {
         val cursorTex = if (showCursor) "\\fgcolor{$cursorColorHex}{\\vert}" else ""
         return slotToLatex(root, showCursor, cursorTex, isRoot = true)
     }
+
+    fun toSpokenText(isPortuguese: Boolean): String =
+        MathSpeechFormatter.fromSlot(root, isPortuguese, isRoot = true)
 
     private fun slotToLatex(slot: Slot, showCursor: Boolean, cursorTex: String, isRoot: Boolean): String {
         val hasCursor = showCursor && cursor.slotId == slot.id

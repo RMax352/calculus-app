@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -77,6 +78,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -88,6 +92,7 @@ import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
 import com.ahmed.calculus.core.i18n.AppStrings
+import com.ahmed.calculus.core.i18n.MathSpeechFormatter
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.AppSettings
@@ -96,6 +101,8 @@ import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
 import com.ahmed.calculus.ui.components.StepsBottomSheet
+import com.ahmed.calculus.ui.theme.LocalIsPortuguese
+import com.ahmed.calculus.ui.theme.LocalUiStrings
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -151,8 +158,11 @@ fun ToolsScreen(
                             )
                         }
                     } else {
-                        IconButton(onClick = onOpenDrawer) {
-                            Icon(Icons.Rounded.Menu, contentDescription = strings.toolsTitle)
+                        IconButton(
+                            onClick = onOpenDrawer,
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(Icons.Rounded.Menu, contentDescription = strings.openNavigationDrawer)
                         }
                     }
                 },
@@ -761,7 +771,8 @@ private fun FuncAnalyzeSection(
             ClickableLatexField(
                 rawExpr = state.analyzeExpr,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.AnalyzeExpr,
-                onClick = onEditExpr
+                onClick = onEditExpr,
+                fieldLabel = if (isPt) "Função f(x)" else "Function f(x)"
             )
             Button(
                 onClick = onCompute,
@@ -818,7 +829,8 @@ private fun TaylorFourierSection(
             ClickableLatexField(
                 rawExpr = state.seriesExpr,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.SeriesExpr,
-                onClick = onEditExpr
+                onClick = onEditExpr,
+                fieldLabel = if (isPt) "Função f(x)" else "Function f(x)"
             )
 
             Row(
@@ -827,17 +839,17 @@ private fun TaylorFourierSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    FieldLabel(
-                        if (state.seriesMode == SeriesMode.TAYLOR) {
-                            if (isPt) "Centro x₀" else "Center x₀"
-                        } else {
-                            if (isPt) "Meio-período L" else "Half-period L"
-                        }
-                    )
+                    val seriesParamLabel = if (state.seriesMode == SeriesMode.TAYLOR) {
+                        if (isPt) "Centro x₀" else "Center x₀"
+                    } else {
+                        if (isPt) "Meio-período L" else "Half-period L"
+                    }
+                    FieldLabel(seriesParamLabel)
                     ClickableLatexField(
                         rawExpr = state.seriesParam,
                         isActive = state.keypadVisible && state.activeField == ActiveEditorField.SeriesParam,
-                        onClick = onEditParam
+                        onClick = onEditParam,
+                        fieldLabel = seriesParamLabel
                     )
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -915,20 +927,21 @@ private fun TangentAreaSection(
             ClickableLatexField(
                 rawExpr = state.tanAreaF,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaF,
-                onClick = onEditF
+                onClick = onEditF,
+                fieldLabel = if (isPt) "Curva f(x)" else "Curve f(x)"
             )
 
-            FieldLabel(
-                if (state.tanAreaMode == TangentAreaMode.TANGENT) {
-                    if (isPt) "Ponto de tangência x₀" else "Tangent point x₀"
-                } else {
-                    if (isPt) "Segunda curva g(x)" else "Second curve g(x)"
-                }
-            )
+            val secondFieldLabel = if (state.tanAreaMode == TangentAreaMode.TANGENT) {
+                if (isPt) "Ponto de tangência x₀" else "Tangent point x₀"
+            } else {
+                if (isPt) "Segunda curva g(x)" else "Second curve g(x)"
+            }
+            FieldLabel(secondFieldLabel)
             ClickableLatexField(
                 rawExpr = state.tanAreaSecond,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaSecond,
-                onClick = onEditSecond
+                onClick = onEditSecond,
+                fieldLabel = secondFieldLabel
             )
 
             if (state.tanAreaMode == TangentAreaMode.AREA) {
@@ -952,7 +965,8 @@ private fun TangentAreaSection(
                             ClickableLatexField(
                                 rawExpr = state.tanAreaXMin,
                                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaXMin,
-                                onClick = onEditXMin
+                                onClick = onEditXMin,
+                                fieldLabel = if (isPt) "x mínimo" else "x minimum"
                             )
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -960,7 +974,8 @@ private fun TangentAreaSection(
                             ClickableLatexField(
                                 rawExpr = state.tanAreaXMax,
                                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaXMax,
-                                onClick = onEditXMax
+                                onClick = onEditXMax,
+                                fieldLabel = if (isPt) "x máximo" else "x maximum"
                             )
                         }
                     }
@@ -1029,7 +1044,8 @@ private fun MultiIntegralSection(
             ClickableLatexField(
                 rawExpr = state.multiIntegrand,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.MultiIntegrand,
-                onClick = onEditIntegrand
+                onClick = onEditIntegrand,
+                fieldLabel = if (isPt) "Integrando f" else "Integrand f"
             )
 
             FieldLabel(if (isPt) "Limites (de dentro para fora)" else "Bounds (inner to outer)")
@@ -1054,7 +1070,8 @@ private fun MultiIntegralSection(
                             rawExpr = bound.lo,
                             isActive = state.keypadVisible &&
                                 state.activeField == ActiveEditorField.MultiBoundField(idx, false),
-                            onClick = { onEditBound(idx, false) }
+                            onClick = { onEditBound(idx, false) },
+                            fieldLabel = if (isPt) "Limite inferior de ${bound.variable}" else "Lower bound of ${bound.variable}"
                         )
                     }
                     Text("→", style = MaterialTheme.typography.bodyMedium)
@@ -1063,7 +1080,8 @@ private fun MultiIntegralSection(
                             rawExpr = bound.hi,
                             isActive = state.keypadVisible &&
                                 state.activeField == ActiveEditorField.MultiBoundField(idx, true),
-                            onClick = { onEditBound(idx, true) }
+                            onClick = { onEditBound(idx, true) },
+                            fieldLabel = if (isPt) "Limite superior de ${bound.variable}" else "Upper bound of ${bound.variable}"
                         )
                     }
                 }
@@ -1199,14 +1217,17 @@ private fun VectorCalcSection(
             }
 
             if (!state.vectorCalcOp.isVectorField) {
-                FieldLabel(
-                    if (isPt) "Campo escalar f(${if (state.vectorCalc3d) "x, y, z" else "x, y"})"
-                    else "Scalar field f(${if (state.vectorCalc3d) "x, y, z" else "x, y"})"
-                )
+                val scalarLabel = if (isPt) {
+                    "Campo escalar f(${if (state.vectorCalc3d) "x, y, z" else "x, y"})"
+                } else {
+                    "Scalar field f(${if (state.vectorCalc3d) "x, y, z" else "x, y"})"
+                }
+                FieldLabel(scalarLabel)
                 ClickableLatexField(
                     rawExpr = state.vecScalarExpr,
                     isActive = state.keypadVisible && state.activeField == ActiveEditorField.VecScalar,
-                    onClick = onEditScalar
+                    onClick = onEditScalar,
+                    fieldLabel = scalarLabel
                 )
             } else {
                 FieldLabel(if (isPt) "Componentes do campo vetorial F = (Fx, Fy, Fz)" else "Vector field components F = (Fx, Fy, Fz)")
@@ -1298,7 +1319,8 @@ private fun Vectors3dSection(
                         ClickableLatexField(
                             rawExpr = v,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.Vec3dComp(false, idx),
-                            onClick = { onEditComp(false, idx) }
+                            onClick = { onEditComp(false, idx) },
+                            fieldLabel = lbl
                         )
                     }
                 }
@@ -1316,7 +1338,8 @@ private fun Vectors3dSection(
                             ClickableLatexField(
                                 rawExpr = v,
                                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.Vec3dComp(true, idx),
-                                onClick = { onEditComp(true, idx) }
+                                onClick = { onEditComp(true, idx) },
+                                fieldLabel = lbl
                             )
                         }
                     }
@@ -1508,7 +1531,7 @@ private fun MatrixCellBox(
     Surface(
         onClick = onClick,
         modifier = modifier
-            .height(44.dp)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
             .border(
                 width = if (isEditing) 1.5.dp else 1.dp,
                 color = if (isEditing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
@@ -1606,11 +1629,11 @@ private fun BeamSection(
                             if (state.beamLoads.size > 1) {
                                 IconButton(
                                     onClick = { onRemoveLoad(idx) },
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
                                     Icon(
                                         Icons.Rounded.DeleteOutline,
-                                        contentDescription = if (isPt) "Remover" else "Remove",
+                                        contentDescription = strings.removeItem,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }
@@ -1622,27 +1645,31 @@ private fun BeamSection(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                val magLabel = if (load.kind == BeamLoadKind.POINT) "P (kN)" else "w (kN/m)"
                                 Text(
-                                    text = if (load.kind == BeamLoadKind.POINT) "P (kN)" else "w (kN/m)",
+                                    text = magLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 ClickableLatexField(
                                     rawExpr = load.magnitude,
                                     isActive = state.keypadVisible && state.activeField == ActiveEditorField.BeamLoadField(idx, 0),
-                                    onClick = { onEditLoad(idx, 0) }
+                                    onClick = { onEditLoad(idx, 0) },
+                                    fieldLabel = magLabel
                                 )
                             }
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                val posLabel = if (load.kind == BeamLoadKind.POINT) "x (m)" else "x₁ (m)"
                                 Text(
-                                    text = if (load.kind == BeamLoadKind.POINT) "x (m)" else "x₁ (m)",
+                                    text = posLabel,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 ClickableLatexField(
                                     rawExpr = load.posOrStart,
                                     isActive = state.keypadVisible && state.activeField == ActiveEditorField.BeamLoadField(idx, 1),
-                                    onClick = { onEditLoad(idx, 1) }
+                                    onClick = { onEditLoad(idx, 1) },
+                                    fieldLabel = posLabel
                                 )
                             }
                             if (load.kind == BeamLoadKind.DISTRIBUTED) {
@@ -1655,7 +1682,8 @@ private fun BeamSection(
                                     ClickableLatexField(
                                         rawExpr = load.endPos,
                                         isActive = state.keypadVisible && state.activeField == ActiveEditorField.BeamLoadField(idx, 2),
-                                        onClick = { onEditLoad(idx, 2) }
+                                        onClick = { onEditLoad(idx, 2) },
+                                        fieldLabel = "x₂ (m)"
                                     )
                                 }
                             }
@@ -1760,11 +1788,13 @@ private fun ForcesSection(
                         }
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(if (isPt) "Módulo (N)" else "Mag (N)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        val magLbl = if (isPt) "Módulo (N)" else "Mag (N)"
+                        Text(magLbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         ClickableLatexField(
                             rawExpr = row.magnitude,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ForceField(idx, false),
-                            onClick = { onEditForce(idx, false) }
+                            onClick = { onEditForce(idx, false) },
+                            fieldLabel = magLbl
                         )
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1772,15 +1802,20 @@ private fun ForcesSection(
                         ClickableLatexField(
                             rawExpr = row.angleDeg,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ForceField(idx, true),
-                            onClick = { onEditForce(idx, true) }
+                            onClick = { onEditForce(idx, true) },
+                            fieldLabel = "θ (°)"
                         )
                     }
                     if (state.forceRows.size > 1) {
                         IconButton(
                             onClick = { onRemoveForce(idx) },
-                            modifier = Modifier.size(32.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            Icon(Icons.Rounded.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Rounded.DeleteOutline,
+                                contentDescription = strings.removeItem,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
                     }
                 }
@@ -1891,12 +1926,20 @@ private fun KinematicsSection(
                             ClickableLatexField(
                                 rawExpr = value,
                                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.SuvatField(sym),
-                                onClick = { onEditSuvat(sym) }
+                                onClick = { onEditSuvat(sym) },
+                                fieldLabel = label
                             )
                         }
                         if (value.isNotBlank()) {
-                            IconButton(onClick = { onClearSuvat(sym) }, modifier = Modifier.size(32.dp)) {
-                                Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                            IconButton(
+                                onClick = { onClearSuvat(sym) },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Close,
+                                    contentDescription = strings.clearField,
+                                    modifier = Modifier.size(16.dp)
+                                )
                             }
                         }
                     }
@@ -1928,25 +1971,30 @@ private fun KinematicsSection(
                         ClickableLatexField(
                             rawExpr = state.projV0,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("v0"),
-                            onClick = { onEditProj("v0") }
+                            onClick = { onEditProj("v0") },
+                            fieldLabel = "v₀ (m/s)"
                         )
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        FieldLabel(if (isPt) "Ângulo θ (°)" else "Angle θ (°)")
+                        val angleLbl = if (isPt) "Ângulo θ (°)" else "Angle θ (°)"
+                        FieldLabel(angleLbl)
                         ClickableLatexField(
                             rawExpr = state.projAngle,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("angle"),
-                            onClick = { onEditProj("angle") }
+                            onClick = { onEditProj("angle") },
+                            fieldLabel = angleLbl
                         )
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        FieldLabel(if (isPt) "Altura inicial h₀ (m)" else "Initial height h₀ (m)")
+                        val h0Lbl = if (isPt) "Altura inicial h₀ (m)" else "Initial height h₀ (m)"
+                        FieldLabel(h0Lbl)
                         ClickableLatexField(
                             rawExpr = state.projH0,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("h0"),
-                            onClick = { onEditProj("h0") }
+                            onClick = { onEditProj("h0") },
+                            fieldLabel = h0Lbl
                         )
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1954,7 +2002,8 @@ private fun KinematicsSection(
                         ClickableLatexField(
                             rawExpr = state.projG,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("g"),
-                            onClick = { onEditProj("g") }
+                            onClick = { onEditProj("g") },
+                            fieldLabel = "g (m/s²)"
                         )
                     }
                 }
@@ -2039,7 +2088,9 @@ private fun OdeTransformSection(
             ClickableLatexField(
                 rawExpr = state.odeExpr,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.OdeExpr,
-                onClick = onEditExpr
+                onClick = onEditExpr,
+                fieldLabel = ops.firstOrNull { it.first == state.odeOp }?.second
+                    ?: strings.toolOdeLaplace
             )
 
             Button(
@@ -2076,11 +2127,13 @@ private fun ComplexPhasorSection(
                 isPt = isPt,
                 onSelect = onPreset
             )
-            FieldLabel(if (isPt) "Expressão complexa / fasor (use i)" else "Complex / phasor expression (use i)")
+            val complexLabel = if (isPt) "Expressão complexa / fasor (use i)" else "Complex / phasor expression (use i)"
+            FieldLabel(complexLabel)
             ClickableLatexField(
                 rawExpr = state.complexExpr,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.ComplexExpr,
-                onClick = onEditExpr
+                onClick = onEditExpr,
+                fieldLabel = complexLabel
             )
             Button(
                 onClick = onCompute,
@@ -2299,8 +2352,8 @@ private fun UnitsSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FieldLabel(if (isPt) "Para:" else "To:")
-                FilledTonalIconButton(onClick = onSwapUnits, modifier = Modifier.size(34.dp)) {
-                    Icon(Icons.Rounded.SwapHoriz, contentDescription = null)
+                FilledTonalIconButton(onClick = onSwapUnits, modifier = Modifier.size(48.dp)) {
+                    Icon(Icons.Rounded.SwapHoriz, contentDescription = strings.swapUnits)
                 }
             }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -2427,11 +2480,13 @@ private fun PracticeSection(
                     }
                 }
 
-                FieldLabel(if (isPt) "Sua resposta:" else "Your answer:")
+                val answerLabel = if (isPt) "Sua resposta:" else "Your answer:"
+                FieldLabel(answerLabel)
                 ClickableLatexField(
                     rawExpr = state.practiceUserAnswer,
                     isActive = state.keypadVisible && state.activeField == ActiveEditorField.PracticeAnswer,
-                    onClick = onEditAnswer
+                    onClick = onEditAnswer,
+                    fieldLabel = answerLabel.removeSuffix(":")
                 )
 
                 Button(
@@ -2860,7 +2915,12 @@ private fun LabeledLatexRow(
             )
         }
         Box(modifier = Modifier.weight(1f)) {
-            ClickableLatexField(rawExpr = value, isActive = isActive, onClick = onClick)
+            ClickableLatexField(
+                rawExpr = value,
+                isActive = isActive,
+                onClick = onClick,
+                fieldLabel = label
+            )
         }
     }
 }
@@ -2873,13 +2933,14 @@ private fun DimensionStepper(
     onMinus: () -> Unit,
     onPlus: () -> Unit
 ) {
+    val strings = LocalUiStrings.current
     Row(verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = onMinus, enabled = canMinus, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Rounded.Remove, contentDescription = null)
+        IconButton(onClick = onMinus, enabled = canMinus, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Rounded.Remove, contentDescription = strings.decreaseValue(label))
         }
         Text(text = label, style = MaterialTheme.typography.labelLarge)
-        IconButton(onClick = onPlus, enabled = canPlus, modifier = Modifier.size(34.dp)) {
-            Icon(Icons.Rounded.Add, contentDescription = null)
+        IconButton(onClick = onPlus, enabled = canPlus, modifier = Modifier.size(48.dp)) {
+            Icon(Icons.Rounded.Add, contentDescription = strings.increaseValue(label))
         }
     }
 }
@@ -2890,6 +2951,7 @@ private fun InlineNumericPad(
     onDigit: (String) -> Unit,
     onAction: () -> Unit
 ) {
+    val strings = LocalUiStrings.current
     val rows = listOf(
         listOf("7", "8", "9", "DEL"),
         listOf("4", "5", "6", "AC"),
@@ -2905,11 +2967,17 @@ private fun InlineNumericPad(
                 row.forEach { key ->
                     val weight = if (key == "=") 2f else 1f
                     val isAction = key == "="
+                    val keySpoken = when {
+                        isAction -> actionLabel
+                        key == "DEL" -> strings.backspace
+                        else -> strings.keyLabelSpoken(key)
+                    }
                     Surface(
                         onClick = { if (isAction) onAction() else onDigit(key) },
                         modifier = Modifier
                             .weight(weight)
-                            .height(44.dp),
+                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                            .semantics { contentDescription = keySpoken },
                         shape = RoundedCornerShape(12.dp),
                         color = if (isAction) {
                             MaterialTheme.colorScheme.primary
@@ -2921,7 +2989,7 @@ private fun InlineNumericPad(
                             if (key == "DEL") {
                                 Icon(
                                     Icons.AutoMirrored.Rounded.Backspace,
-                                    contentDescription = "Backspace",
+                                    contentDescription = strings.backspace,
                                     modifier = Modifier.size(18.dp)
                                 )
                             } else {
@@ -2947,18 +3015,29 @@ private fun InlineNumericPad(
 private fun ClickableLatexField(
     rawExpr: String,
     isActive: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    fieldLabel: String = ""
 ) {
-    val tex = remember(rawExpr) {
+    val isPortuguese = LocalIsPortuguese.current
+    val (tex, spokenExpr) = remember(rawExpr, isPortuguese) {
         if (rawExpr.isBlank()) {
-            "\\square"
+            "\\square" to MathSpeechFormatter.fromLatex("\\square", isPortuguese)
         } else {
             runCatching {
                 val buf = ExprBuffer()
                 buf.setExpression(rawExpr)
-                buf.toLatex(showCursor = false).ifBlank { "\\square" }
-            }.getOrElse { rawExpr }
+                val latex = buf.toLatex(showCursor = false).ifBlank { "\\square" }
+                val spoken = buf.toSpokenText(isPortuguese)
+                latex to spoken
+            }.getOrElse {
+                rawExpr to MathSpeechFormatter.fromLatex(rawExpr, isPortuguese)
+            }
         }
+    }
+    val combinedDescription = if (fieldLabel.isNotBlank()) {
+        "$fieldLabel: $spokenExpr"
+    } else {
+        spokenExpr
     }
     Surface(
         onClick = onClick,
@@ -2970,6 +3049,10 @@ private fun ClickableLatexField(
         },
         modifier = Modifier
             .fillMaxWidth()
+            .sizeIn(minHeight = 48.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = combinedDescription
+            }
             .border(
                 width = if (isActive) 1.5.dp else 1.dp,
                 color = if (isActive) {
@@ -2984,12 +3067,15 @@ private fun ClickableLatexField(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = 10.dp)
-                .horizontalScroll(rememberScrollState())
+                .horizontalScroll(rememberScrollState()),
+            contentAlignment = Alignment.CenterStart
         ) {
             LatexView(
                 tex = tex,
+                modifier = Modifier.clearAndSetSemantics {},
                 textSizeSp = 18f,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                spokenDescription = spokenExpr
             )
         }
     }
