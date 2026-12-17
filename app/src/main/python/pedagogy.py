@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Pedagogical Feynman Step-by-Step Engine & 100% Structured LaTeX enrichment."""
 
+import functools
 import re
 import sympy as sp
 import engine as E
@@ -61,6 +62,26 @@ _GREEK_WORD_TEX = {
     'rho': r'\rho',
     'tau': r'\tau',
 }
+
+_FUNC_TEX_ALT = '|'.join(re.escape(k) for k in sorted(_FUNC_TEX, key=len, reverse=True))
+_FUNC_TEX_RE = re.compile(
+    r'(?<![A-Za-z\\])(' + _FUNC_TEX_ALT + r')(?:(\^\{[^{}]+\})\s*([A-Za-z])|(?=(\s*[\(\{A-Za-z0-9]))|\b)'
+)
+_GREEK_WORD_ALT = '|'.join(re.escape(k) for k in sorted(_GREEK_WORD_TEX, key=len, reverse=True))
+_GREEK_WORD_TEX_RE = re.compile(r'(?<![A-Za-z\\])(' + _GREEK_WORD_ALT + r')(?![A-Za-z])')
+
+
+def _repl_func_tex(m):
+    tf = _FUNC_TEX[m.group(1)]
+    if m.group(2) is not None:
+        return f'{tf}{m.group(2)} {m.group(3)}'
+    if m.group(4) is not None:
+        return tf + ' '
+    return tf
+
+
+def _repl_greek_word_tex(m):
+    return _GREEK_WORD_TEX[m.group(1)]
 
 # ---------------------------------------------------------------------------
 # Feynman Layman Explanations (PT-BR & EN) + Canonical Rule Formula TeX
@@ -876,6 +897,7 @@ def _fixtex(tex):
     return _api.fixtex(tex)
 
 
+@functools.lru_cache(maxsize=512)
 def _safe_sympy_tex(expr_str):
     """Try parsing a pure math expression with SymPy PR (without collapsing equations)."""
     s = (expr_str or '').strip()
@@ -1214,10 +1236,7 @@ def _convert_math_atom_or_expr(expr_str, default_var='x'):
     s = re.sub(r'\^\s*(-?[A-Za-z0-9]+)', r'^{\1}', s)
 
     # Trig powers like sec^{2}u -> \sec^{2} u
-    for fn, tex_fn in sorted(_FUNC_TEX.items(), key=lambda kv: -len(kv[0])):
-        s = re.sub(r'(?<![A-Za-z\\])' + re.escape(fn) + r'(\^\{[^{}]+\})\s*([A-Za-z])', lambda m, tf=tex_fn: f'{tf}{m.group(1)} {m.group(2)}', s)
-        s = re.sub(r'(?<![A-Za-z\\])' + re.escape(fn) + r'(?=\s*[\(\{A-Za-z0-9])', lambda _m, tf=tex_fn: tf + ' ', s)
-        s = re.sub(r'(?<![A-Za-z\\])' + re.escape(fn) + r'\b', lambda _m, tf=tex_fn: tf, s)
+    s = _FUNC_TEX_RE.sub(_repl_func_tex, s)
 
     # Integral sign + differential spacing
     if '∫' in s:
@@ -1232,8 +1251,7 @@ def _convert_math_atom_or_expr(expr_str, default_var='x'):
     ):
         s = s.replace(sym, tex_sym)
 
-    for gw, gtex in _GREEK_WORD_TEX.items():
-        s = re.sub(r'(?<![A-Za-z\\])' + re.escape(gw) + r'(?![A-Za-z])', lambda _m, gt=gtex: gt, s)
+    s = _GREEK_WORD_TEX_RE.sub(_repl_greek_word_tex, s)
     s = re.sub(r'(?<![A-Za-z\\])oo(?![A-Za-z])', r'\\infty', s)
 
     # Operators and relations

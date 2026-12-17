@@ -1,16 +1,16 @@
 # -*- coding: utf-8 -*-
 """محرك التفاضل والتكامل: خطوات الحل بالعربي باستخدام SymPy (يعمل أوفلاين)."""
-import json, math, re
-import re
+import functools, json, math, re
 import sympy as sp
 import sys as _sys0
 try: _sys0.set_int_max_str_digits(30000)
 except Exception: pass
 from sympy.parsing.sympy_parser import (parse_expr, standard_transformations,
-    implicit_multiplication_application, convert_xor, function_exponentiation)
+    implicit_multiplication_application, convert_xor, function_exponentiation, rationalize)
 
 x, y, z, t = sp.symbols('x y z t')
 TR = standard_transformations + (implicit_multiplication_application, convert_xor, function_exponentiation)
+TR_RAT = TR + (rationalize,)
 _GREEK = {n: sp.Symbol(n) for n in ('theta', 'phi', 'rho', 'omega', 'alpha', 'beta', 'lam', 'mu', 'sigma', 'tau', 'eps', 'delta', 'gamma')}
 LOCALS = dict({'x': x, 'y': y, 'z': z, 't': t, 'e': sp.E, 'pi': sp.pi, 'ln': sp.log,
           'arcsin': sp.asin, 'arccos': sp.acos, 'arctan': sp.atan, 'inf': sp.oo,
@@ -35,11 +35,39 @@ _SUP = {'²': '^2', '³': '^3', '⁴': '^4', '⁵': '^5', '¹': '^1', '⁻¹': '
 class InputError(Exception):
     pass
 
+_RE_LOG10 = re.compile(r'(?<![A-Za-z_0-9])log(?=\s*\()')
+_RE_NAT_CHOOSE = re.compile(r'(?<![A-Za-z0-9_])(\d+)\s+choose\s+(\d+)')
+_RE_NAT_FACT = re.compile(r'(?<![A-Za-z0-9_])(\d+)\s+factorial(?![A-Za-z0-9_])')
+_RE_LOG_BASE = re.compile(r'(?<![A-Za-z])log_(\d+)\s*\(([^()]*)\)')
+_RE_LOG10_FN = re.compile(r'(?<![A-Za-z])log10(?=\s*\()')
+_RE_LOG2_FN = re.compile(r'(?<![A-Za-z])log2(?=\s*\()')
+_RE_NCR_NPR_PURE = re.compile(r'(?i)(?:ncr|npr|c|p)\s*\(\s*\d+\s*,\s*\d+\s*\)')
+_RE_NCR = re.compile(r'(?<![A-Za-z0-9_])(?:nCr|C)\(([^(),]+),([^(),]+)\)')
+_RE_NPR = re.compile(r'(?<![A-Za-z0-9_])(?:nPr|P)\(([^(),]+),([^(),]+)\)')
+_RE_DBL_FACT = re.compile(r'\s*!\s*!')
+_RE_SPACED_FACT = re.compile(r'(?<=[\w)])\s+!(?!=)')
+_RE_FUNC_CASE = re.compile(r'(?i)(?<![A-Za-z])(' + _FRE + r')(?![A-Za-z])')
+_RE_ABS_BARS = re.compile(r'\|([^|]+)\|')
+_RE_FUNC_POW = re.compile(r'(?<![A-Za-z])(' + _FRE + r')\s*\^\s*\(?\s*(\d+)\s*\)?\s*([A-Za-z])(?![A-Za-z(])')
+_RE_FUNC_IMPLICIT = re.compile(r'(?<![A-Za-z])(' + _FRE + r')\s*(?!\s*[(\^])((?:[0-9.]+)?[A-Za-z]{0,1}(?:[0-9.]*)(?:\^[-+]?[A-Za-z0-9.]+)?)(?![A-Za-z(])')
+_RE_PCT_ADD_SUB = re.compile(r'^(\d+(?:\.\d+)?)\s*([+-])\s*(\d+(?:\.\d+)?)\s*%$')
+_RE_PCT = re.compile(r'(\d+(?:\.\d+)?)\s*%(?!\s*[0-9A-Za-z(])')
+_RE_MOD = re.compile(r'(?<![A-Za-z])([0-9.]+|[A-Za-z]|\([^()]*\))\s+mod\s+([0-9.]+|[A-Za-z]|\([^()]*\))')
+
+def _norm_func_lower(m):
+    return m.group(1).lower()
+
+def _norm_func_pow(m):
+    return m.group(1) + '(' + m.group(3) + ')^' + m.group(2)
+
+def _norm_func_implicit(m):
+    return (m.group(1) + '(' + m.group(2) + ')') if m.group(2) else m.group(0)
+
 def _log10_rewrite(s):
     """log(x) = لوغاريتم أساس 10 (زي كاسيو)؛ log(x,b) أساس b؛ ln طبيعي."""
     out = []; i = 0
     while True:
-        m = re.compile(r'(?<![A-Za-z_0-9])log(?=\s*\()').search(s, i)
+        m = _RE_LOG10.search(s, i)
         if not m:
             out.append(s[i:]); break
         out.append(s[i:m.start()])
@@ -84,17 +112,15 @@ def natlang(s):
 
 def natwords(s):
     """'10 choose 3' / '5 factorial' → binomial(10,3) / factorial(5) (كلمات بس بين أرقام)"""
-    import re
-    s = re.sub(r'(?<![A-Za-z0-9_])(\d+)\s+choose\s+(\d+)', r'binomial(\1,\2)', s)
-    return re.sub(r'(?<![A-Za-z0-9_])(\d+)\s+factorial(?![A-Za-z0-9_])', r'factorial(\1)', s)
+    s = _RE_NAT_CHOOSE.sub(r'binomial(\1,\2)', s)
+    return _RE_NAT_FACT.sub(r'factorial(\1)', s)
 
 def norm(s):
-    import re
     s = s.translate(_DIG)
     s = natwords(s)
-    s = re.sub(r'(?<![A-Za-z])log_(\d+)\s*\(([^()]*)\)', r'log(\2,\1)', s)
+    s = _RE_LOG_BASE.sub(r'log(\2,\1)', s)
     s = _log10_rewrite(s)
-    s = re.sub(r'(?<![A-Za-z])log10(?=\s*\()', 'lgten', s); s = re.sub(r'(?<![A-Za-z])log2(?=\s*\()', 'lgtwo', s)
+    s = _RE_LOG10_FN.sub('lgten', s); s = _RE_LOG2_FN.sub('lgtwo', s)
     for k, v in _SUP.items():
         s = s.replace(k, v)
     for a_, b_ in (('×', '*'), ('÷', '/'), ('−', '-'), ('–', '-'), ('√', 'sqrt'), ('π', 'pi'), ('∞', 'oo'),
@@ -108,24 +134,22 @@ def norm(s):
                    ('"', ''), ('\u200f', ''), ('\u200e', ''), ('[', '(') if False else ('\u00a0', ' ')):
         s = s.replace(a_, b_)
     s = s.strip()
-    if not re.fullmatch(r'(?i)(?:ncr|npr|c|p)\s*\(\s*\d+\s*,\s*\d+\s*\)', s):
-        s = re.sub(r'(?<![A-Za-z0-9_])(?:nCr|C)\(([^(),]+),([^(),]+)\)', r'binomial(\1,\2)', s)
-        s = re.sub(r'(?<![A-Za-z0-9_])(?:nPr|P)\(([^(),]+),([^(),]+)\)', r'(factorial(\1)/factorial((\1)-(\2)))', s)
-    s = re.sub(r'\s*!\s*!', '!!', s)
-    s = re.sub(r'(?<=[\w)])\s+!(?!=)', '!', s)
-    s = re.sub(r'(?i)(?<![A-Za-z])(' + _FRE + r')(?![A-Za-z])', lambda m: m.group(1).lower(), s)
-    s = re.sub(r'\|([^|]+)\|', r'abs(\1)', s)
+    if not _RE_NCR_NPR_PURE.fullmatch(s):
+        s = _RE_NCR.sub(r'binomial(\1,\2)', s)
+        s = _RE_NPR.sub(r'(factorial(\1)/factorial((\1)-(\2)))', s)
+    s = _RE_DBL_FACT.sub('!!', s)
+    s = _RE_SPACED_FACT.sub('!', s)
+    s = _RE_FUNC_CASE.sub(_norm_func_lower, s)
+    s = _RE_ABS_BARS.sub(r'abs(\1)', s)
     # tan^6 x ، tan^(6)x ، sin^2 2x -> tan(x)^6 (قوة الدالة قبل المتغير)
-    s = re.sub(r'(?<![A-Za-z])(' + _FRE + r')\s*\^\s*\(?\s*(\d+)\s*\)?\s*([A-Za-z])(?![A-Za-z(])', lambda m: m.group(1) + '(' + m.group(3) + ')^' + m.group(2), s)
+    s = _RE_FUNC_POW.sub(_norm_func_pow, s)
     # sinx, sin x, sin2x -> sin(x)
-    def fix(m):
-        return m.group(1) + '(' + m.group(2) + ')'
-    s = re.sub(r'(?<![A-Za-z])(' + _FRE + r')\s*(?!\s*[(\^])((?:[0-9.]+)?[A-Za-z]{0,1}(?:[0-9.]*)(?:\^[-+]?[A-Za-z0-9.]+)?)(?![A-Za-z(])', lambda m: fix(m) if m.group(2) else m.group(0), s)
-    s = re.sub(r'^(\d+(?:\.\d+)?)\s*([+-])\s*(\d+(?:\.\d+)?)\s*%$', r'\1*(1\g<2>\3/100)', s)
-    s = re.sub(r'(\d+(?:\.\d+)?)\s*%(?!\s*[0-9A-Za-z(])', r'(\1/100)', s)
+    s = _RE_FUNC_IMPLICIT.sub(_norm_func_implicit, s)
+    s = _RE_PCT_ADD_SUB.sub(r'\1*(1\g<2>\3/100)', s)
+    s = _RE_PCT.sub(r'(\1/100)', s)
     if s.count('(') > s.count(')'):
         s += ')' * (s.count('(') - s.count(')'))
-    s = re.sub(r'(?<![A-Za-z])([0-9.]+|[A-Za-z]|\([^()]*\))\s+mod\s+([0-9.]+|[A-Za-z]|\([^()]*\))', r'Mod(\1,\2)', s)
+    s = _RE_MOD.sub(r'Mod(\1,\2)', s)
     return s
 
 def explain_error(raw, err):
@@ -186,36 +210,88 @@ def _apply_def(args, expr, vals):
         expr = expr.replace(lambda q: isinstance(q, sp.Integral) and any(a in sub and any(l and l[0] == a for l in q.limits) for a in args), _fix)
     return expr.subs(sub)
 
+class _StandardLocals(dict):
+    __slots__ = ('_pure', '_has_ans', '_rad_flag', '_angle_mode')
+    def __init__(self, base, has_ans, rad_flag, angle_mode):
+        super().__init__(base)
+        self._pure = True
+        self._has_ans = has_ans
+        self._rad_flag = rad_flag
+        self._angle_mode = angle_mode
+    def __setitem__(self, k, v):
+        self._pure = False
+        super().__setitem__(k, v)
+    def update(self, *args, **kwargs):
+        self._pure = False
+        super().update(*args, **kwargs)
+    def pop(self, *args):
+        self._pure = False
+        return super().pop(*args)
+    def clear(self):
+        self._pure = False
+        super().clear()
+    def setdefault(self, k, default=None):
+        self._pure = False
+        return super().setdefault(k, default)
+
+_ANGLE_LOCALS = {}
+def _base_locals(rad_flag, angle_mode):
+    eff_angle = 'rad' if rad_flag else angle_mode
+    key = (rad_flag, eff_angle)
+    d = _ANGLE_LOCALS.get(key)
+    if d is None:
+        d = dict(LOCALS)
+        if not rad_flag and eff_angle in ('deg', 'grad'):
+            k = sp.pi / 180 if eff_angle == 'deg' else sp.pi / 200
+            for nm, f in (('sin', sp.sin), ('cos', sp.cos), ('tan', sp.tan), ('cot', sp.cot), ('sec', sp.sec), ('csc', sp.csc)):
+                d[nm] = (lambda f, k=k: (lambda a: f(a * k)))(f)
+            for nm, f in (('asin', sp.asin), ('arcsin', sp.asin), ('acos', sp.acos), ('arccos', sp.acos), ('atan', sp.atan), ('arctan', sp.atan)):
+                d[nm] = (lambda f, k=k: (lambda a: (lambda v: (sp.Integer(round(float(sp.N(v)))) if abs(float(sp.N(v)) - round(float(sp.N(v)))) < 1e-9 else sp.N(v)) if v.has(sp.Float) else v)(f(a) / k)))(f)
+        _ANGLE_LOCALS[key] = d
+    return d
+
 def _defs_locals():
-    d = dict(LOCALS)
-    for name, (args, expr) in DEFS.items():
-        def mk(args=args, expr=expr, order=0):
-            def fn(*vals):
-                return _apply_def(args, expr, vals)
-            return fn
-        d[name] = mk()
-        for k in (1, 2, 3):
-            def mkd(args=args, expr=expr, k=k):
+    rad_flag = bool(getattr(_TL, 'rad', False))
+    angle_mode = SESSION.get('angle', 'rad')
+    eff_angle = 'rad' if rad_flag else angle_mode
+    base = _base_locals(rad_flag, eff_angle)
+    if DEFS:
+        d = dict(base)
+        for name, (args, expr) in DEFS.items():
+            def mk(args=args, expr=expr, order=0):
                 def fn(*vals):
-                    return _apply_def(args, sp.diff(expr, args[0], k), vals)
+                    return _apply_def(args, expr, vals)
                 return fn
-            d['D%d_%s' % (k, name)] = mkd()
-    if SESSION['angle'] in ('deg', 'grad') and not getattr(_TL, 'rad', False):
-        k = sp.pi / 180 if SESSION['angle'] == 'deg' else sp.pi / 200
-        for nm, f in (('sin', sp.sin), ('cos', sp.cos), ('tan', sp.tan), ('cot', sp.cot), ('sec', sp.sec), ('csc', sp.csc)):
-            d[nm] = (lambda f, k=k: (lambda a: f(a * k)))(f)
-        for nm, f in (('asin', sp.asin), ('arcsin', sp.asin), ('acos', sp.acos), ('arccos', sp.acos), ('atan', sp.atan), ('arctan', sp.atan)):
-            d[nm] = (lambda f, k=k: (lambda a: (lambda v: (sp.Integer(round(float(sp.N(v)))) if abs(float(sp.N(v)) - round(float(sp.N(v)))) < 1e-9 else sp.N(v)) if v.has(sp.Float) else v)(f(a) / k)))(f)
-    if SESSION['ans'] is not None:
-        d['Ans'] = SESSION['ans']; d['ans'] = SESSION['ans']
+            d[name] = mk()
+            for k in (1, 2, 3):
+                def mkd(args=args, expr=expr, k=k):
+                    def fn(*vals):
+                        return _apply_def(args, sp.diff(expr, args[0], k), vals)
+                    return fn
+                d['D%d_%s' % (k, name)] = mkd()
+        if SESSION['ans'] is not None:
+            d['Ans'] = SESSION['ans']; d['ans'] = SESSION['ans']
+        return d
+    has_ans = SESSION['ans'] is not None
+    d = _StandardLocals(base, has_ans, rad_flag, eff_angle)
+    if has_ans:
+        dict.__setitem__(d, 'Ans', SESSION['ans'])
+        dict.__setitem__(d, 'ans', SESSION['ans'])
     return d
 
 # ---------------- حماية المدخلات: ممنوع أي كود بايثون ----------------
-_BAD_WORDS = {'eval', 'exec', 'open', 'import', 'lambda', 'getattr', 'setattr', 'delattr', 'globals', 'locals', 'compile', 'input', 'os', 'sys',
-              'subprocess', 'builtins', 'vars', 'dir', 'type', 'class', 'breakpoint', 'help', 'print', 'exit', 'quit', 'with', 'yield', 'def', 'global', 'del'}
+_BAD_WORDS = frozenset({'eval', 'exec', 'open', 'import', 'lambda', 'getattr', 'setattr', 'delattr', 'globals', 'locals', 'compile', 'input', 'os', 'sys',
+              'subprocess', 'builtins', 'vars', 'dir', 'type', 'class', 'breakpoint', 'help', 'print', 'exit', 'quit', 'with', 'yield', 'def', 'global', 'del'})
+_OPW = ('diff', 'integral', 'lim', 'limit', 'solve', 'laplace', 'ilaplace', 'fourier', 'simplify', 'factor', 'expand', 'apart', 'together', 'taylor', 'plot', 'analyze', 'analyse', 'crit')
+_FNW = ('arcsinh', 'arccosh', 'arctanh', 'arccoth', 'arcsech', 'arccsch', 'arsinh', 'arcosh', 'artanh', 'arccot', 'arcsec', 'arccsc', 'asec', 'acsc', 'acot', 'coth', 'sech', 'csch', 'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'arcsin', 'arccos', 'arctan', 'asin', 'acos', 'atan', 'ln', 'log', 'exp', 'sqrt', 'abs', 'det', 'factorial')
+_OPW_SET = frozenset(_OPW)
+_FNW_SET = frozenset(_FNW)
+_GREEKW = {'alpha', 'beta', 'gamma', 'delta', 'epsilon', 'theta', 'lambda', 'mu', 'sigma', 'tau', 'phi', 'rho', 'omega', 'psi', 'zeta', 'eta', 'kappa', 'nu', 'xi', 'pi', 'chi'}
+_ALLOW_WORDS = None
+_OK_WORDS_BASE = None
 _SAFE_GLOBALS = None
 def _safe_globals():
-    global _SAFE_GLOBALS
+    global _SAFE_GLOBALS, _ALLOW_WORDS, _OK_WORDS_BASE
     if _SAFE_GLOBALS is None:
         g = {'__builtins__': {}}
         for n in ('Integer', 'Float', 'Rational', 'Symbol', 'Function', 'Mul', 'Add', 'Pow', 'Tuple', 'factorial', 'factorial2', 'Mod', 'binomial',
@@ -231,20 +307,45 @@ def _safe_globals():
         g['root'] = lambda v, k: sp.real_root(v, k)
         g['round'] = lambda v: sp.floor(v + sp.Rational(1, 2))
         _SAFE_GLOBALS = g
+        _ALLOW_WORDS = frozenset(g) | _OPW_SET | _FNW_SET | frozenset({'nCr', 'nPr', 'of', 'from', 'to', 'the', 'wrt', 'Gam', 'prod', 'arcsin', 'arccos', 'arctan', 'asin', 'acos', 'atan', 'Heaviside', 'DiracDelta', 'sinc', 'int', 'integral', 'sum', 'sgn', 'abs', 'ln', 'e', 'cosec', 'ceil', 'round', 'log10', 'log2', 'cbrt', 'mod', 'Mod', 'sqrt', 'dx', 'dy', 'dz', 'dt', 'du', 'left', 'right', 'frac', 'cdot', 'operatorname', 'mathrm', 'text', 'gamma', 'Gamma', 'beta', 'Beta', 'Bet'})
+        _OK_WORDS_BASE = frozenset(g) | _OPW_SET | _FNW_SET | _GREEKW | frozenset({'Ans', 'ans', 'Gam', 'prod', 'arcsin', 'arccos', 'arctan', 'Heaviside', 'DiracDelta', 'sinc', 'integral', 'sgn', 'cosec', 'ceil', 'round', 'log10', 'log2', 'cbrt', 'sqrt', 'left', 'right', 'frac', 'cdot', 'operatorname', 'mathrm', 'text', 'binomial', 'nCr', 'nPr', 'lgten', 'lgtwo', 'Abs', 'Matrix', 'Rational', 'Integer', 'Float', 'Symbol', 'Function', 'Gamma', 'beta', 'Beta', 'Bet', 'True'})
     return _SAFE_GLOBALS
+
+_RE_POW_CHAIN = re.compile(r'(\d+(?:\.\d+)?)(?:\s*(?:\^|\*\*)\s*\(?\s*(\d+(?:\.\d+)?)\)?)+')
+_RE_NUM = re.compile(r'\d+(?:\.\d+)?')
+_RE_LONG_INT = re.compile(r'\d{2000,}')
+_RE_POW_BIG = re.compile(r'(\^|\*\*)\s*\(?\s*(\d{3,})\s*\)?')
+_RE_ASCII_ALPHA = re.compile(r'[A-Za-z]')
+_RE_POW_NESTED = re.compile(r'(\^|\*\*)\s*(?:\(\s*(\d+(?:\.\d+)?)\s*(?:\^|\*\*)\s*(\d+(?:\.\d+)?)\s*\)|(\d+(?:\.\d+)?)[eE]\+?(\d+))')
+_RE_FACT_CALL = re.compile(r'(?<![A-Za-z])(factorial|fact|binomial|C|P|gamma|Gamma|Gam)\s*\(\s*(\d+)\s*[,)]')
+_RE_FACT_BANG = re.compile(r'(\d+)\s*!')
+_RE_WORD_TOK = re.compile(r'(?<![A-Za-z_0-9])([A-Za-z]+)(?![A-Za-z_0-9])')
+_RE_FUNC_CALL_2 = re.compile(r'(?<![A-Za-z_0-9])([A-Za-z]{2,})\s*\(')
+_RE_DERIV_DEF = re.compile(r'D\d_.*')
+_RE_DEF_LHS = re.compile(r'^\s*[A-Za-zΑ-Ωα-ω][\wΑ-Ωα-ω]*\s*\([^)]*\)\s*=')
+_RE_FGH_CALL = re.compile(r'(?<![A-Za-z_0-9])([fgh])\s*\(')
+_RE_BARE_DDX = re.compile(r'(?<![A-Za-z])d\s*/\s*d([a-z])(?![A-Za-z0-9(])\s*(?:$|[+*/,)=<>])')
+_RE_STOP_WORDS = re.compile(r'(?<![A-Za-z_0-9])(to|of|from|the|and)(?![A-Za-z_0-9])')
+_RE_COEF_WORD = re.compile(r'(?<![A-Za-z_0-9.])(\d+(?:\.\d+)?)(?=[A-Za-z])')
+_RE_WORD_4PLUS = re.compile(r'(?<![A-Za-z_0-9])([A-Za-z]{4,})(?![A-Za-z_0-9])')
+_RE_FORBIDDEN_CHARS = re.compile(r'[\[\]{};`"\'\\@#$]|__|\.\s*[A-Za-z_]|:|=\s*=')
+_RE_NON_ASCII = re.compile(r'[^\x00-\x7f]')
+_RE_IDENT = re.compile(r'[A-Za-z_][A-Za-z0-9_]*')
+_RE_COMB_BIG = re.compile(r'(?<![A-Za-z])(?:binomial|C|P|nCr|nPr)\s*\(\s*(\d+)\s*,\s*(\d+)')
+_RE_SCI_EXP = re.compile(r'\d(?:[eE])([+-]?\d+)')
+_RE_HAS_DECIMAL = re.compile(r'\d\.\d')
 
 def _check_power_size(s):
     """يرفض الأسس العملاقة (9^9^9 ...) قبل ما sympy تحسبها"""
-    import math as _m
-    for m in re.finditer(r'(\d+(?:\.\d+)?)(?:\s*(?:\^|\*\*)\s*\(?\s*(\d+(?:\.\d+)?)\)?)+', s):
-        nums = [float(v) for v in re.findall(r'\d+(?:\.\d+)?', m.group(0))]
+    for m in _RE_POW_CHAIN.finditer(s):
+        nums = [float(v) for v in _RE_NUM.findall(m.group(0))]
         cur = nums[-1]
         for a in reversed(nums[:-1]):
             if a <= 1: cur = 1.0 if a == 1 else 0.0; continue
-            if cur * _m.log10(a) > 30000: raise InputError("الأس كبير جداً (الناتج هيبقى أكتر من 30000 رقم). صغّر الأرقام.")
+            if cur * math.log10(a) > 30000: raise InputError("الأس كبير جداً (الناتج هيبقى أكتر من 30000 رقم). صغّر الأرقام.")
             cur = a ** cur if cur < 50 else 1e300
-    if re.search(r'\d{2000,}', s): raise InputError("الرقم طويل جداً.")
-    for m in re.finditer(r'(\^|\*\*)\s*\(?\s*(\d{3,})\s*\)?', s):
+    if _RE_LONG_INT.search(s): raise InputError("الرقم طويل جداً.")
+    for m in _RE_POW_BIG.finditer(s):
         e_ = int(m.group(2)); pre = s[:m.start()].rstrip()
         if not pre or pre[-1].isdigit() or pre[-1] == '.': continue
         if pre[-1] == ')':
@@ -254,12 +355,12 @@ def _check_power_size(s):
                 if d_ == 0: break
                 i_ -= 1
             base_ = pre[max(i_, 0):]
-            if not re.search(r'[A-Za-z]', base_): continue
+            if not _RE_ASCII_ALPHA.search(base_): continue
             lim = 1000  # بلا استثناء للدوال المثلثية: sin(x)^100000 ونحوها تعلّق التكامل/التفاضل (hang-guards)
         else:
             lim = 10000
         if e_ > lim: raise InputError("الأس كبير جداً على مقدار فيه متغير (الحد %d). صغّر الأس." % lim)
-    for m in re.finditer(r'(\^|\*\*)\s*(?:\(\s*(\d+(?:\.\d+)?)\s*(?:\^|\*\*)\s*(\d+(?:\.\d+)?)\s*\)|(\d+(?:\.\d+)?)[eE]\+?(\d+))', s):
+    for m in _RE_POW_NESTED.finditer(s):
         try:
             v_ = float(m.group(2)) ** min(float(m.group(3)), 400) if m.group(2) else float(m.group(4)) * 10.0 ** min(int(m.group(5)), 300)
         except Exception:
@@ -267,69 +368,85 @@ def _check_power_size(s):
         pre_ = s[:m.start()].rstrip()
         if pre_ and (pre_[-1].isalpha() or pre_[-1] == ')') and v_ > 1000:
             raise InputError("الأس كبير جداً على مقدار فيه متغير (الحد 1000). صغّر الأس.")
-    for m in re.finditer(r'(?<![A-Za-z])(factorial|fact|binomial|C|P|gamma|Gamma|Gam)\s*\(\s*(\d+)\s*[,)]', s):
+    for m in _RE_FACT_CALL.finditer(s):
         _lim = 3300 if m.group(1) in ('factorial', 'fact', 'gamma', 'Gamma', 'Gam') else 20000  # 3300! = 9000 رقم ≈ 6s هنا (الموبايل أبطأ)
         if int(m.group(2)) > _lim: raise InputError("الرقم كبير جداً للمضروب.")
-    if re.search(r'(\d+)\s*!', s) and any(int(v) > 3300 for v in re.findall(r'(\d+)\s*!', s)): raise InputError("الرقم كبير جداً للمضروب.")
+    for m in _RE_FACT_BANG.finditer(s):
+        if int(m.group(1)) > 3300: raise InputError("الرقم كبير جداً للمضروب.")
 
-_OPW = ('diff', 'integral', 'lim', 'limit', 'solve', 'laplace', 'ilaplace', 'fourier', 'simplify', 'factor', 'expand', 'apart', 'together', 'taylor', 'plot', 'analyze', 'analyse', 'crit')
-_FNW = ('arcsinh', 'arccosh', 'arctanh', 'arccoth', 'arcsech', 'arccsch', 'arsinh', 'arcosh', 'artanh', 'arccot', 'arcsec', 'arccsc', 'asec', 'acsc', 'acot', 'coth', 'sech', 'csch', 'sin', 'cos', 'tan', 'cot', 'sec', 'csc', 'sinh', 'cosh', 'tanh', 'arcsin', 'arccos', 'arctan', 'asin', 'acos', 'atan', 'ln', 'log', 'exp', 'sqrt', 'abs', 'det', 'factorial')
 def _check_words(s):
     """كلمة عملية/دالة من غير حاجة بعدها: ممنوع تتفك لحروف (d*i*f*f)"""
-    for m in re.finditer(r'(?<![A-Za-z_0-9])([A-Za-z]+)(?![A-Za-z_0-9])', s):
+    for m in _RE_WORD_TOK.finditer(s):
         w = m.group(1); nxt = s[m.end():].lstrip()[:1]
-        if w in _OPW and (nxt == '' or nxt in '+*/,)=<>^'):
+        if w in _OPW_SET and (nxt == '' or nxt in '+*/,)=<>^'):
             raise InputError("⚠ %s من غير دالة" % ("d/dx" if w == "diff" else w))
-        if w in _FNW and (nxt == '' or nxt in '+*/,)=<>'):
+        if w in _FNW_SET and (nxt == '' or nxt in '+*/,)=<>'):
             raise InputError("⚠ %s من غير قيمة" % w)
-    _allow = set(_safe_globals()) | set(_OPW) | set(_FNW) | {'nCr', 'nPr', 'of', 'from', 'to', 'the', 'wrt', 'Gam', 'prod', 'arcsin', 'arccos', 'arctan', 'asin', 'acos', 'atan', 'Heaviside', 'DiracDelta', 'sinc', 'int', 'integral', 'sum', 'sgn', 'abs', 'ln', 'e', 'cosec', 'ceil', 'round', 'log10', 'log2', 'cbrt', 'mod', 'Mod', 'sqrt', 'dx', 'dy', 'dz', 'dt', 'du', 'left', 'right', 'frac', 'cdot', 'operatorname', 'mathrm', 'text', 'gamma', 'Gamma', 'beta', 'Beta', 'Bet'}
-    for m in re.finditer(r'(?<![A-Za-z_0-9])([A-Za-z]{2,})\s*\(', s):
+    if _ALLOW_WORDS is None: _safe_globals()
+    _allow = _ALLOW_WORDS
+    for m in _RE_FUNC_CALL_2.finditer(s):
         w = m.group(1)
-        if w not in _allow and not re.fullmatch(r'D\d_.*', w) and w not in DEFS \
-                and not re.match(r'^\s*[A-Za-zΑ-Ωα-ω][\wΑ-Ωα-ω]*\s*\([^)]*\)\s*=', s):
+        if w not in _allow and not _RE_DERIV_DEF.fullmatch(w) and w not in DEFS \
+                and not _RE_DEF_LHS.match(s):
             raise InputError("⚠ %s مش دالة معروفة" % w)
-    for m in re.finditer(r'(?<![A-Za-z_0-9])([fgh])\s*\(', s):
+    for m in _RE_FGH_CALL.finditer(s):
         if m.group(1) not in DEFS and '=' not in s:
             raise InputError("⚠ %s(…) مش معرّفة" % m.group(1))
-    m = re.search(r'(?<![A-Za-z])d\s*/\s*d([a-z])(?![A-Za-z0-9(])\s*(?:$|[+*/,)=<>])', s)
+    m = _RE_BARE_DDX.search(s)
     if m: raise InputError("⚠ d/d%s من غير دالة" % m.group(1))
 
-_GREEKW = {'alpha', 'beta', 'gamma', 'delta', 'epsilon', 'theta', 'lambda', 'mu', 'sigma', 'tau', 'phi', 'rho', 'omega', 'psi', 'zeta', 'eta', 'kappa', 'nu', 'xi', 'pi', 'chi'}
 def _check_unknown_words(s):
     """كلمة طويلة (4 حروف فأكتر) مش دالة ولا ثابت: خطأ واضح بدل ما تتفك لحروف مضروبة"""
-    _ok = set(_safe_globals()) | set(_OPW) | set(_FNW) | _GREEKW | set(DEFS) | {'Ans', 'ans', 'Gam', 'prod', 'arcsin', 'arccos', 'arctan', 'Heaviside', 'DiracDelta', 'sinc', 'integral', 'sgn', 'cosec', 'ceil', 'round', 'log10', 'log2', 'cbrt', 'sqrt', 'left', 'right', 'frac', 'cdot', 'operatorname', 'mathrm', 'text', 'binomial', 'nCr', 'nPr', 'lgten', 'lgtwo', 'Abs', 'Matrix', 'Rational', 'Integer', 'Float', 'Symbol', 'Function', 'Gamma', 'beta', 'Beta', 'Bet', 'True'}
-    for m in re.finditer(r'(?<![A-Za-z_0-9])(to|of|from|the|and)(?![A-Za-z_0-9])', s):
+    if _OK_WORDS_BASE is None: _safe_globals()
+    _ok = _OK_WORDS_BASE
+    for m in _RE_STOP_WORDS.finditer(s):
         raise InputError("⚠ كلمة مش معروفة: %s" % m.group(1))
-    s = re.sub(r'(?<![A-Za-z_0-9.])(\d+(?:\.\d+)?)(?=[A-Za-z])', r'\1 ', s)  # coefficient glued to a word (2hello): check the word itself
-    for m in re.finditer(r'(?<![A-Za-z_0-9])([A-Za-z]{4,})(?![A-Za-z_0-9])', s):
+    s = _RE_COEF_WORD.sub(r'\1 ', s)  # coefficient glued to a word (2hello): check the word itself
+    for m in _RE_WORD_4PLUS.finditer(s):
         w = m.group(1)
-        if w in _ok or re.fullmatch(r'D\d_.*', w): continue
+        if w in _ok or w in DEFS or _RE_DERIV_DEF.fullmatch(w): continue
         raise InputError("⚠ كلمة مش معروفة: %s" % w)
 
-def safe_parse(s, local_dict=None):
-    """بديل آمن لـ parse_expr: قائمة بيضاء للحروف، منع الأسماء الخطرة، وبدون builtins."""
+def _safe_parse_impl(s, local_dict):
     if len(s) > 2000: raise InputError("المدخل طويل جداً.")
     if s.count(')') > s.count('('): raise InputError("الأقواس مش متساوية: عندك %d قفل زيادة. راجع الأقواس." % (s.count(')') - s.count('(')))
     if '#' in s or '\\' in s or '□' in s:
         raise InputError(explain_error(s, ValueError('empty')))
-    if re.search(r'[\[\]{};`"\'\\@#$]|__|\.\s*[A-Za-z_]|:|=\s*=', s) or re.search(r'[^\x00-\x7f]', s):
+    if _RE_FORBIDDEN_CHARS.search(s) or _RE_NON_ASCII.search(s):
         raise InputError("فيه رموز مش مسموحة في المدخل (مثل [ ] { } ; ' \" أو نقطة قبل حرف). اكتب المعادلة بالصيغة العادية.")
-    for w in re.findall(r'[A-Za-z_][A-Za-z0-9_]*', s):
+    for w in _RE_IDENT.findall(s):
         if w in _BAD_WORDS: raise InputError("الكلمة (%s) مش مسموحة في المدخل." % w)
     _check_words(s)
     _check_unknown_words(s)
     _check_power_size(s)
-    import math as _m2
-    for m in re.finditer(r'(?<![A-Za-z])(?:binomial|C|P|nCr|nPr)\s*\(\s*(\d+)\s*,\s*(\d+)', s):
+    for m in _RE_COMB_BIG.finditer(s):
         n_, k_ = int(m.group(1)), int(m.group(2))
-        if n_ > 100000 or (n_ >= k_ and (_m2.lgamma(n_ + 1) - _m2.lgamma(k_ + 1) - _m2.lgamma(max(n_ - k_, 0) + 1)) / _m2.log(10) > 30000):
+        if n_ > 100000 or (n_ >= k_ and (math.lgamma(n_ + 1) - math.lgamma(k_ + 1) - math.lgamma(max(n_ - k_, 0) + 1)) / math.log(10) > 30000):
             raise InputError("الأرقام كبيرة جداً للتباديل والتوافيق (الناتج هيبقى ضخم).")
-    for m in re.finditer(r'\d(?:[eE])([+-]?\d+)', s):
+    for m in _RE_SCI_EXP.finditer(s):
         if abs(int(m.group(1))) > 300: raise InputError("الأس العلمي كبير جداً (أكتر من 300).")
-    if not re.search(r'[A-Za-z]', s) and re.search(r'\d\.\d', s):
-        from sympy.parsing.sympy_parser import rationalize
-        return parse_expr(s, local_dict=local_dict or {}, global_dict=_safe_globals(), transformations=TR + (rationalize,))
-    return parse_expr(s, local_dict=local_dict or {}, global_dict=_safe_globals(), transformations=TR)
+    if not _RE_ASCII_ALPHA.search(s) and _RE_HAS_DECIMAL.search(s):
+        return parse_expr(s, local_dict=local_dict, global_dict=_safe_globals(), transformations=TR_RAT)
+    return parse_expr(s, local_dict=local_dict, global_dict=_safe_globals(), transformations=TR)
+
+@functools.lru_cache(maxsize=512)
+def _safe_parse_cached(s, rad_flag, angle_mode, use_locals):
+    loc = _base_locals(rad_flag, angle_mode) if use_locals else {}
+    return _safe_parse_impl(s, loc)
+
+def safe_parse(s, local_dict=None):
+    """بديل آمن لـ parse_expr: قائمة بيضاء للحروف، منع الأسماء الخطرة، وبدون builtins."""
+    if not DEFS:
+        if local_dict is None or (type(local_dict) is dict and not local_dict):
+            res = _safe_parse_cached(s, True, 'rad', False)
+            return res.copy() if isinstance(res, sp.MatrixBase) else res
+        if local_dict is LOCALS:
+            res = _safe_parse_cached(s, True, 'rad', True)
+            return res.copy() if isinstance(res, sp.MatrixBase) else res
+        if isinstance(local_dict, _StandardLocals) and local_dict._pure and not (local_dict._has_ans and 'ans' in s.lower()):
+            res = _safe_parse_cached(s, local_dict._rad_flag, local_dict._angle_mode, True)
+            return res.copy() if isinstance(res, sp.MatrixBase) else res
+    return _safe_parse_impl(s, local_dict or {})
 
 import threading as _th
 _TL = _th.local()
