@@ -102,3 +102,11 @@ fun buildCalculusTypography(fontScale: Float = 1.0f): Typography {
         )
     )
 }
+
+fun TextStyle.withTabularNumerals(): TextStyle = copy(fontFeatureSettings = "tnum")
+
+fun buildGraphAxisLabelStyle(fontSizeSp: Float = 10f): TextStyle = TextStyle(
+    fontFamily = FontFamily.SansSerif,
+    fontSize = fontSizeSp.sp,
+    fontFeatureSettings = "tnum"
+)
