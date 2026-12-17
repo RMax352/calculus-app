@@ -605,8 +605,13 @@ def _partial_route(raw):
 
 def _temp_conv(v, a, b):
     v = sp.Rational(v)
-    k = {'C': v + sp.Rational(27315, 100), 'K': v, 'F': (v - 32) * 5 / 9 + sp.Rational(27315, 100)}[a]
-    r = {'C': k - sp.Rational(27315, 100), 'K': k, 'F': (k - sp.Rational(27315, 100)) * 9 / 5 + 32}[b]
+    a = a.upper()
+    b = b.upper()
+    if a == b:
+        r = v
+    else:
+        k = {'C': v + sp.Rational(27315, 100), 'K': v, 'F': (v - 32) * 5 / 9 + sp.Rational(27315, 100)}[a]
+        r = {'C': k - sp.Rational(27315, 100), 'K': k, 'F': (k - sp.Rational(27315, 100)) * 9 / 5 + 32}[b]
     nm = {'C': '°C', 'F': '°F', 'K': 'K'}
     res = '%s %s' % (S(r), nm[b])
     return dict(ok=True, title='تحويل حرارة', steps=['%s %s → %s' % (S(v), nm[a], nm[b])], result=res, check='', kind='units')
@@ -619,6 +624,8 @@ def smart(text, opts=None):
     _o, _c = raw.count('('), raw.count(')')
     if _o != _c: raise InputError("⚠ الأقواس مش متساوية: %d فتح و %d قفل" % (_o, _c))
     if re.search(r'__|[`"]|\.\s*[A-Za-z_]', raw): raise InputError("فيه رموز مش مسموحة في المدخل (مثل ' \" أو نقطة قبل حرف). اكتب المعادلة بالصيغة العادية.")
+    _m2 = re.match(r'(?is)^\s*([+-]?\d+(?:\.\d+)?)\s*(?:°\s*)?([FCK])\s+(?:to|in|->|الى|إلى)\s+°?\s*([FCK])\s*$', raw)
+    if _m2: return _temp_conv(_m2.group(1), _m2.group(2), _m2.group(3))
     # درجات وغراديان: 30° أو 30 deg أو 100 grad
     _ang = E.SESSION.get('angle')
     if _ang == 'deg' and not getattr(E._TL, 'rad', False):
@@ -635,8 +642,6 @@ def smart(text, opts=None):
         return dict(route='diffat', args=(_m2.group(2).strip(), _m2.group(4)))
     _m2 = re.match(r'(?is)^\s*(second|third|2nd|3rd)\s+derivative\s+(?:of\s+)?(.+)$', raw)
     if _m2: raw = 'diff ' + _m2.group(2).strip() + (' second' if _m2.group(1).lower() in ('second', '2nd') else ' third')
-    _m2 = re.match(r'(?is)^\s*(\d+(?:\.\d+)?)\s*(?:°\s*)?([FCK])\s+(?:to|in|->|الى|إلى)\s+°?\s*([FCK])\s*$', raw)
-    if _m2 and _m2.group(2) != _m2.group(3): return _temp_conv(_m2.group(1), _m2.group(2), _m2.group(3))
     _m2 = re.match(r'(?is)^\s*(\d+)\s*(?:nCr|C)\s*(\d+)\s*$', raw)
     if _m2: return dict(route='comb', args=('C(%s,%s)' % _m2.groups(),))
     _m2 = re.match(r'(?is)^\s*(\d+)\s*(?:nPr|P)\s*(\d+)\s*$', raw)
