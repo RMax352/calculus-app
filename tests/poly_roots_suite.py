@@ -28,3 +28,4 @@ for _i in range(120):
     nd=len(set(round(complex(z).real,5)+1j*round(complex(z).imag,5) for z in sp.Poly(f,x).nroots(n=12)))
     if len(set((round(v.real,4),round(v.imag,4)) for v in vals))!=nd: print('COUNT',q,len(vals),nd,r['result'][:80]);bad+=1
 print('poly_roots_suite cases',n,'fails',bad)
+sys.exit(1 if bad else 0)

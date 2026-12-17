@@ -9,3 +9,4 @@ for f in fs:
             r=json.loads(api.run_limited(op,e,'',''))
             if not r.get('result') or '⚠' in r['result'] or 'مقدرتش' in r['result']: bad+=1;print('BAD',op,e,r.get('result'))
 e='|x|';print('total',len(fs)*2,'bad',bad)
+sys.exit(1 if bad else 0)

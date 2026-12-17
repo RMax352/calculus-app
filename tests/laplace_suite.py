@@ -147,3 +147,4 @@ for F, fin, ini in [('(s+3)/(s*(s+1))', 3, 1), ('1/(s*(s+2))', 0.5, 0), ('(2*s+1
     tot += 1; bad += (not ok)
     print('%s %-22s %s initial=%s final=%s' % ('PASS' if ok else 'FAIL', 'ivt/fvt', F, ini, fin), flush=True)
 print('TOTAL', tot, 'FAIL', bad)
+sys.exit(1 if bad else 0)

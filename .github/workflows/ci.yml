@@ -27,20 +27,8 @@ jobs:
           python-version: "3.10"
       - name: Install SymPy & mpmath
         run: python -m pip install --upgrade pip && python -m pip install sympy==1.12 mpmath==1.3.0
-      - name: Strict Python 3.10 syntax check
-        working-directory: app/src/main/python
-        run: |
-          python -c "import ast, glob; files = sorted(glob.glob('*.py')); [ast.parse(open(f, encoding='utf-8').read(), f, feature_version=(3, 10)) for f in files]; print(f'AST 3.10 OK ({len(files)} files)')"
-      - name: Run core Python suites
-        working-directory: app/src/main/python
-        env:
-          PYTHONPATH: .
-        run: |
-          python ../../../../tests/pedagogy_suite.py
-          python ../../../../tests/valid_suite.py
-          python ../../../../tests/step_suite.py
-          python ../../../../tests/ode_suite.py
-          python ../../../../tests/laplace_suite.py
+      - name: Run Python 3.10 AST checks, exit-guard audit, and core suites
+        run: python tests/run_ci_suites.py
 
   offline-manifest-check:
     name: Offline & Zero-WebView Policy Check

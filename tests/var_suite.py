@@ -30,3 +30,4 @@ for rnd in range(60):
             print('PARSE',q,r.get('result'),ex);bad+=1;continue
         if abs(got-ref)>1e-6*max(1,abs(ref)): print('MISMATCH',q,va,vb,got,ref);bad+=1
 print('var_suite cases',n,'fails',bad)
+sys.exit(1 if bad else 0)
