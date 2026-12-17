@@ -113,6 +113,14 @@ data class GraphCurveEntry(
     val tMax: Double = 2.0 * PI
 )
 
+data class InspectedGraphPoint(
+    val kind: String,
+    val x: Double,
+    val y: Double,
+    val colorArgb: Long,
+    val curveIds: List<String>
+)
+
 data class GraphUiState(
     val mode: GraphMode = GraphMode.TWO_D,
     val controlSubMode: ControlSubMode = ControlSubMode.BODE,
@@ -135,6 +143,7 @@ data class GraphUiState(
     val traceMode: Boolean = false,
     val traceResult: Trace2dResult? = null,
     val traceCurveId: String? = null,
+    val inspectedPoint: InspectedGraphPoint? = null,
     val isEvaluating: Boolean = false,
     val panelExpanded: Boolean = true,
     val keypadVisible: Boolean = false,
