@@ -1307,23 +1307,39 @@ def _roots_tex(out):
     out['roots'] = [dict(v=v, dec=dec) for v, tx, dec, apx in rows]
     out.pop('decimal', None)
 
-def run(kind, a="", b="", c="", d=""):
-    if kind != 'smart' and kind not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
-    key = (kind, a, b, c, d, SESSION['angle'], str(SESSION['ans']), tuple(sorted((k, str(v[1])) for k, v in E.DEFS.items())), tuple(sorted((k, str(v)) for k, v in ROUTINES.items())), tuple(sorted((k, str(v)) for k, v in (E.SESSION.get('vars') or {}).items())))
+def _cache_key(kind, a="", b="", c="", d=""):
+    return (
+        kind, a, b, c, d,
+        SESSION['angle'],
+        str(SESSION['ans']),
+        tuple(sorted((k, str(v[1])) for k, v in E.DEFS.items())),
+        tuple(sorted((k, str(v)) for k, v in ROUTINES.items())),
+        tuple(sorted((k, str(v)) for k, v in (E.SESSION.get('vars') or {}).items())),
+    )
+
+def _cache_lookup(kind, a="", b="", c="", d="", live=False):
+    key = _cache_key(kind, a, b, c, d)
     with _LOCK:
         if key in _CACHE:
             v_ = _CACHE.pop(key); _CACHE[key] = v_
-            if kind == 'smart' and not getattr(_TL, 'live', False):
+            if kind == 'smart' and not live:
                 try:
                     _rr = json.loads(v_) if isinstance(v_, str) else v_
                     if _rr.get('ok') and _rr.get('result') and not _rr.get('curves'):
                         SESSION['ans'] = _ans_value(_rr['result'])
                 except Exception:
                     pass
-            return v_
-    _fc = _FAILCACHE.get(key)
-    if _fc is not None and (time.time() - _fc[1]) < 600:
-        return _fc[0]
+            return key, v_
+        _fc = _FAILCACHE.get(key)
+        if _fc is not None and (time.time() - _fc[1]) < 600:
+            return key, _fc[0]
+    return key, None
+
+def run(kind, a="", b="", c="", d=""):
+    if kind != 'smart' and kind not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
+    key, cached = _cache_lookup(kind, a, b, c, d, live=getattr(_TL, 'live', False))
+    if cached is not None:
+        return cached
     try:
         out = _run(kind, a, b, c, d)
     except InputError as e:
@@ -1475,6 +1491,11 @@ def run_limited(kind, a="", b="", c="", d="", secs=22):
     live = (kind == 'live')
     inner = 'smart' if live else kind
     if live and b in ('laplace', 'ilaplace', 'ftrans', 'iftrans', 'ztrans', 'iztrans'): inner = b; b = ''
+    _, cached = _cache_lookup(inner, a, b, c, d, live=live)
+    if cached is not None:
+        if inner != 'smart' and inner not in ('live', 'overview', 'ovsec'):
+            E.FORCEVAR = None
+        return cached
     if not live:
         precompute_clean()
     box = {}

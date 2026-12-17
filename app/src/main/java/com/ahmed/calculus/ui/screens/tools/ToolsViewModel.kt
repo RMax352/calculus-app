@@ -7,6 +7,7 @@ import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -152,6 +153,7 @@ class ToolsViewModel : ViewModel() {
 
     private val editBuffer = ExprBuffer()
     private val toolResults = mutableMapOf<ToolId, SympyResult?>()
+    private var solveJob: Job? = null
 
     private val _uiState = MutableStateFlow(ToolsUiState())
     val uiState: StateFlow<ToolsUiState> = _uiState.asStateFlow()
@@ -446,13 +448,23 @@ class ToolsViewModel : ViewModel() {
         ToolId.PRACTICE -> ToolsPayloadBuilder.buildPracticeGenerate(state.practiceTopic, state.practiceLevel)
     }
 
+    private fun cancelActiveSolve(sympyBridge: SympyBridge) {
+        val wasActive = solveJob?.isActive == true
+        solveJob?.cancel()
+        solveJob = null
+        if (wasActive) {
+            sympyBridge.cancelAll()
+        }
+    }
+
     private fun executePayload(
         sympyBridge: SympyBridge,
         targetTool: ToolId,
         payload: SympyPayload,
         lang: String
     ) {
-        viewModelScope.launch {
+        cancelActiveSolve(sympyBridge)
+        solveJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             val res = sympyBridge.run(
                 kind = payload.kind,
@@ -1033,7 +1045,8 @@ class ToolsViewModel : ViewModel() {
     fun generatePracticeProblem(sympyBridge: SympyBridge, lang: String) {
         val state = _uiState.value
         val payload = ToolsPayloadBuilder.buildPracticeGenerate(state.practiceTopic, state.practiceLevel)
-        viewModelScope.launch {
+        cancelActiveSolve(sympyBridge)
+        solveJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, practiceCheckResult = null, keypadVisible = false, activeField = null) }
             val res = sympyBridge.run(
                 kind = payload.kind,
@@ -1061,7 +1074,8 @@ class ToolsViewModel : ViewModel() {
             problemExpr = state.practiceProblemExpr,
             userAnswer = state.practiceUserAnswer
         )
-        viewModelScope.launch {
+        cancelActiveSolve(sympyBridge)
+        solveJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             val res = sympyBridge.run(
                 kind = payload.kind,

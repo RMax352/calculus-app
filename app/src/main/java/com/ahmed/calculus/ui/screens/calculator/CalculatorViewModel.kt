@@ -76,7 +76,7 @@ class CalculatorViewModel(
     }
 
     fun onClear() {
-        solveJob?.cancel()
+        cancelActiveSolve()
         exprBuffer.clear()
         _uiState.value = CalculatorUiState(
             exprLatex = exprBuffer.toLatex(showCursor = true),
@@ -130,7 +130,7 @@ class CalculatorViewModel(
         val rustExpr = exprBuffer.toRustExpr()
         val settingsSnap = currentSettings
 
-        solveJob?.cancel()
+        cancelActiveSolve()
         solveJob = viewModelScope.launch {
             // Immediate Rust evaluation first when scalar-compatible
             val immediateScalar = if (rustExpr != null) {
@@ -179,8 +179,6 @@ class CalculatorViewModel(
             }
 
             if (res.ok && !res.error && displayResult.isNotBlank()) {
-                val commitVal = res.decimal.ifBlank { res.result }
-                launch { sympyBridge.commitAns(commitVal) }
                 launch {
                     historyRepository.addEntry(
                         expression = cmd,
@@ -207,7 +205,7 @@ class CalculatorViewModel(
     fun runSuggestion(item: SuggestItem) {
         if (item.k.isBlank()) return
         val settingsSnap = currentSettings
-        solveJob?.cancel()
+        cancelActiveSolve()
         solveJob = viewModelScope.launch {
             _uiState.update { it.copy(isSolving = true) }
             val res = sympyBridge.run(
@@ -226,6 +224,20 @@ class CalculatorViewModel(
                 )
             }
         }
+    }
+
+    private fun cancelActiveSolve() {
+        val wasActive = solveJob?.isActive == true
+        solveJob?.cancel()
+        solveJob = null
+        if (wasActive) {
+            sympyBridge.cancelAll()
+        }
+    }
+
+    override fun onCleared() {
+        cancelActiveSolve()
+        super.onCleared()
     }
 
     private fun syncBufferState(clearSympyResult: Boolean, closeHistory: Boolean = false) {
