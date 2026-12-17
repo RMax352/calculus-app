@@ -66,7 +66,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -93,8 +96,10 @@ import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -114,6 +119,7 @@ fun GraphScreen(
     val context = LocalContext.current
     val exportScope = rememberCoroutineScope()
     val graphicsLayer = rememberGraphicsLayer()
+    var pendingPngCapture by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
 
     LaunchedEffect(Unit) {
         keyboardController?.hide()
@@ -214,23 +220,38 @@ fun GraphScreen(
                     }
                     IconButton(
                         onClick = {
+                            if (pendingPngCapture != null) return@IconButton
+                            val capture = CompletableDeferred<Unit>()
+                            pendingPngCapture = capture
                             exportScope.launch {
-                                runCatching {
-                                    val rawBitmap = graphicsLayer.toImageBitmap().asAndroidBitmap()
-                                    val safeBitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                                        rawBitmap.config == Bitmap.Config.HARDWARE
-                                    ) {
-                                        rawBitmap.copy(Bitmap.Config.ARGB_8888, false) ?: rawBitmap
-                                    } else {
-                                        rawBitmap
+                                try {
+                                    val captured = withTimeoutOrNull(1_500L) {
+                                        capture.await()
+                                        true
+                                    } ?: false
+                                    if (captured) {
+                                        runCatching {
+                                            val rawBitmap = graphicsLayer.toImageBitmap().asAndroidBitmap()
+                                            val safeBitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                                                rawBitmap.config == Bitmap.Config.HARDWARE
+                                            ) {
+                                                rawBitmap.copy(Bitmap.Config.ARGB_8888, false) ?: rawBitmap
+                                            } else {
+                                                rawBitmap
+                                            }
+                                            if (safeBitmap.width > 0 && safeBitmap.height > 0) {
+                                                SolutionExporter.shareBitmapPng(
+                                                    context = context,
+                                                    bitmap = safeBitmap,
+                                                    filenamePrefix = "grafico",
+                                                    isPt = isPt
+                                                )
+                                            }
+                                        }
                                     }
-                                    if (safeBitmap.width > 0 && safeBitmap.height > 0) {
-                                        SolutionExporter.shareBitmapPng(
-                                            context = context,
-                                            bitmap = safeBitmap,
-                                            filenamePrefix = "grafico",
-                                            isPt = isPt
-                                        )
+                                } finally {
+                                    if (pendingPngCapture === capture) {
+                                        pendingPngCapture = null
                                     }
                                 }
                             }
@@ -270,10 +291,16 @@ fun GraphScreen(
                     modifier = Modifier
                         .fillMaxSize()
                         .drawWithContent {
-                            graphicsLayer.record {
-                                this@drawWithContent.drawContent()
+                            val capture = pendingPngCapture
+                            if (capture != null && !capture.isCompleted && size.width > 0f && size.height > 0f) {
+                                graphicsLayer.record {
+                                    this@drawWithContent.drawContent()
+                                }
+                                drawLayer(graphicsLayer)
+                                capture.complete(Unit)
+                            } else {
+                                drawContent()
                             }
-                            drawLayer(graphicsLayer)
                         },
                     onZoomAtWorld = vm::zoomAtWorld,
                     onPanWorld = vm::panWorld,
