@@ -9,6 +9,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.withFrameNanos
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.settings.AppSettings
@@ -46,7 +47,6 @@ private class AppRuntime(appContext: Context) {
     val sympyBridge = SympyBridge(translatorDeferred)
 
     init {
-        JLatexMathInitializer.initAsync(appContext)
         sympyBridge.startAsync(appContext)
     }
 }
@@ -64,6 +64,11 @@ class MainActivity : ComponentActivity() {
                 initial = AppSettings()
             )
             val translator by runtime.translatorFlow.collectAsState()
+
+            LaunchedEffect(Unit) {
+                withFrameNanos { }
+                JLatexMathInitializer.initAsync(applicationContext)
+            }
 
             LaunchedEffect(settings.keepScreenOn) {
                 if (settings.keepScreenOn) {
