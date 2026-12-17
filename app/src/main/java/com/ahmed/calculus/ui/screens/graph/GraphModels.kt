@@ -7,7 +7,11 @@ import com.ahmed.calculus.core.rust.Eval2dResult
 import com.ahmed.calculus.core.rust.Eval3dResult
 import com.ahmed.calculus.core.rust.IntegralRange
 import com.ahmed.calculus.core.rust.Trace2dResult
+import java.math.BigDecimal
+import java.util.Locale
 import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.round
 
 enum class GraphMode {
     TWO_D,
@@ -113,6 +117,121 @@ data class GraphCurveEntry(
     val tMax: Double = 2.0 * PI
 )
 
+enum class ParamBoundsError {
+    INVALID_NUMBER,
+    MIN_GE_MAX,
+    NEGATIVE_STEP
+}
+
+sealed interface ParamBoundsValidation {
+    data class Valid(val config: ParamConfig) : ParamBoundsValidation
+    data class Invalid(val error: ParamBoundsError) : ParamBoundsValidation
+}
+
+data class ParamConfig(
+    val value: Double = DEFAULT_VALUE,
+    val min: Double = DEFAULT_MIN,
+    val max: Double = DEFAULT_MAX,
+    val step: Double = DEFAULT_STEP
+) {
+    val span: Double get() = (max - min).coerceAtLeast(MIN_SPAN)
+
+    fun clamp(raw: Double): Double {
+        if (!raw.isFinite()) return value.coerceIn(min, max)
+        return raw.coerceIn(min, max)
+    }
+
+    fun snapAndClamp(raw: Double): Double {
+        val clamped = clamp(raw)
+        if (step <= 0.0 || !step.isFinite()) {
+            return if (abs(clamped) < 1e-12) 0.0 else clamped
+        }
+        val stepsFromMin = round((clamped - min) / step)
+        val snapped = if (stepsFromMin.isFinite() && abs(stepsFromMin) < 1e15) {
+            runCatching {
+                BigDecimal.valueOf(min)
+                    .add(BigDecimal.valueOf(step).multiply(BigDecimal.valueOf(stepsFromMin.toLong())))
+                    .toDouble()
+            }.getOrElse { min + stepsFromMin * step }
+        } else {
+            min + stepsFromMin * step
+        }
+        val bounded = snapped.coerceIn(min, max)
+        return if (abs(bounded) < 1e-12) 0.0 else bounded
+    }
+
+    fun stepBounce(direction: Double, dtSec: Double): Pair<Double, Double> {
+        val safeDt = dtSec.coerceIn(0.0, 0.05)
+        var dir = if (direction < 0.0) -1.0 else 1.0
+        val speed = BOUNCE_SPAN_FRACTION_PER_SEC * span
+        var nextVal = clamp(value) + dir * speed * safeDt
+        if (nextVal >= max) {
+            nextVal = max
+            dir = -1.0
+        } else if (nextVal <= min) {
+            nextVal = min
+            dir = 1.0
+        }
+        return nextVal to dir
+    }
+
+    companion object {
+        const val DEFAULT_VALUE = 1.0
+        const val DEFAULT_MIN = -5.0
+        const val DEFAULT_MAX = 5.0
+        const val DEFAULT_STEP = 0.0
+        const val MIN_SPAN = 1e-9
+        // Matches historical 2.2 units/s over -5..5 (span 10.0) and scales proportionally for any range.
+        const val BOUNCE_SPAN_FRACTION_PER_SEC = 0.22
+
+        fun validate(
+            min: Double?,
+            max: Double?,
+            step: Double?,
+            value: Double?
+        ): ParamBoundsValidation {
+            if (min == null || max == null || step == null || value == null ||
+                !min.isFinite() || !max.isFinite() || !step.isFinite() || !value.isFinite() ||
+                !min.toFloat().isFinite() || !max.toFloat().isFinite()
+            ) {
+                return ParamBoundsValidation.Invalid(ParamBoundsError.INVALID_NUMBER)
+            }
+            if (max <= min || max.toFloat() <= min.toFloat()) {
+                return ParamBoundsValidation.Invalid(ParamBoundsError.MIN_GE_MAX)
+            }
+            if (step < 0.0) {
+                return ParamBoundsValidation.Invalid(ParamBoundsError.NEGATIVE_STEP)
+            }
+            val clampedValue = value.coerceIn(min, max)
+            return ParamBoundsValidation.Valid(
+                ParamConfig(
+                    value = if (abs(clampedValue) < 1e-12) 0.0 else clampedValue,
+                    min = min,
+                    max = max,
+                    step = step
+                )
+            )
+        }
+
+        fun parseAndValidate(
+            minText: String,
+            maxText: String,
+            stepText: String,
+            valueText: String
+        ): ParamBoundsValidation {
+            val parsedMin = GraphExprHelper.parseBoundScalar(minText.replace(',', '.'))
+            val parsedMax = GraphExprHelper.parseBoundScalar(maxText.replace(',', '.'))
+            val parsedStep = if (stepText.trim().isEmpty()) {
+                0.0
+            } else {
+                GraphExprHelper.parseBoundScalar(stepText.replace(',', '.'))
+            }
+            val parsedValue = GraphExprHelper.parseBoundScalar(valueText.replace(',', '.'))
+            return validate(parsedMin, parsedMax, parsedStep, parsedValue)
+        }
+    }
+}
+
 data class GraphUiState(
     val mode: GraphMode = GraphMode.TWO_D,
     val controlSubMode: ControlSubMode = ControlSubMode.BODE,
@@ -125,6 +244,7 @@ data class GraphUiState(
     val phaseDx: String = "y",
     val phaseDy: String = "-x - 0.3*y",
     val params: Map<String, Double> = emptyMap(),
+    val paramConfigs: Map<String, ParamConfig> = emptyMap(),
     val playingParam: String? = null,
     val eval2dResult: Eval2dResult? = null,
     val eval3dResult: Eval3dResult? = null,
@@ -171,6 +291,8 @@ object GraphExprHelper {
         "e", "i", "oo", "inf"
     )
 
+    val QUICK_PARAM_TOKENS: List<String> = listOf("a", "b", "k", "c", "m")
+
     private val RESERVED_SINGLE_VARS = setOf("x", "y", "z", "t", "e", "i")
 
     private val IDENT_REGEX = Regex("[A-Za-z][A-Za-z0-9_]*")
@@ -214,6 +336,27 @@ object GraphExprHelper {
         } else {
             val norm = normalizeForRust(trimmed)
             norm.ifEmpty { null }
+        }
+    }
+
+    fun formatParamValue(v: Double): String {
+        if (!v.isFinite()) return "—"
+        val clean = if (abs(v) < 1e-12) 0.0 else v
+        val av = abs(clean)
+        return when {
+            av >= 1e4 || (av > 0.0 && av < 1e-2) -> String.format(Locale.US, "%.2e", clean)
+            else -> String.format(Locale.US, "%.2f", clean)
+        }
+    }
+
+    fun formatParamInput(v: Double): String {
+        if (!v.isFinite()) return "0"
+        val clean = if (abs(v) < 1e-12) 0.0 else v
+        val av = abs(clean)
+        return when {
+            av >= 1e6 || (av > 0.0 && av < 1e-4) -> String.format(Locale.US, "%.4e", clean)
+            abs(clean - round(clean)) < 1e-9 && av < 1e9 -> round(clean).toLong().toString()
+            else -> String.format(Locale.US, "%.4f", clean).trimEnd('0').trimEnd('.')
         }
     }
 
