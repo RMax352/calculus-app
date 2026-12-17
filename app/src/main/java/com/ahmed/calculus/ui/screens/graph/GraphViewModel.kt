@@ -8,11 +8,13 @@ import com.ahmed.calculus.core.rust.ControlRequest
 import com.ahmed.calculus.core.rust.CriticalPoint
 import com.ahmed.calculus.core.rust.Eval2dRequest
 import com.ahmed.calculus.core.rust.Eval3dRequest
+import com.ahmed.calculus.core.rust.EvalTableRequest
 import com.ahmed.calculus.core.rust.RustBridge
 import com.ahmed.calculus.core.rust.Trace2dRequest
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -56,7 +58,8 @@ class GraphViewModel : ViewModel() {
     )
     val uiState: StateFlow<GraphUiState> = _uiState.asStateFlow()
 
-    private val evalRequests = Channel<Unit>(Channel.CONFLATED)
+    private val evalRequests = Channel<Boolean>(Channel.CONFLATED)
+    private var settleJob: Job? = null
     private var traceJob: Job? = null
     private var tableJob: Job? = null
     private var lastAnimNanos: Long = 0L
@@ -64,8 +67,8 @@ class GraphViewModel : ViewModel() {
 
     init {
         viewModelScope.launch {
-            evalRequests.receiveAsFlow().collect {
-                evaluateNow()
+            evalRequests.receiveAsFlow().collect { interactive ->
+                evaluateNow(interactive)
             }
         }
         syncParamsFromState()
@@ -89,11 +92,22 @@ class GraphViewModel : ViewModel() {
         )
     }
 
-    fun requestEvaluate() {
-        evalRequests.trySend(Unit)
+    fun requestEvaluate(interactive: Boolean = false) {
+        if (interactive) {
+            evalRequests.trySend(true)
+            settleJob?.cancel()
+            settleJob = viewModelScope.launch {
+                delay(120L)
+                evalRequests.trySend(false)
+            }
+        } else {
+            settleJob?.cancel()
+            settleJob = null
+            evalRequests.trySend(false)
+        }
     }
 
-    private suspend fun evaluateNow() {
+    private suspend fun evaluateNow(interactive: Boolean) {
         val snap = _uiState.value
         _uiState.update { it.copy(isEvaluating = true) }
         when (snap.mode) {
@@ -105,6 +119,11 @@ class GraphViewModel : ViewModel() {
                     _uiState.update { it.copy(eval2dResult = null, isEvaluating = false) }
                     return
                 }
+                val samples = if (interactive) {
+                    if (snap.mode == GraphMode.IMPLICIT) 240 else 180
+                } else {
+                    if (snap.mode == GraphMode.IMPLICIT) 560 else 360
+                }
                 val req = Eval2dRequest(
                     exprs = specs,
                     params = snap.params,
@@ -112,7 +131,8 @@ class GraphViewModel : ViewModel() {
                     xMax = snap.viewport.xMax,
                     yMin = snap.viewport.yMin,
                     yMax = snap.viewport.yMax,
-                    samples = if (snap.mode == GraphMode.IMPLICIT) 560 else 360
+                    samples = samples,
+                    interactive = interactive
                 )
                 val res = withContext(Dispatchers.Default) {
                     RustBridge.eval2d(req)
@@ -447,21 +467,26 @@ class GraphViewModel : ViewModel() {
         _uiState.update { it.copy(params = nextParams, playingParam = nextPlaying) }
     }
 
-    fun updateParam(name: String, value: Double) {
+    fun updateParam(name: String, value: Double, interactive: Boolean = true) {
         val clamped = value.coerceIn(-5.0, 5.0)
         _uiState.update { state ->
             val updated = state.params.toMutableMap()
             updated[name] = clamped
             state.copy(params = updated)
         }
-        requestEvaluate()
+        requestEvaluate(interactive = interactive)
     }
 
     fun togglePlayParam(name: String) {
         lastAnimNanos = 0L
+        var stopped = false
         _uiState.update { state ->
             val next = if (state.playingParam == name) null else name
+            stopped = next == null
             state.copy(playingParam = next)
+        }
+        if (stopped) {
+            requestEvaluate(interactive = false)
         }
     }
 
@@ -484,7 +509,7 @@ class GraphViewModel : ViewModel() {
             dir = 1.0
         }
         paramDirection[name] = dir
-        updateParam(name, nextVal)
+        updateParam(name, nextVal, interactive = true)
     }
 
     fun applyImplicitPreset(expr: String) {
@@ -642,7 +667,7 @@ class GraphViewModel : ViewModel() {
         val capped = rawCount > 200L
         val rowCount = rawCount.coerceIn(0L, 200L).toInt()
         val paramsSnapshot = state.params
-        val modeSnapshot = state.mode
+        val curveSpecs = activeSpecs.map { it.third }
 
         tableJob?.cancel()
         _uiState.update { it.copy(isTableEvaluating = true) }
@@ -650,70 +675,25 @@ class GraphViewModel : ViewModel() {
             val rows = withContext(Dispatchers.Default) {
                 val startBd = BigDecimal.valueOf(startVal)
                 val stepBd = BigDecimal.valueOf(stepVal)
-                List(rowCount) { rowIdx ->
+                val pVals = List(rowCount) { rowIdx ->
                     val rawP = startBd.add(stepBd.multiply(BigDecimal.valueOf(rowIdx.toLong()))).toDouble()
-                    val pVal = if (abs(rawP) < 1e-12) 0.0 else rawP
-                    val cells = ArrayList<String>(columns.size)
-                    for ((_, _, spec) in activeSpecs) {
-                        when (modeSnapshot) {
-                            GraphMode.TWO_D -> {
-                                val tr = RustBridge.trace2d(
-                                    Trace2dRequest(
-                                        expr = spec.expr,
-                                        mode = "cart",
-                                        params = paramsSnapshot,
-                                        x = pVal,
-                                        xMin = startVal,
-                                        xMax = endVal.coerceAtLeast(startVal + 1e-6),
-                                        snapPoints = emptyList(),
-                                        snapRadius = 0.0
-                                    )
-                                )
-                                cells.add(
-                                    if (tr.ok && tr.y.isFinite()) GraphExprHelper.formatTableValue(tr.y) else "—"
-                                )
-                            }
-                            GraphMode.POLAR -> {
-                                val evalParams = HashMap(paramsSnapshot).apply {
-                                    put("theta", pVal)
-                                    put("t", pVal)
-                                    put("x", pVal)
-                                }
-                                val sc = RustBridge.evalScalarWithParams(
-                                    expr = spec.expr,
-                                    params = evalParams
-                                )
-                                cells.add(
-                                    if (sc.ok && sc.value != null && sc.value.isFinite()) {
-                                        GraphExprHelper.formatTableValue(sc.value)
-                                    } else {
-                                        "—"
-                                    }
-                                )
-                            }
-                            GraphMode.PARAM -> {
-                                val tr = RustBridge.trace2d(
-                                    Trace2dRequest(
-                                        expr = spec.expr,
-                                        mode = "param",
-                                        exprY = spec.exprY,
-                                        params = paramsSnapshot,
-                                        x = pVal,
-                                        xMin = startVal,
-                                        xMax = endVal.coerceAtLeast(startVal + 1e-6),
-                                        snapPoints = emptyList(),
-                                        snapRadius = 0.0
-                                    )
-                                )
-                                cells.add(
-                                    if (tr.ok && tr.x.isFinite()) GraphExprHelper.formatTableValue(tr.x) else "—"
-                                )
-                                cells.add(
-                                    if (tr.ok && tr.y.isFinite()) GraphExprHelper.formatTableValue(tr.y) else "—"
-                                )
-                            }
-                            else -> Unit
-                        }
+                    if (abs(rawP) < 1e-12) 0.0 else rawP
+                }
+                val batchRes = RustBridge.evalTable(
+                    EvalTableRequest(
+                        exprs = curveSpecs,
+                        params = paramsSnapshot,
+                        values = pVals
+                    )
+                )
+                val fallbackCells = List(columns.size) { "\u2014" }
+                List(rowCount) { rowIdx ->
+                    val pVal = pVals[rowIdx]
+                    val cells = if (batchRes.ok && rowIdx < batchRes.rows.size) {
+                        val row = batchRes.rows[rowIdx]
+                        if (row.size == columns.size) row else fallbackCells
+                    } else {
+                        fallbackCells
                     }
                     GraphTableRow(
                         paramValue = pVal,
@@ -799,7 +779,7 @@ class GraphViewModel : ViewModel() {
         _uiState.update { state ->
             state.copy(viewport = state.viewport.zoomAt(worldX, worldY, zoomFactor))
         }
-        requestEvaluate()
+        requestEvaluate(interactive = true)
     }
 
     fun zoomCenter(zoomFactor: Double) {
@@ -816,7 +796,7 @@ class GraphViewModel : ViewModel() {
 
     fun panWorld(dxWorld: Double, dyWorld: Double) {
         _uiState.update { it.copy(viewport = it.viewport.panByWorld(dxWorld, dyWorld)) }
-        requestEvaluate()
+        requestEvaluate(interactive = true)
     }
 
     fun resetViewport() {
