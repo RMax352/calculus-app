@@ -3,6 +3,9 @@ import re
 import sympy as sp
 from engine import P, S, InputError, safe_parse, _defs_locals
 from trans import _st, _fx
+from runtime_utils import get_logger, log_suppressed, split_top_level
+
+_LOG = get_logger("la")
 
 def _tex(M):
     return _fx(M)
@@ -12,14 +15,7 @@ def _ms(M):
     return "[" + " ; ".join("[" + " , ".join(S(v) for v in M.row(i)) + "]" for i in range(M.rows)) + "]"
 
 def _split_top(s, seps=',;'):
-    out, d, cur = [], 0, ''
-    for ch in s:
-        if ch in '([{': d += 1
-        elif ch in ')]}': d -= 1
-        if ch in seps and d == 0: out.append(cur); cur = ''
-        else: cur += ch
-    out.append(cur)
-    return [p_.strip() for p_ in out if p_.strip()]
+    return split_top_level(s, seps=seps, strip=True, drop_empty=True)
 
 def _matrix_from_rows(txt):
     rows = re.findall(r'\[([^\[\]]*)\]', txt)
@@ -225,8 +221,8 @@ def run(op, text):
             ent = sp.Matrix(A.rows, B.cols, lambda i, j: sp.Add(*[sp.Mul(A[i, k], B[k, j], evaluate=False) for k in range(A.cols)], evaluate=False))
             st.append(_st("cᵢⱼ = Σ aᵢₖ·bₖⱼ", ('m', _tex(ent))))
             if sp.Matrix(A.rows, B.cols, lambda i, j: sum(A[i, k] * B[k, j] for k in range(A.cols))) != A * B: st.pop()
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_LOG, "matrix_mul_steps", exc)
         return _res("A·B", st, A * B, "")
     if opn == 'transpose': return _res("Aᵀ", st, A.T)
     if opn == 'trace':
@@ -375,7 +371,8 @@ def run(op, text):
         except InputError: return _numeric_exp(A, st)
         try:
             num = sp.Matrix(A.rows, A.cols, lambda i, j: sp.N(r[i, j])); st.append(_st("≈", ('m', _tex(num.applyfunc(lambda z: sp.Float(z, 5))))))
-        except Exception: pass
+        except (TypeError, ValueError, OverflowError) as exc:
+            log_suppressed(_LOG, "matrix_exp_approx", exc)
         return _res("e^A", st, r)
     if opn in ('dot', 'cross', 'angle', 'proj'):
         u, v = _vec(A), _vec(B)
