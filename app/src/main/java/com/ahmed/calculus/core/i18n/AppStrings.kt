@@ -99,7 +99,19 @@ data class UiStrings(
     val langPtBr: String,
     val langEn: String,
     val settingsAbout: String,
-    val settingsAboutOffline: String
+    val settingsAboutOffline: String,
+    val keypadTabAlgebra: String,
+    val keypadTabTrig: String,
+    val keypadTabCalculus: String,
+    val keypadTabFunctions: String,
+    val keypadTabTrigConst: String,
+    val keypadBackspaceDesc: String,
+    val keypadCursorLeftDesc: String,
+    val keypadCursorRightDesc: String,
+    val keypadCursorUpDesc: String,
+    val keypadCursorDownDesc: String,
+    val keypadCollapseDrawerDesc: String,
+    val keypadExpandDrawerDesc: String
 )
 
 object AppStrings {
@@ -202,7 +214,19 @@ object AppStrings {
         langPtBr = "Português (BR)",
         langEn = "English",
         settingsAbout = "Sobre",
-        settingsAboutOffline = "100% Offline — zero permissões de rede, zero telemetria. Motores locais Rust + SymPy."
+        settingsAboutOffline = "100% Offline — zero permissões de rede, zero telemetria. Motores locais Rust + SymPy.",
+        keypadTabAlgebra = "Álgebra",
+        keypadTabTrig = "Trig",
+        keypadTabCalculus = "Cálculo",
+        keypadTabFunctions = "Funções",
+        keypadTabTrigConst = "Trig & Const",
+        keypadBackspaceDesc = "Apagar",
+        keypadCursorLeftDesc = "Mover cursor para a esquerda",
+        keypadCursorRightDesc = "Mover cursor para a direita",
+        keypadCursorUpDesc = "Mover cursor para cima",
+        keypadCursorDownDesc = "Mover cursor para baixo",
+        keypadCollapseDrawerDesc = "Recolher painel científico",
+        keypadExpandDrawerDesc = "Expandir painel científico"
     )
 
     val En = UiStrings(
@@ -304,7 +328,19 @@ object AppStrings {
         langPtBr = "Português (BR)",
         langEn = "English",
         settingsAbout = "About",
-        settingsAboutOffline = "100% Offline — zero network permissions, zero telemetry. Local Rust + SymPy engines."
+        settingsAboutOffline = "100% Offline — zero network permissions, zero telemetry. Local Rust + SymPy engines.",
+        keypadTabAlgebra = "Algebra",
+        keypadTabTrig = "Trig",
+        keypadTabCalculus = "Calculus",
+        keypadTabFunctions = "Functions",
+        keypadTabTrigConst = "Trig & Const",
+        keypadBackspaceDesc = "Backspace",
+        keypadCursorLeftDesc = "Move cursor left",
+        keypadCursorRightDesc = "Move cursor right",
+        keypadCursorUpDesc = "Move cursor up",
+        keypadCursorDownDesc = "Move cursor down",
+        keypadCollapseDrawerDesc = "Collapse scientific drawer",
+        keypadExpandDrawerDesc = "Expand scientific drawer"
     )
 
     fun forLanguage(langCode: String): UiStrings =
