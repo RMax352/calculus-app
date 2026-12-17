@@ -1307,25 +1307,54 @@ def _roots_tex(out):
     out['roots'] = [dict(v=v, dec=dec) for v, tx, dec, apx in rows]
     out.pop('decimal', None)
 
-def run(kind, a="", b="", c="", d=""):
-    if kind != 'smart' and kind not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
-    key = (kind, a, b, c, d, SESSION['angle'], str(SESSION['ans']), tuple(sorted((k, str(v[1])) for k, v in E.DEFS.items())), tuple(sorted((k, str(v)) for k, v in ROUTINES.items())), tuple(sorted((k, str(v)) for k, v in (E.SESSION.get('vars') or {}).items())))
+_ANS_RE = re.compile(r'(?<![A-Za-z_0-9])ans(?![A-Za-z_0-9])', re.I)
+
+def _uses_ans(a, b, c, d):
+    for s_ in (a, b, c, d):
+        if s_ and _ANS_RE.search(str(s_)):
+            return True
+    return False
+
+def _cache_key(kind, a, b, c, d, include_curves=True):
+    ans_key = str(SESSION['ans']) if _uses_ans(a, b, c, d) else ''
+    return (
+        kind, a, b, c, d,
+        SESSION['angle'],
+        ans_key,
+        tuple(sorted((k, str(v[1])) for k, v in E.DEFS.items())),
+        tuple(sorted((k, str(v)) for k, v in ROUTINES.items())),
+        tuple(sorted((k, str(v)) for k, v in (E.SESSION.get('vars') or {}).items())),
+        bool(include_curves),
+    )
+
+def _cache_lookup(key, kind, live=False):
     with _LOCK:
         if key in _CACHE:
-            v_ = _CACHE.pop(key); _CACHE[key] = v_
-            if kind == 'smart' and not getattr(_TL, 'live', False):
+            entry = _CACHE.pop(key)
+            _CACHE[key] = entry
+            if isinstance(entry, tuple):
+                s, ans_res = entry
+            else:
+                s, ans_res = entry, None
+            if kind == 'smart' and not live and ans_res:
                 try:
-                    _rr = json.loads(v_) if isinstance(v_, str) else v_
-                    if _rr.get('ok') and _rr.get('result') and not _rr.get('curves'):
-                        SESSION['ans'] = _ans_value(_rr['result'])
+                    SESSION['ans'] = _ans_value(ans_res)
                 except Exception:
                     pass
-            return v_
-    _fc = _FAILCACHE.get(key)
-    if _fc is not None and (time.time() - _fc[1]) < 600:
-        return _fc[0]
+            return s
+        _fc = _FAILCACHE.get(key)
+        if _fc is not None and (time.time() - _fc[1]) < 600:
+            return _fc[0]
+    return None
+
+def run(kind, a="", b="", c="", d="", include_curves=True):
+    if kind != 'smart' and kind not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
+    key = _cache_key(kind, a, b, c, d, include_curves)
+    cached = _cache_lookup(key, kind, getattr(_TL, 'live', False))
+    if cached is not None:
+        return cached
     try:
-        out = _run(kind, a, b, c, d)
+        out = _run(kind, a, b, c, d, include_curves=include_curves)
     except InputError as e:
         out = dict(ok=False, title="خطأ في المدخل", steps=[], result=str(e), check="", error=True)
     except U.UnitError as e:
@@ -1351,9 +1380,10 @@ def run(kind, a="", b="", c="", d=""):
         out['latex'] = ''
     s = json.dumps(out, ensure_ascii=False, default=str)
     if out.get('ok') and kind not in ('practice',):
+        ans_res = out['result'] if (kind == 'smart' and out.get('result') and not out.get('curves')) else None
         with _LOCK:
             while len(_CACHE) > 200: _CACHE.pop(next(iter(_CACHE)))
-            _CACHE[key] = s
+            _CACHE[key] = (s, ans_res)
         _FAILCACHE.pop(key, None)
     elif kind == 'smart':
         with _LOCK:
@@ -1361,7 +1391,7 @@ def run(kind, a="", b="", c="", d=""):
             _FAILCACHE[key] = (s, time.time())
     return s
 
-def _run(kind, a, b, c, d):
+def _run(kind, a, b, c, d, include_curves=True):
     if kind == 'settings':
         o = json.loads(a or '{}')
         SESSION['angle'] = o.get('angle', 'rad')
@@ -1395,8 +1425,9 @@ def _run(kind, a, b, c, d):
                 SESSION['ans'] = _ans_value(r['result'])
         except Exception:
             pass
-        try: auto_curves(res['route'], res['args'], r)
-        except Exception: pass
+        if include_curves:
+            try: auto_curves(res['route'], res['args'], r)
+            except Exception: pass
         return r
     # أنواع مباشرة من النماذج
     if kind == 'diff':
@@ -1466,7 +1497,7 @@ def _commit_ans(res):
     try: SESSION['ans'] = _ans_value(str(res))
     except Exception: pass
 
-def run_limited(kind, a="", b="", c="", d="", secs=22):
+def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True):
     if kind == 'commit':
         _commit_ans(a); return json.dumps(dict(ok=True, title='', steps=[], result='', check=''))
     """يشغّل run في خيط ويوقفه فعلاً (استثناء داخل الخيط) لو عدّى الوقت، عشان ما يفضلش يستهلك المعالج.
@@ -1477,10 +1508,15 @@ def run_limited(kind, a="", b="", c="", d="", secs=22):
     if live and b in ('laplace', 'ilaplace', 'ftrans', 'iftrans', 'ztrans', 'iztrans'): inner = b; b = ''
     if not live:
         precompute_clean()
+    key = _cache_key(inner, a, b, c, d, include_curves)
+    cached = _cache_lookup(key, inner, live)
+    if cached is not None:
+        if inner != 'smart' and inner not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
+        return cached
     box = {}
     def w():
         _TL.live = live
-        try: box['r'] = run(inner, a, b, c, d)
+        try: box['r'] = run(inner, a, b, c, d, include_curves=include_curves)
         except BaseException as ex: box['e'] = ex
     lst = _LIVE if live else _ACTIVE
     th = threading.Thread(target=w, daemon=True); lst.append(th); th.start(); th.join(secs)
