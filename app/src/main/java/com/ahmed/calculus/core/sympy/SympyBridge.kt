@@ -2,6 +2,7 @@ package com.ahmed.calculus.core.sympy
 
 import android.content.Context
 import com.ahmed.calculus.core.i18n.Translator
+import com.chaquo.python.Kwarg
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -74,11 +75,11 @@ class SympyBridge(
             readySignal.await()
             val rawJson = callMutex.withLock {
                 val api = apiModule ?: Python.getInstance().getModule("api").also { apiModule = it }
-                api.callAttr("run_limited", kind, a, b, c, d, timeoutSeconds).toString()
+                api.callAttr("run_limited", kind, a, b, c, d, timeoutSeconds, Kwarg("include_curves", false)).toString()
             }
             val translator = translatorDeferred.await()
-            val translatedJson = translator.translateSympyJson(rawJson, lang)
-            SympyResult.fromJson(translatedJson)
+            val parsed = SympyResult.fromJson(rawJson)
+            translator.translateSympyResult(parsed, lang)
         } catch (t: Throwable) {
             val msg = Translator.sanitizeZeroArabic(t.message ?: "Symbolic evaluation failed")
             val isPt = lang.trim().lowercase().startsWith("pt")
