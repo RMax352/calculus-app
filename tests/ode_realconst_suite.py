@@ -16,3 +16,4 @@ for q in Q:
             if re.fullmatch(r"y = [-+0-9*/() ]*\bi\b[-+0-9*/() ]*", p) or re.fullmatch(r"y = [-+0-9*/() ]*\bi\b", p): bad += 1; print('FAIL', q, '->', p)
     print('ok' if True else '', q, '|', res[:90])
 print('cases', len(Q), 'bad', bad)
+sys.exit(1 if bad else 0)
