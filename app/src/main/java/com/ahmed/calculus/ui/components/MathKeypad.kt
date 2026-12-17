@@ -120,6 +120,8 @@ fun MathKeypad(
     showCalculusStrip: Boolean = true,
     decimalSeparator: DecimalSeparator = DecimalSeparator.DOT,
     isSolving: Boolean = false,
+    isCompactHeight: Boolean = false,
+    initialDrawerExpanded: Boolean = !isCompactHeight,
     onInsertToken: (MathKeyToken) -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
@@ -128,19 +130,26 @@ fun MathKeypad(
     val haptic = LocalHapticFeedback.current
     var activeCalcTab by rememberSaveable { mutableStateOf(CalcDrawerTab.ALGEBRA) }
     var activeGraphTab by rememberSaveable { mutableStateOf(GraphDrawerTab.FUNCTIONS) }
-    var drawerExpanded by rememberSaveable { mutableStateOf(true) }
+    var drawerExpanded by rememberSaveable(initialDrawerExpanded) { mutableStateOf(initialDrawerExpanded) }
     var invActive by rememberSaveable { mutableStateOf(false) }
     var hypActive by rememberSaveable { mutableStateOf(false) }
 
     val hasDrawerMode = showCalculusStrip || showGraphKeys
     val isDrawerOpen = hasDrawerMode && drawerExpanded
 
-    val rowSpacing = if (keyShapeStyle == KeyShapeStyle.COMPACT) 5.dp else 6.dp
-    val colSpacing = if (keyShapeStyle == KeyShapeStyle.COMPACT) 6.dp else 8.dp
-    val keyHeight = when (keyShapeStyle) {
-        KeyShapeStyle.COMPACT -> 43.dp
-        KeyShapeStyle.GEOMETRIC, KeyShapeStyle.ROUNDED -> if (isDrawerOpen) 48.dp else 54.dp
+    val rowSpacing = when {
+        isCompactHeight -> 4.dp
+        keyShapeStyle == KeyShapeStyle.COMPACT -> 5.dp
+        else -> 6.dp
     }
+    val colSpacing = if (keyShapeStyle == KeyShapeStyle.COMPACT) 6.dp else 8.dp
+    val keyHeight = when {
+        isCompactHeight -> 40.dp
+        keyShapeStyle == KeyShapeStyle.COMPACT -> 43.dp
+        else -> if (isDrawerOpen) 48.dp else 54.dp
+    }
+    val drawerKeyHeight = if (isCompactHeight) 34.dp else 40.dp
+    val controlBarHeight = if (isCompactHeight) 32.dp else 36.dp
 
     fun emitHaptic(strong: Boolean = false) {
         if (!hapticsEnabled) return
@@ -169,6 +178,7 @@ fun MathKeypad(
                 tabs = tabLabels,
                 selectedIndex = activeCalcTab.ordinal,
                 drawerExpanded = drawerExpanded,
+                barHeight = controlBarHeight,
                 onSelectTab = { idx ->
                     emitHaptic(false)
                     activeCalcTab = CalcDrawerTab.entries[idx]
@@ -211,6 +221,8 @@ fun MathKeypad(
                 ScientificDrawerGrid(
                     rows = rows,
                     style = keyShapeStyle,
+                    keyHeight = drawerKeyHeight,
+                    rowGap = rowSpacing,
                     hapticsEnabled = hapticsEnabled,
                     onExecuteTokens = { tokens, fromVariant -> sendTokens(tokens, strong = fromVariant) }
                 )
@@ -221,6 +233,7 @@ fun MathKeypad(
                 tabs = tabLabels,
                 selectedIndex = activeGraphTab.ordinal,
                 drawerExpanded = drawerExpanded,
+                barHeight = controlBarHeight,
                 onSelectTab = { idx ->
                     emitHaptic(false)
                     activeGraphTab = GraphDrawerTab.entries[idx]
@@ -251,6 +264,8 @@ fun MathKeypad(
                 ScientificDrawerGrid(
                     rows = rows,
                     style = keyShapeStyle,
+                    keyHeight = drawerKeyHeight,
+                    rowGap = rowSpacing,
                     hapticsEnabled = hapticsEnabled,
                     onExecuteTokens = { tokens, fromVariant -> sendTokens(tokens, strong = fromVariant) }
                 )
@@ -835,6 +850,7 @@ private fun LayerControlBar(
     tabs: List<String>,
     selectedIndex: Int,
     drawerExpanded: Boolean,
+    barHeight: Dp = 36.dp,
     onSelectTab: (Int) -> Unit,
     onMoveLeft: () -> Unit,
     onMoveUp: () -> Unit,
@@ -848,7 +864,7 @@ private fun LayerControlBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp),
+            .height(barHeight),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -902,12 +918,14 @@ private fun LayerControlBar(
         ControlIconPill(
             icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
             contentDescription = "Move cursor left",
+            height = barHeight,
             onClick = onMoveLeft,
             onLongClick = onMoveUp
         )
         ControlIconPill(
             icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
             contentDescription = "Move cursor right",
+            height = barHeight,
             onClick = onMoveRight,
             onLongClick = onMoveDown
         )
@@ -915,6 +933,7 @@ private fun LayerControlBar(
             icon = if (drawerExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
             contentDescription = if (drawerExpanded) "Collapse scientific drawer" else "Expand scientific drawer",
             selected = !drawerExpanded,
+            height = barHeight,
             onClick = onToggleDrawer
         )
     }
@@ -926,6 +945,7 @@ private fun ControlIconPill(
     icon: ImageVector,
     contentDescription: String,
     selected: Boolean = false,
+    height: Dp = 36.dp,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
@@ -936,7 +956,7 @@ private fun ControlIconPill(
 
     Surface(
         modifier = Modifier
-            .size(width = 36.dp, height = 36.dp)
+            .size(width = 36.dp, height = height)
             .clip(shape)
             .combinedClickable(
                 onClick = onClick,
@@ -961,10 +981,12 @@ private fun ControlIconPill(
 private fun ScientificDrawerGrid(
     rows: List<List<DrawerKeySpec>>,
     style: KeyShapeStyle,
+    keyHeight: Dp,
+    rowGap: Dp,
     hapticsEnabled: Boolean,
     onExecuteTokens: (tokens: List<MathKeyToken>, fromVariant: Boolean) -> Unit
 ) {
-    val gap = if (style == KeyShapeStyle.COMPACT) 5.dp else 6.dp
+    val gap = rowGap
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -979,6 +1001,7 @@ private fun ScientificDrawerGrid(
                     DrawerKeyButton(
                         spec = spec,
                         style = style,
+                        keyHeight = keyHeight,
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.weight(1f),
                         onExecuteTokens = onExecuteTokens
@@ -994,6 +1017,7 @@ private fun ScientificDrawerGrid(
 private fun DrawerKeyButton(
     spec: DrawerKeySpec,
     style: KeyShapeStyle,
+    keyHeight: Dp,
     hapticsEnabled: Boolean,
     modifier: Modifier = Modifier,
     onExecuteTokens: (tokens: List<MathKeyToken>, fromVariant: Boolean) -> Unit
@@ -1055,7 +1079,7 @@ private fun DrawerKeyButton(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .height(keyHeight)
                 .clip(shape)
                 .combinedClickable(
                     interactionSource = interactionSource,

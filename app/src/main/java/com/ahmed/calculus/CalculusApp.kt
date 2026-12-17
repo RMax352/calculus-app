@@ -62,6 +62,7 @@ import com.ahmed.calculus.ui.screens.settings.SettingsScreen
 import com.ahmed.calculus.ui.screens.tools.ToolsScreen
 import com.ahmed.calculus.ui.theme.CalculusTheme
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
+import com.ahmed.calculus.ui.theme.ProvideAdaptiveLayout
 import kotlinx.coroutines.launch
 
 private object Routes {
@@ -87,6 +88,7 @@ fun CalculusApp(
     translator: Translator
 ) {
     CalculusTheme(settings = settings) {
+        ProvideAdaptiveLayout {
         val navController = rememberNavController()
         val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
         val scope = rememberCoroutineScope()
@@ -302,6 +304,7 @@ fun CalculusApp(
                     )
                 }
             }
+        }
         }
     }
 }

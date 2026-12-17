@@ -11,11 +11,14 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -96,6 +99,7 @@ import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
 import com.ahmed.calculus.ui.components.StepsBottomSheet
+import com.ahmed.calculus.ui.theme.LocalAdaptiveLayout
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -557,6 +561,7 @@ private fun ToolsHubView(
     onQueryChange: (String) -> Unit,
     onSelectTool: (ToolId) -> Unit
 ) {
+    val layout = LocalAdaptiveLayout.current
     val grouped = remember(query, isPt) {
         ToolsCatalog.groupedByCategory(query, isPt)
     }
@@ -565,8 +570,8 @@ private fun ToolsHubView(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 14.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = layout.screenHorizontalPadding, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(layout.categorySectionSpacing)
     ) {
         // Instant M3E Search Bar
         OutlinedTextField(
@@ -652,10 +657,13 @@ private fun ToolsHubView(
                         )
                     }
 
-                    // 2-column M3E tonal card grid
-                    tools.chunked(2).forEach { rowItems ->
+                    // Adaptive M3E tonal card grid (2 columns < 600dp, 3 columns >= 600dp)
+                    val columns = layout.toolGridColumns
+                    tools.chunked(columns).forEach { rowItems ->
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(IntrinsicSize.Max),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             rowItems.forEach { tool ->
@@ -663,10 +671,12 @@ private fun ToolsHubView(
                                     tool = tool,
                                     isPt = isPt,
                                     onClick = { onSelectTool(tool.id) },
-                                    modifier = Modifier.weight(1f)
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .fillMaxHeight()
                                 )
                             }
-                            if (rowItems.size == 1) {
+                            repeat(columns - rowItems.size) {
                                 Spacer(modifier = Modifier.weight(1f))
                             }
                         }
@@ -688,7 +698,7 @@ private fun ToolHubCard(
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier.height(126.dp),
+        modifier = modifier.heightIn(min = 126.dp),
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -713,6 +723,7 @@ private fun ToolHubCard(
                     )
                 }
             }
+            Spacer(modifier = Modifier.height(10.dp))
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = tool.title(isPt),
