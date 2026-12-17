@@ -8,6 +8,7 @@ import com.ahmed.calculus.core.rust.ControlRequest
 import com.ahmed.calculus.core.rust.CriticalPoint
 import com.ahmed.calculus.core.rust.Eval2dRequest
 import com.ahmed.calculus.core.rust.Eval3dRequest
+import com.ahmed.calculus.core.rust.Eval3dResult
 import com.ahmed.calculus.core.rust.RustBridge
 import com.ahmed.calculus.core.rust.Trace2dRequest
 import kotlinx.coroutines.Dispatchers
@@ -125,13 +126,27 @@ class GraphViewModel : ViewModel() {
                     _uiState.update { it.copy(eval3dResult = null, isEvaluating = false) }
                     return
                 }
+                val xBounds = GraphExprHelper.resolveDomainBounds(snap.domain3dXMin, snap.domain3dXMax)
+                val yBounds = GraphExprHelper.resolveDomainBounds(snap.domain3dYMin, snap.domain3dYMax)
+                if (xBounds == null || yBounds == null) {
+                    _uiState.update {
+                        it.copy(
+                            eval3dResult = Eval3dResult(
+                                ok = false,
+                                error = "Invalid domain: require xMin < xMax and yMin < yMax"
+                            ),
+                            isEvaluating = false
+                        )
+                    }
+                    return
+                }
                 val req = Eval3dRequest(
                     expr = GraphExprHelper.normalizeForRust(active.exprRaw),
                     params = snap.params,
-                    xMin = -3.0,
-                    xMax = 3.0,
-                    yMin = -3.0,
-                    yMax = 3.0,
+                    xMin = xBounds.first,
+                    xMax = xBounds.second,
+                    yMin = yBounds.first,
+                    yMax = yBounds.second,
                     grid = 32
                 )
                 val res = withContext(Dispatchers.Default) {
@@ -178,21 +193,26 @@ class GraphViewModel : ViewModel() {
             modeCurves[current.mode] = current.curves
         }
         val nextCurves = modeCurves[newMode].orEmpty()
+        val nextSelectedId = nextCurves.firstOrNull()?.id
         val nextViewport = when (newMode) {
             GraphMode.BODE -> GraphViewport.PhaseDefault
             else -> GraphViewport.Default
         }
+        val (defStart, defEnd, defStep) = defaultTableRangeFor(newMode, nextCurves, nextSelectedId)
         _uiState.update {
             it.copy(
                 mode = newMode,
                 curves = nextCurves,
-                selectedCurveId = nextCurves.firstOrNull()?.id,
+                selectedCurveId = nextSelectedId,
                 viewport = nextViewport,
                 traceMode = false,
                 traceResult = null,
                 keypadVisible = false,
                 showTableSheet = false,
-                playingParam = null
+                playingParam = null,
+                tableStart = defStart,
+                tableEnd = defEnd,
+                tableStep = defStep
             )
         }
         syncParamsFromState()
@@ -332,6 +352,12 @@ class GraphViewModel : ViewModel() {
             GraphEditField.EXPR_Y -> state.curves.firstOrNull { it.id == curveId }?.exprYRaw.orEmpty()
             GraphEditField.INTEGRAL_A -> state.curves.firstOrNull { it.id == curveId }?.integralA.orEmpty()
             GraphEditField.INTEGRAL_B -> state.curves.firstOrNull { it.id == curveId }?.integralB.orEmpty()
+            GraphEditField.DOMAIN_T_MIN -> state.curves.firstOrNull { it.id == curveId }?.tMinRaw.orEmpty()
+            GraphEditField.DOMAIN_T_MAX -> state.curves.firstOrNull { it.id == curveId }?.tMaxRaw.orEmpty()
+            GraphEditField.DOMAIN_3D_X_MIN -> state.domain3dXMin
+            GraphEditField.DOMAIN_3D_X_MAX -> state.domain3dXMax
+            GraphEditField.DOMAIN_3D_Y_MIN -> state.domain3dYMin
+            GraphEditField.DOMAIN_3D_Y_MAX -> state.domain3dYMax
             GraphEditField.BODE_NUM -> state.bodeNum
             GraphEditField.BODE_DEN -> state.bodeDen
             GraphEditField.PHASE_DX -> state.phaseDx
@@ -410,6 +436,50 @@ class GraphViewModel : ViewModel() {
                 }
                 modeCurves[state.mode] = next
                 _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText) }
+            }
+            GraphEditField.DOMAIN_T_MIN -> if (cid != null) {
+                val next = state.curves.map { c ->
+                    if (c.id == cid) {
+                        val resolved = GraphExprHelper.resolveDomainBounds(rawText, c.tMaxRaw)
+                        if (resolved != null) {
+                            c.copy(tMinRaw = rawText, tMin = resolved.first, tMax = resolved.second)
+                        } else {
+                            c.copy(tMinRaw = rawText)
+                        }
+                    } else {
+                        c
+                    }
+                }
+                modeCurves[state.mode] = next
+                _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText) }
+            }
+            GraphEditField.DOMAIN_T_MAX -> if (cid != null) {
+                val next = state.curves.map { c ->
+                    if (c.id == cid) {
+                        val resolved = GraphExprHelper.resolveDomainBounds(c.tMinRaw, rawText)
+                        if (resolved != null) {
+                            c.copy(tMaxRaw = rawText, tMin = resolved.first, tMax = resolved.second)
+                        } else {
+                            c.copy(tMaxRaw = rawText)
+                        }
+                    } else {
+                        c
+                    }
+                }
+                modeCurves[state.mode] = next
+                _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText) }
+            }
+            GraphEditField.DOMAIN_3D_X_MIN -> {
+                _uiState.update { it.copy(domain3dXMin = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
+            }
+            GraphEditField.DOMAIN_3D_X_MAX -> {
+                _uiState.update { it.copy(domain3dXMax = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
+            }
+            GraphEditField.DOMAIN_3D_Y_MIN -> {
+                _uiState.update { it.copy(domain3dYMin = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
+            }
+            GraphEditField.DOMAIN_3D_Y_MAX -> {
+                _uiState.update { it.copy(domain3dYMax = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
             }
             GraphEditField.BODE_NUM -> {
                 _uiState.update { it.copy(bodeNum = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
@@ -535,10 +605,36 @@ class GraphViewModel : ViewModel() {
     // Table of Values (x | f(x), theta | r(theta), t | x(t) | y(t))
     // -------------------------------------------------------------------------
 
+    private fun defaultTableRangeFor(
+        mode: GraphMode,
+        curves: List<GraphCurveEntry>,
+        selectedCurveId: String?
+    ): Triple<String, String, String> = when (mode) {
+        GraphMode.POLAR, GraphMode.PARAM -> {
+            val target = curves.firstOrNull { it.id == selectedCurveId && it.visible }
+                ?: curves.firstOrNull { it.id == selectedCurveId }
+                ?: curves.firstOrNull { it.visible }
+                ?: curves.firstOrNull()
+            val start = target?.tMinRaw?.ifBlank { "0" } ?: "0"
+            val end = target?.tMaxRaw?.ifBlank { "2*pi" } ?: "2*pi"
+            Triple(start, end, "pi/6")
+        }
+        else -> Triple("-5", "5", "0.5")
+    }
+
     fun openTableSheet() {
         val state = _uiState.value
         if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) return
-        _uiState.update { it.copy(showTableSheet = true, keypadVisible = false) }
+        val (defStart, defEnd, defStep) = defaultTableRangeFor(state.mode, state.curves, state.selectedCurveId)
+        _uiState.update {
+            it.copy(
+                tableStart = defStart,
+                tableEnd = defEnd,
+                tableStep = defStep,
+                showTableSheet = true,
+                keypadVisible = false
+            )
+        }
         evaluateTable()
     }
 
