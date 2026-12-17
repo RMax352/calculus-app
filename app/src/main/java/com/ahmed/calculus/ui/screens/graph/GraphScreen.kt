@@ -561,6 +561,7 @@ fun GraphScreen(
                             }
 
                             MathKeypad(
+                                strings = strings,
                                 keyShapeStyle = settings.keyShapeStyle,
                                 hapticsEnabled = settings.hapticsEnabled,
                                 showGraphKeys = true,
