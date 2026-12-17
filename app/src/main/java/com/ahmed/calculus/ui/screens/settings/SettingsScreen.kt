@@ -47,11 +47,13 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ahmed.calculus.BuildConfig
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.rust.RustBridge
 import com.ahmed.calculus.core.settings.AngleMode
@@ -188,9 +190,22 @@ fun SettingsScreen(
                         }
                     }
 
+                    val canUseDynamicColor = settings.themeMode.supportsDynamicColor
+                    val canUseSeedPalette = settings.themeMode.supportsSeedPalette
+
+                    if (!canUseDynamicColor || !canUseSeedPalette) {
+                        Text(
+                            text = strings.settingsDarkEmeraldPaletteNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+
                     if (dynamicSupported) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .alpha(if (canUseDynamicColor) 1f else 0.45f),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -208,6 +223,7 @@ fun SettingsScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Switch(
                                 checked = settings.useDynamicColor,
+                                enabled = canUseDynamicColor,
                                 onCheckedChange = { enabled ->
                                     scope.launch { settingsRepository.setUseDynamicColor(enabled) }
                                 }
@@ -217,10 +233,13 @@ fun SettingsScreen(
 
                     Text(
                         text = strings.settingsPalette,
-                        style = MaterialTheme.typography.titleSmall
+                        style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.alpha(if (canUseSeedPalette) 1f else 0.45f)
                     )
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .alpha(if (canUseSeedPalette) 1f else 0.45f),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         val palettes = listOf(
@@ -235,7 +254,7 @@ fun SettingsScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .clickable {
+                                    .clickable(enabled = canUseSeedPalette) {
                                         scope.launch {
                                             settingsRepository.setSeedPalette(palette)
                                             if (settings.useDynamicColor) {
@@ -467,7 +486,7 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "12345.6789",
+                                    text = "12345${settings.decimalSeparator.char}6789",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -564,7 +583,7 @@ fun SettingsScreen(
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "${strings.appName} • v2.0.0-compose-m3e",
+                                text = "${strings.appName} • v${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface

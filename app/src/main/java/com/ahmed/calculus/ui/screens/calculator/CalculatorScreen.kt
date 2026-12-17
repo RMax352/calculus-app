@@ -306,7 +306,7 @@ fun CalculatorScreen(
                     ) {
                         LatexView(
                             tex = uiState.exprLatex,
-                            textSizeSp = 28f * settings.fontScale,
+                            textSizeSp = 28f,
                             color = MaterialTheme.colorScheme.onSurface,
                             displayMode = true
                         )
@@ -329,7 +329,7 @@ fun CalculatorScreen(
                                 ) {
                                     LatexView(
                                         tex = sympyRes.latex,
-                                        textSizeSp = 22f * settings.fontScale,
+                                        textSizeSp = 22f,
                                         color = MaterialTheme.colorScheme.primary,
                                         displayMode = false
                                     )
@@ -355,16 +355,6 @@ fun CalculatorScreen(
                                 )
                             }
                         }
-                    } else if (uiState.liveScalar.isNotBlank()) {
-                        Text(
-                            text = "= ${uiState.liveScalar}",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.End,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     } else if (sympyRes != null && sympyRes.error) {
                         val errText = sympyRes.errorMessage.ifBlank { sympyRes.result }
                         if (errText.isNotBlank()) {
@@ -378,12 +368,22 @@ fun CalculatorScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
+                    } else if (uiState.liveScalar.isNotBlank()) {
+                        Text(
+                            text = "= ${uiState.liveScalar}",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     // Action pills: Ver passos (N), Plotar no gráfico, and SymPy suggestions
                     val hasSteps = sympyRes?.steps?.isNotEmpty() == true
                     val hasSuggest = sympyRes?.suggest?.isNotEmpty() == true
-                    val canPlot = !uiState.graphableExpr.isNullOrBlank() && (sympyRes != null || !uiState.isEmpty)
+                    val canPlot = !uiState.graphableExpr.isNullOrBlank() && sympyRes != null
 
                     if (hasSteps || hasSuggest || canPlot) {
                         Row(

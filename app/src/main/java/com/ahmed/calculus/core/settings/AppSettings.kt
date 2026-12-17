@@ -4,7 +4,13 @@ enum class ThemeMode {
     SYSTEM,
     LIGHT,
     DARK_EMERALD,
-    TRUE_OLED
+    TRUE_OLED;
+
+    val supportsDynamicColor: Boolean
+        get() = this != DARK_EMERALD
+
+    val supportsSeedPalette: Boolean
+        get() = this != DARK_EMERALD
 }
 
 enum class SeedPalette(val seedHex: Long) {
