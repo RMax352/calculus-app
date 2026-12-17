@@ -275,6 +275,7 @@ fun GraphScreen(
                             }
                             drawLayer(graphicsLayer)
                         },
+                    onCanvasSizeChanged = vm::onCanvasSizeChanged,
                     onZoomAtWorld = vm::zoomAtWorld,
                     onPanWorld = vm::panWorld,
                     onOrbit3d = vm::orbit3d,

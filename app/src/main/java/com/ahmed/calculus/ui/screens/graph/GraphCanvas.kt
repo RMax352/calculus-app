@@ -69,6 +69,7 @@ fun GraphCanvas(
     state: GraphUiState,
     isPortuguese: Boolean,
     modifier: Modifier = Modifier,
+    onCanvasSizeChanged: (widthPx: Int, heightPx: Int) -> Unit = { _, _ -> },
     onZoomAtWorld: (worldX: Double, worldY: Double, zoomFactor: Double) -> Unit,
     onPanWorld: (dxWorld: Double, dyWorld: Double) -> Unit,
     onOrbit3d: (dYaw: Float, dPitch: Float, zoomFactor: Float) -> Unit,
@@ -77,6 +78,7 @@ fun GraphCanvas(
     val textMeasurer = rememberTextMeasurer()
     val scope = rememberCoroutineScope()
     val currentState by rememberUpdatedState(state)
+    val currentOnCanvasSizeChanged by rememberUpdatedState(onCanvasSizeChanged)
 
     val bgColor = MaterialTheme.colorScheme.surface
     val gridMajorColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
@@ -88,14 +90,20 @@ fun GraphCanvas(
     val tertiaryColor = MaterialTheme.colorScheme.tertiary
     val errorColor = MaterialTheme.colorScheme.error
 
-    val canvasSizeHolder = remember { object { var size = IntSize(1, 1) } }
+    val canvasSizeHolder = remember { object { var size = IntSize.Zero } }
     val inertiaJobHolder = remember { object { var job: Job? = null } }
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(bgColor)
-            .onSizeChanged { canvasSizeHolder.size = it }
+            .onSizeChanged { newSize ->
+                val prev = canvasSizeHolder.size
+                canvasSizeHolder.size = newSize
+                if (newSize.width > 0 && newSize.height > 0 && newSize != prev) {
+                    currentOnCanvasSizeChanged(newSize.width, newSize.height)
+                }
+            }
             .pointerInput(state.mode, state.controlSubMode) {
                 awaitEachGesture {
                     inertiaJobHolder.job?.cancel()
@@ -363,6 +371,36 @@ private fun fmtCompact(v: Double): String {
     }
 }
 
+internal fun computeGridSteps(
+    vp: GraphViewport,
+    canvasWidthPx: Float,
+    canvasHeightPx: Float
+): Pair<Double, Double> {
+    if (canvasWidthPx > 0f && canvasHeightPx > 0f) {
+        val pxPerUnitX = canvasWidthPx / vp.width
+        val pxPerUnitY = canvasHeightPx / vp.height
+        val maxScale = max(pxPerUnitX, pxPerUnitY)
+        if (maxScale > 0.0 && abs(pxPerUnitX - pxPerUnitY) / maxScale < 0.01) {
+            val commonStep = niceStep(min(vp.width, vp.height), 6)
+            return commonStep to commonStep
+        }
+    }
+    return niceStep(vp.width, 6) to niceStep(vp.height, 6)
+}
+
+internal fun fitNyquistViewport(
+    maxCoord: Double,
+    canvasWidthPx: Float,
+    canvasHeightPx: Float
+): GraphViewport {
+    val xHalf = if (canvasWidthPx > canvasHeightPx && canvasHeightPx > 0f) {
+        maxCoord * (canvasWidthPx / canvasHeightPx)
+    } else {
+        maxCoord
+    }
+    return GraphViewport(-xHalf, xHalf, -maxCoord, maxCoord).fitAspect(canvasWidthPx, canvasHeightPx)
+}
+
 private fun DrawScope.drawCartesianGrid(
     vp: GraphViewport,
     textMeasurer: TextMeasurer,
@@ -372,8 +410,7 @@ private fun DrawScope.drawCartesianGrid(
     labelColor: Color,
     polarRings: Boolean = false
 ) {
-    val xStep = niceStep(vp.width, 6)
-    val yStep = niceStep(vp.height, 6)
+    val (xStep, yStep) = computeGridSteps(vp, size.width, size.height)
     val xMinor = xStep / 4.0
     val yMinor = yStep / 4.0
 
@@ -886,7 +923,7 @@ private fun DrawScope.drawNyquistScene(
     val maxCoord = pts.fold(1.5) { acc, pt ->
         max(acc, max(abs(pt.x), abs(pt.y)))
     }.coerceIn(1.5, 50.0) * 1.15
-    val vp = GraphViewport(-maxCoord, maxCoord, -maxCoord, maxCoord)
+    val vp = fitNyquistViewport(maxCoord, size.width, size.height)
     drawCartesianGrid(
         vp = vp,
         textMeasurer = textMeasurer,
