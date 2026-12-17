@@ -4,8 +4,12 @@ import json, math, re
 import re
 import sympy as sp
 import sys as _sys0
+from runtime_utils import get_logger, inject_async_exc, log_suppressed
+
+_LOG = get_logger("engine")
 try: _sys0.set_int_max_str_digits(30000)
-except Exception: pass
+except (AttributeError, ValueError) as exc:
+    log_suppressed(_LOG, "set_int_max_str_digits", exc)
 from sympy.parsing.sympy_parser import (parse_expr, standard_transformations,
     implicit_multiplication_application, convert_xor, function_exponentiation)
 
@@ -673,11 +677,6 @@ def derivative(expr, order=1, var='x'):
     return dict(ok=ok, title=f"مشتقة {S(f)}" + (f" (رتبة {order})" if order > 1 else ""),
                 steps=st, result=S(cur), check="تم التحقق من النتيجة ✓" if ok else "تحذير: النتيجة مختلفة عن التحقق الرمزي", latex=sp.latex(cur))
 
-def partial(expr, var):
-    v = sp.Symbol(var); f = P(expr); st = [f"نعتبر باقي المتغيرات ثوابت ونشتق بالنسبة لـ {var}"]
-    r = _d(f, v, st)
-    return dict(ok=True, title=f"مشتقة جزئية ∂/∂{var}", steps=st, result=S(sp.simplify(r)), check="")
-
 # ---------------------------------------------------------------- النهايات
 def partial_ops(kind, expr, vars_=None):
     """مشتقات جزئية: seq (مختلطة)، grad، lap، hess."""
@@ -1289,19 +1288,18 @@ _TLS = _threading.local()  # مهلة الغطاء الحالي (وقت مطلق
 def _kill_compute():
     # يقتل كل خيط حساب لسه شغال: _Deadline BaseException فسيمبي مش بيمسكه.
     # حقنة ممكن تتبلع من except فاضية جوه سيمبي، فبنكرر الحقن مع join محدود لحد ما يموت فعلاً.
-    import ctypes
     n = 0
     for _round in range(3):
         alive = [th for th in _CAPPED if th.is_alive()]
         if not alive: break
         for th in alive:
-            try: ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(th.ident), ctypes.py_object(_Deadline)); n += 1
-            except Exception: pass
+            if inject_async_exc(th, _Deadline) == 1:
+                n += 1
         for th in alive: th.join(0.3)
     _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
     return n
 def _run_capped(fn, secs):
-    import threading, ctypes, time as _t
+    import threading, time as _t
     # الغطاء الداخلي ميعمرش أكتر من الغلاف بتاعه: لو احنا جوه غطاء، المهلة الفعلية أقلها الباقي من الغلاف
     parent_end = getattr(_TLS, 'end', None)
     if parent_end is not None:
@@ -1320,8 +1318,7 @@ def _run_capped(fn, secs):
     # عند انتهاء الوقت: احقن وانتظر موت الخيط بحدود، وكرر لو الحقنة اتبلعت — مفيش خيط يتيم يفضل ياكل المعالج
     for _round in range(3):
         if not th.is_alive(): break
-        try: ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(th.ident), ctypes.py_object(_Deadline))
-        except Exception: pass
+        inject_async_exc(th, _Deadline)
         th.join(0.3)
     if th.is_alive(): return None, 'timeout'
     if 'e' in box:
@@ -1818,7 +1815,7 @@ def _multi_numeric(f, spec):
 
 def _run_limited(fn, secs):
     """شغّل fn في thread ووقّفه لو عدّى الوقت (نرجع للحساب العددي)."""
-    import threading, ctypes, time as _t
+    import threading, time as _t
     parent_end = getattr(_TLS, 'end', None)
     if parent_end is not None:
         secs = max(0.05, min(secs, parent_end - _t.time()))
@@ -1835,8 +1832,7 @@ def _run_limited(fn, secs):
     t = threading.Thread(target=w, daemon=True); _CAPPED.append(t); t.start(); t.join(secs)
     for _round in range(3):
         if not t.is_alive(): break
-        try: ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(t.ident), ctypes.py_object(_Deadline))
-        except Exception: pass
+        inject_async_exc(t, _Deadline)
         t.join(0.3)
     if t.is_alive(): raise TimeoutError('slow')
     if 'e' in box:
@@ -1993,12 +1989,14 @@ def analyze(expr):
         a, b = sp.simplify(d2.subs(v, q - sp.Rational(1, 1000))), sp.simplify(d2.subs(v, q + sp.Rational(1, 1000)))
         try:
             if (a > 0) != (b > 0) and a != 0 and b != 0: infl.append(f"{v}={S(q)} ({S(sp.simplify(f.subs(v, q)))})")
-        except TypeError: pass
+        except (TypeError, ValueError) as exc:
+            log_suppressed(_LOG, "analyze.inflection_sign", exc)
     st.append("نقاط الانعطاف: " + (" ، ".join(infl) or "لا يوجد")); out.append("الانعطاف: " + (" ، ".join(infl) or "لا يوجد"))
     try:
         cu = sp.solveset(d2 > 0, v, dom); cd = sp.solveset(d2 < 0, v, dom)
         st.append(f"f'' > 0 (مقعرة لأعلى) على: {_setfmt(cu)}"); st.append(f"f'' < 0 (مقعرة لأسفل) على: {_setfmt(cd)}")
-    except Exception: pass
+    except Exception as exc:
+        log_suppressed(_LOG, "analyze.concavity", exc)
     asy = []
     try:
         for q in singularities(f, v, R):
@@ -2008,7 +2006,8 @@ def analyze(expr):
         else:
             for L, nm in ((Lp, '+∞'), (Lm, '-∞')):
                 if L.is_finite and L.is_real: asy.append(f"y = {S(L)} (أفقي عند {nm})")
-    except Exception: pass
+    except Exception as exc:
+        log_suppressed(_LOG, "analyze.asymptotes", exc)
     asy = list(dict.fromkeys(asy))
     st.append("خطوط التقارب: " + (" ، ".join(asy) or "لا يوجد")); out.append("التقارب: " + (" ، ".join(asy) or "لا يوجد"))
     return dict(ok=True, title="تحليل الدالة", steps=st, result=" | ".join(out), check="")

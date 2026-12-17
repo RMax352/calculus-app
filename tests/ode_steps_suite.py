@@ -22,7 +22,7 @@ def sp_eq(a, b):
     if n(a) == n(b): return True
     return False
 
-import sys, json; sys.path.insert(0, ".")
+import sys, json; sys.path.insert(0, sys.argv[2])
 import odes; odes._STEP_STRICT = True
 q = sys.argv[1]; gen = q.startswith("GENERAL:"); q = q.replace("GENERAL:", "")
 try:
@@ -51,13 +51,14 @@ try:
 except Exception as e:
     print(json.dumps({"exc": repr(e)}))
 '''
+PY_DIR = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app', 'src', 'main', 'python'))
 os.makedirs('/tmp/steps_log', exist_ok=True); bad = 0
 LO, HI = (int(sys.argv[1]), int(sys.argv[2])) if len(sys.argv) > 2 else (0, len(CASES))
 for k, (q, titles, needs) in enumerate(CASES):
     if not LO <= k < HI: continue
     log = {"q": q}
     try:
-        p = subprocess.run([sys.executable, '-c', CHILD, q], capture_output=True, text=True, timeout=100)
+        p = subprocess.run([sys.executable, '-c', CHILD, q, PY_DIR], capture_output=True, text=True, timeout=100)
         log["stderr"] = p.stderr[-500:]; o = json.loads(p.stdout.strip().splitlines()[-1]) if p.stdout.strip() else {"exc": "no output"}
     except subprocess.TimeoutExpired: o = {"exc": "TIMEOUT>100s (external limit)"}
     log.update(o); ok = False
@@ -76,3 +77,5 @@ for k, (q, titles, needs) in enumerate(CASES):
     json.dump(log, open('/tmp/steps_log/case%d.json' % k, 'w'), ensure_ascii=False)
     if not ok: bad += 1; print('FAIL', q, why)
 print(len(CASES), 'cases, bad', bad)
+if bad > 0:
+    sys.exit(1)

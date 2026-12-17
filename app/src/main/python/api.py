@@ -10,6 +10,10 @@ import trans as TRN
 import units as U
 import pedagogy
 from engine import x, y, z, t, P, PR, S, same, InputError, norm, SESSION, DEFS
+from runtime_utils import get_logger, inject_async_exc, log_suppressed, split_top_level
+
+_LOG = get_logger("api")
+_STRICT_PEDAGOGY = False
 
 _CACHE = {}
 _FAILCACHE = {}   # نفس مدخل فشل: نرجّع نفس الرسالة فوراً بدل ما نعيد نفس المحاولة
@@ -325,13 +329,21 @@ def finalize(r, kind, a='', b='', c='', d=''):
                     _n = sp.N(obj, 15)
                     if _n.is_real and obj.is_Number is False:
                         r['decimal'] = _decfmt(_n)
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_LOG, "post_format_result", exc)
     r['textbook'] = textbook(r, kind, a, b)
     try:
         pedagogy.enrich_response(r, kind, a, b, c, d)
-    except Exception:
-        pass
+    except Exception as exc:
+        _LOG.error(
+            "pedagogy.enrich_response failed (kind=%s, exc_type=%s): %s",
+            kind,
+            type(exc).__name__,
+            exc,
+            exc_info=True,
+        )
+        if _STRICT_PEDAGOGY:
+            raise
     return r
 
 # ------------------------------------------------------------ رسم
@@ -478,14 +490,7 @@ def suggestions(expr_text):
     return base
 
 def E_split_args(t):
-    out, d, cur = [], 0, ''
-    for ch in t:
-        if ch in '([{': d += 1
-        elif ch in ')]}': d -= 1
-        if ch == ',' and d == 0: out.append(cur); cur = ''
-        else: cur += ch
-    out.append(cur)
-    return out
+    return split_top_level(t, seps=',', strip=False, drop_empty=False)
 
 ROUTINES = {}   # name -> (params, steps)
 
@@ -854,16 +859,18 @@ def _assign(st):
 
 def _doit_budget(v, secs=6):
     """تقييم رمزي (doit) بسقف وقت: تكاملات/مجاميع صعبة ممكن تعلّق — عند السقف نسيب الصيغة زي ما هي والناتج الرقمي بيتجاب بـ N."""
-    import threading, ctypes
     box = {}
     def w():
-        try: box['r'] = v.doit()
-        except BaseException: pass
+        try:
+            box['r'] = v.doit()
+        except E._Deadline:
+            box['cancelled'] = True
+        except Exception as exc:
+            log_suppressed(_LOG, "_doit_budget", exc)
     th = threading.Thread(target=w, daemon=True)
     th.start(); th.join(secs)
     if th.is_alive():
-        try: ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(th.ident), ctypes.py_object(E._Deadline))
-        except Exception: pass
+        inject_async_exc(th, E._Deadline)
         return v
     return box.get('r', v)
 
@@ -1487,8 +1494,7 @@ def run_limited(kind, a="", b="", c="", d="", secs=22):
     if th in lst: lst.remove(th)
     silent = json.dumps(dict(ok=False, live_skip=True, title='', steps=[], result='', check=''), ensure_ascii=False)
     if th.is_alive():
-        try: ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(th.ident), ctypes.py_object(E._Deadline))
-        except Exception: pass
+        inject_async_exc(th, E._Deadline)
         th.join(2)
         if live: return silent
         return json.dumps(dict(ok=False, title="المسألة أخدت وقت طويل", steps=[], result="⏱ وقت طويل", check="", error=True), ensure_ascii=False)
@@ -1506,20 +1512,17 @@ _ACTIVE = []
 def precompute_clean():
     # قبل أي حساب عادي (مش live): يقتل خيوط live القديمة وأي خيط حساب يتيم،
     # زي ما بيحصل على الموبايل مع أول ضغطة بعد توقف الحساب المباشر.
-    import ctypes
     for t_ in list(_LIVE):
-        try: ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(t_.ident), ctypes.py_object(E._Deadline))
-        except Exception: pass
+        inject_async_exc(t_, E._Deadline)
     E._kill_compute()
 
 def cancel_all():
     """زرار الإيقاف: يوقف كل الحسابات الشغالة فعلاً (استثناء داخل الخيوط)."""
-    import ctypes
     n = 0
     for th in list(_ACTIVE):
         if th.is_alive():
-            try: ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(th.ident), ctypes.py_object(E._Deadline)); n += 1
-            except Exception: pass
+            if inject_async_exc(th, E._Deadline) == 1:
+                n += 1
     return n + E._kill_compute()
 
 
@@ -1531,9 +1534,11 @@ def warmup():
             try:
                 if k == 'matrix': run_limited('matrix', q, 'inv', '', '', 5)
                 else: run_limited(k, q, '', '', '', 5)
-            except Exception: pass
+            except Exception as exc:
+                log_suppressed(_LOG, "warmup." + k, exc)
     finally:
         SESSION['ans'] = keep
         if ang is not None: SESSION['angle'] = ang
         try: _CACHE.clear()
-        except Exception: pass
+        except AttributeError as exc:
+            log_suppressed(_LOG, "warmup.cache_clear", exc)

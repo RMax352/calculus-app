@@ -4,6 +4,9 @@ import json, math, random, re
 import sympy as sp
 from engine import (x, y, z, t, P, S, same, same_numeric_all, InputError, norm, LOCALS, TR, safe_parse)
 from sympy.parsing.sympy_parser import parse_expr
+from runtime_utils import get_logger, log_suppressed, split_top_level
+
+_LOG = get_logger("adv")
 
 
 def MS(M):
@@ -29,8 +32,6 @@ def parse_matrix(txt):
 
 
 # ---------------------------------------------------------------- تحليل/فك
-def _op_count(e): return sp.count_ops(e)
-
 def factor_expand(kind, expr):
     f = P(expr)
     if kind == 'factor':
@@ -80,14 +81,7 @@ def factor_expand(kind, expr):
 # ---------------------------------------------------------------- معادلات / متباينات / أنظمة
 
 def _split_top_commas(s):
-    out, d, cur = [], 0, ''
-    for ch in s:
-        if ch in '([{': d += 1
-        elif ch in ')]}': d -= 1
-        if ch in ',;\n' and d == 0: out.append(cur); cur = ''
-        else: cur += ch
-    out.append(cur)
-    return [p_.strip() for p_ in out if p_.strip()]
+    return split_top_level(s, seps=',;\n', strip=True, drop_empty=True)
 
 _OPS = r'(<=|>=|<|>)'
 
@@ -422,137 +416,7 @@ def _system(parts):
                 check="تم التحقق بالتعويض في كل المعادلات ✓" if chk else "")
 
 
-# ---------------------------------------------------------------- مصفوفات
-def _rref_steps(M, st, label="نختزل المصفوفة"):
-    A = sp.Matrix(M).copy()
-    r = 0
-    rows, cols = A.shape
-    st.append(f"{label}: {MS(A)}")
-    for c in range(cols):
-        if r >= rows:
-            break
-        p_ = next((i for i in range(r, rows) if A[i, c] != 0), None)
-        if p_ is None:
-            continue
-        if p_ != r:
-            A.row_swap(p_, r)
-            st.append(f"نبدّل الصف {p_+1} مع الصف {r+1}: {MS(A)}")
-        if A[r, c] != 1:
-            k = A[r, c]
-            A[r, :] = A[r, :] / k
-            st.append(f"نقسم الصف {r+1} على {S(k)}: {MS(A)}")
-        for i in range(rows):
-            if i != r and A[i, c] != 0:
-                k = A[i, c]
-                A[i, :] = A[i, :] - k * A[r, :]
-                st.append(f"ص{i+1} ← ص{i+1} − ({S(k)})·ص{r+1}: {MS(A)}")
-        r += 1
-    return A
-
-
-def matrix_op(op, a, b=''):
-    A = parse_matrix(a)
-    st = [f"المصفوفة A = {MS(A)}  (الحجم {A.rows}×{A.cols})"]
-    if op == 'det':
-        if not A.is_square:
-            raise InputError("المحدد للمصفوفات المربعة بس")
-        if A.rows == 2:
-            st.append(f"للمصفوفة 2×2: det = ad − bc = ({S(A[0,0])})({S(A[1,1])}) − ({S(A[0,1])})({S(A[1,0])})")
-        elif A.rows == 3:
-            st.append("للمصفوفة 3×3 نفك على الصف الأول: det = a11·M11 − a12·M12 + a13·M13")
-            for j in range(3):
-                st.append(f"   a1{j+1} = {S(A[0,j])} ، المحدد الصغير M1{j+1} = {S(A.minor(0, j))}")
-        else:
-            st.append("نفك بالعوامل المرافقة أو نحوّل لمصفوفة مثلثية")
-        res = sp.simplify(A.det())
-        st.append(f"det(A) = {S(res)}")
-        return dict(ok=True, title="محدد المصفوفة", steps=st, result=S(res), check="")
-    if op == 'inv':
-        if not A.is_square:
-            raise InputError("المعكوس للمصفوفات المربعة بس")
-        d = A.det()
-        st.append(f"أولاً det(A) = {S(d)}")
-        if d == 0:
-            return dict(ok=False, title="معكوس", steps=st, result="المحدد = 0 فالمصفوفة مالهاش معكوس (singular)", check="")
-        if A.rows == 2:
-            st.append("لـ 2×2: A⁻¹ = (1/det)·[[d, −b],[−c, a]]")
-        else:
-            st.append("نكوّن [A | I] ونختزل A إلى I فتتحول I إلى A⁻¹")
-            _rref_steps(A.row_join(sp.eye(A.rows)), st, "[A | I]")
-        res = A.inv()
-        st.append(f"A⁻¹ = {MS(res)}")
-        return dict(ok=True, title="معكوس المصفوفة", steps=st, result=MS(res),
-                    check="تحقق: A·A⁻¹ = I ✓" if (A * res).equals(sp.eye(A.rows)) else "")
-    if op == 'rref':
-        R = _rref_steps(A, st)
-        st.append(f"الصورة المختزلة: {MS(R)}")
-        return dict(ok=True, title="الاختزال الصفّي (RREF)", steps=st, result=MS(R), check=f"الرتبة = {A.rank()}")
-    if op == 'rank':
-        _rref_steps(A, st)
-        rk = A.rank()
-        st.append(f"عدد الصفوف غير الصفرية في الصورة المختزلة = {rk}")
-        return dict(ok=True, title="رتبة المصفوفة", steps=st, result=str(rk), check="")
-    if op == 'eig':
-        if not A.is_square:
-            raise InputError("القيم الذاتية للمصفوفات المربعة بس")
-        lam = sp.Symbol('lambda')
-        cp = sp.factor((A - lam * sp.eye(A.rows)).det())
-        st.append(f"المعادلة المميزة det(A − λI) = 0 : {S(cp)} = 0")
-        res = []
-        for val, mult, vecs in A.eigenvects():
-            st.append(f"القيمة الذاتية λ = {S(val)} (تكرارها {mult}): نحل (A − λI)v = 0")
-            for vv in vecs:
-                st.append(f"   المتجه الذاتي: {MS(vv.T)}ᵀ")
-            res.append(f"λ = {S(val)}")
-        return dict(ok=True, title="القيم والمتجهات الذاتية", steps=st, result=" ، ".join(res), check="")
-    if op == 'transpose':
-        return dict(ok=True, title="المنقول", steps=st, result=MS(A.T), check="")
-    if op == 'trace':
-        return dict(ok=True, title="الأثر", steps=st + ["مجموع عناصر القطر الرئيسي"], result=S(A.trace()), check="")
-    if op == 'lu':
-        L, U, perm = A.LUdecomposition()
-        st.append("نحذف تحت القطر بعمليات صفية فنحصل على U ونخزن المضاريف في L")
-        return dict(ok=True, title="تحليل LU", steps=st, result=f"L = {MS(L)}  ،  U = {MS(U)}",
-                    check="تحقق: L·U = A ✓" if (L * U).equals(A) else "ملحوظة: تم تبديل صفوف أثناء التحليل")
-    if op == 'qr':
-        Q, R = A.QRdecomposition()
-        st.append("نطبق طريقة جرام–شميدت على الأعمدة")
-        return dict(ok=True, title="تحليل QR", steps=st, result=f"Q = {MS(sp.simplify(Q))}  ،  R = {MS(sp.simplify(R))}",
-                    check="تحقق: Q·R = A ✓" if sp.simplify(Q * R - A) == sp.zeros(A.rows, A.cols) else "")
-    if op in ('mul', 'add', 'solve'):
-        B = parse_matrix(b)
-        st.append(f"B = {MS(B)}")
-        if op == 'mul':
-            if A.cols != B.rows:
-                raise InputError("عدد أعمدة A لازم يساوي عدد صفوف B")
-            st.append("ضرب صف × عمود لكل عنصر")
-            return dict(ok=True, title="ضرب مصفوفتين", steps=st, result=MS(A * B), check="")
-        if op == 'add':
-            return dict(ok=True, title="جمع مصفوفتين", steps=st, result=MS(A + B), check="")
-        sol = A.gauss_jordan_solve(B)[0]
-        st.append("نحل A·X = B بالاختزال")
-        return dict(ok=True, title="حل A·X=B", steps=st, result=MS(sol), check="تحقق: A·X = B ✓" if (A * sol).equals(B) else "")
-    raise InputError("عملية مصفوفات غير معروفة")
-
-
 # ---------------------------------------------------------------- لابلاس / فورييه
-def _lap_rule(p_, tt):
-    """سطر قاعدة من جدول لابلاس للحد p_"""
-    a0, b0, n0 = sp.Wild('a0', exclude=[tt]), sp.Wild('b0', exclude=[tt]), sp.Wild('n0', exclude=[tt])
-    c, g = p_.as_independent(tt)
-    if g == 1: return "ثابت: L{c} = c/s"
-    for pat, txt in ((tt**n0, "جدول: L{tⁿ} = n!/s^(n+1)"), (sp.exp(a0*tt), "جدول: L{e^(at)} = 1/(s−a)"),
-                     (sp.sin(b0*tt), "جدول: L{sin(bt)} = b/(s²+b²)"), (sp.cos(b0*tt), "جدول: L{cos(bt)} = s/(s²+b²)"),
-                     (sp.sinh(b0*tt), "جدول: L{sinh(bt)} = b/(s²−b²)"), (sp.cosh(b0*tt), "جدول: L{cosh(bt)} = s/(s²−b²)")):
-        if g.match(pat) is not None: return txt
-    ex = [q for q in sp.Mul.make_args(g) if q.func == sp.exp]
-    if ex and len(sp.Mul.make_args(g)) > 1:
-        return "نظرية الإزاحة الأولى: L{e^(at)·g(t)} = G(s−a) حيث G(s) = L{g(t)}"
-    pw = [q for q in sp.Mul.make_args(g) if q.is_Pow and q.base == tt and q.exp.is_Integer and q.exp > 0]
-    if pw and len(sp.Mul.make_args(g)) > 1:
-        return "الضرب في tⁿ: L{tⁿ·f(t)} = (−1)ⁿ dⁿ/dsⁿ F(s)"
-    return "نستخدم تعريف التحويل أو الخواص (الخطية، الإزاحة، المشتقة)"
-
 def _ilap_rule(p_, s_):
     num, den = sp.fraction(sp.together(p_))
     try:
@@ -562,36 +426,9 @@ def _ilap_rule(p_, s_):
             if pd.coeff_monomial(s_) != 0: return "نكمّل المربع في المقام ثم نستخدم نظرية الإزاحة الأولى مع جدول sin/cos"
             return "جدول: L⁻¹{b/(s²+b²)} = sin(bt) و L⁻¹{s/(s²+b²)} = cos(bt)"
         if den.is_Pow or sp.degree(den, s_) > 2: return "جدول: L⁻¹{n!/s^(n+1)} = tⁿ (أو الإزاحة للمقام ذو القوة)"
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_LOG, "_ilap_rule", exc)
     return "نستخدم الجدول والخواص"
-
-def laplace(expr, inverse=False):
-    s_ = sp.Symbol('s', positive=True)
-    tt = sp.Symbol('t', positive=True)
-    if not inverse:
-        f = P(expr).subs(t, tt)
-        st = [f"L{{f(t)}} = ∫₀^∞ e^(−st) f(t) dt  حيث f(t) = {S(f)}"]
-        parts = sp.Add.make_args(sp.expand(f))
-        if len(parts) > 1:
-            st.append("نستخدم الخطية: نحوّل كل حد لوحده")
-        for p_ in parts:
-            r = sp.laplace_transform(p_, tt, s_, noconds=True)
-            st.append(_lap_rule(p_, tt))
-            st.append(f"L{{{S(p_)}}} = {S(sp.simplify(r))}")
-        res = sp.simplify(sp.laplace_transform(f, tt, s_, noconds=True))
-        return dict(ok=True, title="تحويل لابلاس", steps=st, result=S(res), check="")
-    F = P(expr).subs(sp.Symbol('s'), s_)
-    st = [f"نوجد L⁻¹{{F(s)}} حيث F(s) = {S(F)}"]
-    ap = sp.apart(F, s_)
-    if S(ap) != S(F):
-        st.append(f"نفكك بالكسور الجزئية: {S(ap)}")
-    for p_ in sp.Add.make_args(ap):
-        r = sp.inverse_laplace_transform(p_, s_, tt).replace(sp.Heaviside(tt), 1)
-        st.append(_ilap_rule(p_, s_))
-        st.append(f"L⁻¹{{{S(p_)}}} = {S(sp.simplify(r))}")
-    res = sp.simplify(sp.inverse_laplace_transform(F, s_, tt).replace(sp.Heaviside(tt), 1))
-    return dict(ok=True, title="معكوس لابلاس", steps=st, result=S(res), check="")
 
 
 def _z_rule(p_, n_):
@@ -956,39 +793,9 @@ def line_int(kind, field, xt, yt, a, b):
     val = sp.simplify(val)
     try:
         st.append(f"≈ {float(val):.6g}")
-    except Exception:
-        pass
+    except (TypeError, ValueError, OverflowError) as exc:
+        log_suppressed(_LOG, "line_integral.approx", exc)
     return dict(ok=True, title="تكامل خطي", steps=st, result=S(val), check="")
-
-
-# ---------------------------------------------------------------- معادلات تفاضلية - أنظمة
-def ode_system(text):
-    parts = [p_ for p_ in re.split(r'[;\n]', text) if p_.strip()]
-    if len(parts) < 2:
-        raise InputError("اكتب معادلتين مفصولتين بـ ; مثل: x'=3x+y ; y'=x+3y")
-    names, rows = [], []
-    for p_ in parts:
-        m = re.match(r"\s*([a-z])'\s*=\s*(.+)$", p_)
-        if not m:
-            raise InputError("كل معادلة بصيغة: x'=…")
-        names.append(m.group(1))
-        rows.append(m.group(2))
-    fn = {nm: sp.Function(nm) for nm in names}
-    loc = dict(LOCALS)
-    for nm in names:
-        loc[nm] = fn[nm](t)
-    rhs = [safe_parse(norm(r_), loc) for r_ in rows]
-    eqs = [sp.Eq(fn[nm](t).diff(t), r_) for nm, r_ in zip(names, rhs)]
-    st = ["النظام: " + " ، ".join(f"{nm}' = {S(r_)}" for nm, r_ in zip(names, rhs))]
-    vars_ = [fn[nm](t) for nm in names]
-    A = sp.Matrix([[sp.diff(r_, v) for v in vars_] for r_ in rhs])
-    if all(not c.has(t) for c in A):
-        st.append(f"نكتبه X' = A·X حيث A = {MS(A)}")
-        st.append("القيم الذاتية: " + " ، ".join(f"λ = {S(v)}" for v in A.eigenvals()))
-    sol = sp.dsolve(eqs)
-    res = " ، ".join(f"{S(s_.lhs)} = {S(s_.rhs)}" for s_ in sol)
-    st.append("الحل العام: " + res)
-    return dict(ok=True, title="نظام معادلات تفاضلية", steps=st, result=res, check="")
 
 
 # ---------------------------------------------------------------- هندسة: إستاتيكا وديناميكا

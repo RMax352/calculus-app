@@ -2,6 +2,9 @@
 import sympy as sp
 from engine import P, S, InputError, x
 from trans import _st, _fx
+from runtime_utils import get_logger, log_suppressed
+
+_LOG = get_logger("pf")
 
 def _var(f):
     fs = f.free_symbols
@@ -65,7 +68,8 @@ def apart_steps(text):
     try:
         ra = sp.apart(f, v)
         if _chk(ra, f, v): res = ra
-    except Exception: pass
+    except Exception as exc:
+        log_suppressed(_LOG, "apart_steps.sympy_apart", exc)
     st.append(_st("الناتج", ('m', _fx(f) + '=' + _fx(res))))
     return dict(ok=True, title="كسور جزئية", steps=st, result=S(res), latex=_fx(res), check="✓" if ok else "")
 

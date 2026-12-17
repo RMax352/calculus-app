@@ -4,6 +4,9 @@ import math, re, cmath
 import sympy as sp
 import engine as E
 from engine import P, InputError
+from runtime_utils import get_logger, log_suppressed
+
+_LOG = get_logger("ctrl")
 
 s_ = sp.Symbol('s')
 _RE = re.compile(r"(?is)^\s*(bode|nyquist|بود|نايكويست|نيكويست|نايكوست|phase\s*portrait|phase\s*plane|phase|مستوى\s*الطور|مستوي\s*الطور|بورتريه\s*الطور)\b\s*[:]?\s*(.+?)\s*$")
@@ -58,8 +61,8 @@ def _roots(p):
         rr = sp.roots(p)
         if sum(rr.values()) == p.degree():
             return [complex(sp.N(r_, 15)) for r_, m_ in rr.items() for _ in range(m_)]
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_LOG, "_roots.symbolic", exc)
     for n_, ms in ((15, 200), (12, 2000), (8, 5000)):
         try:
             return [complex(r) for r in p.nroots(n=n_, maxsteps=ms)]
@@ -256,8 +259,8 @@ def phase(text):
         for sl in sols:
             if E.x in sl and E.y in sl and sl[E.x].is_real and sl[E.y].is_real:
                 eqs.append((sl[E.x], sl[E.y]))
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_LOG, "phase.equilibria", exc)
     eqs = eqs[:6]
     R = 3.0
     for a, b in eqs:

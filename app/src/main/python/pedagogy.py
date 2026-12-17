@@ -5,6 +5,9 @@ import re
 import sympy as sp
 import engine as E
 from engine import P, PR, S
+from runtime_utils import get_logger, log_suppressed
+
+_LOG = get_logger("pedagogy")
 
 _ARABIC_RE = re.compile(r'[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF]')
 
@@ -1492,8 +1495,8 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                 ptx = ODS.preview_tex(src_ode)
                 if ptx:
                     return ptx
-            except Exception:
-                pass
+            except Exception as exc:
+                log_suppressed(_LOG, "problem_tex.ode_preview", exc)
             if r.get('steps') and isinstance(r['steps'][0], dict):
                 segs0 = r['steps'][0].get('segs') or []
                 m_segs = [g['v'] for g in segs0 if g.get('k') == 'm' and g.get('v')]
@@ -1578,8 +1581,8 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                 return ''
             spaced_u = clean_u.replace(' ', r'\;')
             return rf'\mathrm{{{spaced_u}}}'
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_LOG, "problem_tex", exc)
 
     return ascii_math_to_latex(a_str) if a_str and not _ARABIC_RE.search(a_str) else ''
 
@@ -1810,8 +1813,8 @@ def build_verification(r, kind, a='', b='', c=''):
                 'Verificação: o resultado foi conferido simbolicamente e numericamente com precisão.',
                 'Verification: the result has been checked both symbolically and numerically.',
             )
-    except Exception:
-        pass
+    except Exception as exc:
+        log_suppressed(_LOG, "verification_block", exc)
     return '', '', ''
 
 
