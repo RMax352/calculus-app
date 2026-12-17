@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +31,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -68,6 +70,7 @@ import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
 import com.ahmed.calculus.ui.components.StepsBottomSheet
+import com.ahmed.calculus.ui.theme.LocalAdaptiveLayout
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
 
 @Composable
@@ -87,6 +90,7 @@ fun CalculatorScreen(
     val sympyReady by viewModel.isSympyReady.collectAsState()
     val strings = AppStrings.forLanguage(settings.language.code)
     val calcColors = LocalCalculusColors.current
+    val layout = LocalAdaptiveLayout.current
 
     LaunchedEffect(settings) {
         viewModel.onSettingsUpdated(settings)
@@ -114,8 +118,11 @@ fun CalculatorScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
                 .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(
+                    horizontal = 12.dp,
+                    vertical = if (layout.isCompactHeight) 2.dp else 6.dp
+                ),
+            verticalArrangement = Arrangement.spacedBy(if (layout.isCompactHeight) 4.dp else 8.dp)
         ) {
         // Top Bar: Drawer, Angle Mode Chip, SymPy Readiness Dot, Settings
         Row(
@@ -221,222 +228,222 @@ fun CalculatorScreen(
             }
         }
 
-        // Display Card with Pull-Down History + LaTeX Expression + Live Scalar / SymPy Result
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .pointerInput(Unit) {
-                    var totalDrag = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { totalDrag = 0f },
-                        onVerticalDrag = { _, dragAmount ->
-                            totalDrag += dragAmount
-                            if (totalDrag > 48f && !uiState.showInlineHistory) {
-                                viewModel.toggleInlineHistory(true)
-                            } else if (totalDrag < -48f && uiState.showInlineHistory) {
-                                viewModel.toggleInlineHistory(false)
-                            }
-                        }
-                    )
-                },
-            shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, calcColors.subtleBorder)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                // Pull-down handle / inline history toggle pill
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable { viewModel.toggleInlineHistory() }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.showInlineHistory) {
-                                Icons.Rounded.KeyboardArrowUp
-                            } else {
-                                Icons.Rounded.KeyboardArrowDown
-                            },
-                            contentDescription = strings.pullForHistory,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = strings.pullForHistory,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    AnimatedVisibility(
-                        visible = uiState.showInlineHistory,
-                        enter = expandVertically() + fadeIn(),
-                        exit = shrinkVertically() + fadeOut()
-                    ) {
-                        InlineHistoryPanel(
-                            items = history.take(12),
-                            emptyText = strings.historyEmpty,
-                            onSelect = { viewModel.insertHistoryItem(it) }
-                        )
-                    }
-                }
-
-                // Main Expression + Result readout
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.End,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(exprScrollState),
-                        contentAlignment = Alignment.CenterEnd
-                    ) {
-                        LatexView(
-                            tex = uiState.exprLatex,
-                            textSizeSp = 28f * settings.fontScale,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            displayMode = true
-                        )
-                    }
-
-                    // Live Rust scalar OR SymPy symbolic output
-                    val sympyRes = uiState.sympyResult
-                    if (sympyRes != null && sympyRes.ok && !sympyRes.error) {
-                        Column(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalAlignment = Alignment.End,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            if (sympyRes.latex.isNotBlank()) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .horizontalScroll(rememberScrollState()),
-                                    contentAlignment = Alignment.CenterEnd
-                                ) {
-                                    LatexView(
-                                        tex = sympyRes.latex,
-                                        textSizeSp = 22f * settings.fontScale,
-                                        color = MaterialTheme.colorScheme.primary,
-                                        displayMode = false
-                                    )
+        val displayCardContent: @Composable (Modifier) -> Unit = { cardModifier ->
+            Surface(
+                modifier = cardModifier
+                    .pointerInput(Unit) {
+                        var totalDrag = 0f
+                        detectVerticalDragGestures(
+                            onDragStart = { totalDrag = 0f },
+                            onVerticalDrag = { _, dragAmount ->
+                                totalDrag += dragAmount
+                                if (totalDrag > 48f && !uiState.showInlineHistory) {
+                                    viewModel.toggleInlineHistory(true)
+                                } else if (totalDrag < -48f && uiState.showInlineHistory) {
+                                    viewModel.toggleInlineHistory(false)
                                 }
-                            } else if (sympyRes.result.isNotBlank()) {
-                                Text(
-                                    text = "= ${sympyRes.result}",
-                                    style = MaterialTheme.typography.headlineMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    textAlign = TextAlign.End,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
-
-                            val approx = sympyRes.decimal.ifBlank { uiState.liveScalar }
-                            if (approx.isNotBlank() && approx != sympyRes.result) {
-                                Text(
-                                    text = "≈ $approx",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    textAlign = TextAlign.End
-                                )
-                            }
-                        }
-                    } else if (uiState.liveScalar.isNotBlank()) {
-                        Text(
-                            text = "= ${uiState.liveScalar}",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.End,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth()
                         )
-                    } else if (sympyRes != null && sympyRes.error) {
-                        val errText = sympyRes.errorMessage.ifBlank { sympyRes.result }
-                        if (errText.isNotBlank()) {
+                    },
+                shape = RoundedCornerShape(26.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, calcColors.subtleBorder)
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.SpaceBetween
+                ) {
+                    // Pull-down handle / inline history toggle pill
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { viewModel.toggleInlineHistory() }
+                                .padding(vertical = 4.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.showInlineHistory) {
+                                    Icons.Rounded.KeyboardArrowUp
+                                } else {
+                                    Icons.Rounded.KeyboardArrowDown
+                                },
+                                contentDescription = strings.pullForHistory,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = errText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                                textAlign = TextAlign.End,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth()
+                                text = strings.pullForHistory,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = uiState.showInlineHistory,
+                            enter = expandVertically() + fadeIn(),
+                            exit = shrinkVertically() + fadeOut()
+                        ) {
+                            InlineHistoryPanel(
+                                items = history.take(12),
+                                emptyText = strings.historyEmpty,
+                                maxHeight = if (layout.isCompactHeight) 110.dp else 165.dp,
+                                onSelect = { viewModel.insertHistoryItem(it) }
                             )
                         }
                     }
 
-                    // Action pills: Ver passos (N), Plotar no gráfico, and SymPy suggestions
-                    val hasSteps = sympyRes?.steps?.isNotEmpty() == true
-                    val hasSuggest = sympyRes?.suggest?.isNotEmpty() == true
-                    val canPlot = !uiState.graphableExpr.isNullOrBlank() && (sympyRes != null || !uiState.isEmpty)
-
-                    if (hasSteps || hasSuggest || canPlot) {
-                        Row(
+                    // Main Expression + Result readout
+                    Column(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically
+                                .horizontalScroll(exprScrollState),
+                            contentAlignment = Alignment.CenterEnd
                         ) {
-                            if (hasSteps && sympyRes != null) {
-                                FilledTonalButton(
-                                    onClick = { viewModel.setShowStepsSheet(true) },
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
+                            LatexView(
+                                tex = uiState.exprLatex,
+                                textSizeSp = 28f * settings.fontScale,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                displayMode = true
+                            )
+                        }
+
+                        // Live Rust scalar OR SymPy symbolic output
+                        val sympyRes = uiState.sympyResult
+                        if (sympyRes != null && sympyRes.ok && !sympyRes.error) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.End,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (sympyRes.latex.isNotBlank()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        contentAlignment = Alignment.CenterEnd
+                                    ) {
+                                        LatexView(
+                                            tex = sympyRes.latex,
+                                            textSizeSp = 22f * settings.fontScale,
+                                            color = MaterialTheme.colorScheme.primary,
+                                            displayMode = false
+                                        )
+                                    }
+                                } else if (sympyRes.result.isNotBlank()) {
                                     Text(
-                                        text = strings.showStepsCount(sympyRes.steps.size),
-                                        style = MaterialTheme.typography.labelLarge
+                                        text = "= ${sympyRes.result}",
+                                        style = MaterialTheme.typography.headlineMedium,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        textAlign = TextAlign.End,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                val approx = sympyRes.decimal.ifBlank { uiState.liveScalar }
+                                if (approx.isNotBlank() && approx != sympyRes.result) {
+                                    Text(
+                                        text = "≈ $approx",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        textAlign = TextAlign.End
                                     )
                                 }
                             }
+                        } else if (uiState.liveScalar.isNotBlank()) {
+                            Text(
+                                text = "= ${uiState.liveScalar}",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                textAlign = TextAlign.End,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        } else if (sympyRes != null && sympyRes.error) {
+                            val errText = sympyRes.errorMessage.ifBlank { sympyRes.result }
+                            if (errText.isNotBlank()) {
+                                Text(
+                                    text = errText,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error,
+                                    textAlign = TextAlign.End,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
 
-                            if (!uiState.graphableExpr.isNullOrBlank() && sympyRes != null) {
-                                AssistChip(
-                                    onClick = { uiState.graphableExpr?.let(onPlotInGraph) },
-                                    label = { Text(strings.plotInGraph) },
-                                    leadingIcon = {
+                        // Action pills: Ver passos (N), Plotar no gráfico, and SymPy suggestions
+                        val hasSteps = sympyRes?.steps?.isNotEmpty() == true
+                        val hasSuggest = sympyRes?.suggest?.isNotEmpty() == true
+                        val canPlot = !uiState.graphableExpr.isNullOrBlank() && (sympyRes != null || !uiState.isEmpty)
+
+                        if (hasSteps || hasSuggest || canPlot) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (hasSteps && sympyRes != null) {
+                                    FilledTonalButton(
+                                        onClick = { viewModel.setShowStepsSheet(true) },
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    ) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.ShowChart,
+                                            imageVector = Icons.Rounded.AutoAwesome,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )
-                                    }
-                                )
-                            }
-
-                            if (sympyRes != null) {
-                                for (sug in sympyRes.suggest.take(4)) {
-                                    if (sug.l.isNotBlank()) {
-                                        AssistChip(
-                                            onClick = { viewModel.runSuggestion(sug) },
-                                            label = { Text(sug.l) }
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = strings.showStepsCount(sympyRes.steps.size),
+                                            style = MaterialTheme.typography.labelLarge
                                         )
+                                    }
+                                }
+
+                                if (!uiState.graphableExpr.isNullOrBlank() && sympyRes != null) {
+                                    AssistChip(
+                                        onClick = { uiState.graphableExpr?.let(onPlotInGraph) },
+                                        label = { Text(strings.plotInGraph) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ShowChart,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    )
+                                }
+
+                                if (sympyRes != null) {
+                                    for (sug in sympyRes.suggest.take(4)) {
+                                        if (sug.l.isNotBlank()) {
+                                            AssistChip(
+                                                onClick = { viewModel.runSuggestion(sug) },
+                                                label = { Text(sug.l) }
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -446,19 +453,65 @@ fun CalculatorScreen(
             }
         }
 
-        // Geometric M3E Keypad
-        MathKeypad(
-            keyShapeStyle = settings.keyShapeStyle,
-            hapticsEnabled = settings.hapticsEnabled,
-            showGraphKeys = false,
-            showCalculusStrip = true,
-            decimalSeparator = settings.decimalSeparator,
-            isSolving = uiState.isSolving,
-            onInsertToken = viewModel::onInsertToken,
-            onBackspace = viewModel::onBackspace,
-            onClear = viewModel::onClear,
-            onSubmit = viewModel::onSubmit
-        )
+        if (layout.isTwoPane) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                displayCardContent(
+                    Modifier
+                        .weight(0.46f)
+                        .fillMaxHeight()
+                )
+                Box(
+                    modifier = Modifier
+                        .weight(0.54f)
+                        .fillMaxHeight()
+                        .verticalScroll(rememberScrollState()),
+                    contentAlignment = Alignment.BottomCenter
+                ) {
+                    MathKeypad(
+                        keyShapeStyle = settings.keyShapeStyle,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        showGraphKeys = false,
+                        showCalculusStrip = true,
+                        decimalSeparator = settings.decimalSeparator,
+                        isSolving = uiState.isSolving,
+                        isCompactHeight = layout.isCompactHeight,
+                        initialDrawerExpanded = !layout.isCompactHeight,
+                        onInsertToken = viewModel::onInsertToken,
+                        onBackspace = viewModel::onBackspace,
+                        onClear = viewModel::onClear,
+                        onSubmit = viewModel::onSubmit
+                    )
+                }
+            }
+        } else {
+            // Display Card with Pull-Down History + LaTeX Expression + Live Scalar / SymPy Result
+            displayCardContent(
+                Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+            )
+
+            // Geometric M3E Keypad
+            MathKeypad(
+                keyShapeStyle = settings.keyShapeStyle,
+                hapticsEnabled = settings.hapticsEnabled,
+                showGraphKeys = false,
+                showCalculusStrip = true,
+                decimalSeparator = settings.decimalSeparator,
+                isSolving = uiState.isSolving,
+                isCompactHeight = layout.isCompactHeight,
+                initialDrawerExpanded = !layout.isCompactHeight,
+                onInsertToken = viewModel::onInsertToken,
+                onBackspace = viewModel::onBackspace,
+                onClear = viewModel::onClear,
+                onSubmit = viewModel::onSubmit
+            )
+        }
         }
     }
 
@@ -478,13 +531,14 @@ fun CalculatorScreen(
 private fun InlineHistoryPanel(
     items: List<HistoryItem>,
     emptyText: String,
+    maxHeight: androidx.compose.ui.unit.Dp = 165.dp,
     onSelect: (HistoryItem) -> Unit
 ) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp)
-            .heightIn(max = 165.dp),
+            .heightIn(max = maxHeight),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
