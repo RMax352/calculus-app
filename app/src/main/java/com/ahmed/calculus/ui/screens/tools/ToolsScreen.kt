@@ -91,6 +91,7 @@ import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.AppSettings
+import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.components.LatexView
@@ -403,6 +404,7 @@ fun ToolsScreen(
                             state = state,
                             strings = strings,
                             isPt = isPt,
+                            decimalSeparator = settings.decimalSeparator,
                             onDigit = vm::appendStatsDigit,
                             onCommitValue = vm::commitStatsEntry,
                             onRemoveValue = vm::removeStatsValue,
@@ -414,6 +416,7 @@ fun ToolsScreen(
                             state = state,
                             strings = strings,
                             isPt = isPt,
+                            decimalSeparator = settings.decimalSeparator,
                             onSelectCategory = vm::selectUnitCategory,
                             onSelectFrom = vm::setUnitFrom,
                             onSelectTo = vm::setUnitTo,
@@ -2103,6 +2106,7 @@ private fun StatsSection(
     state: ToolsUiState,
     strings: UiStrings,
     isPt: Boolean,
+    decimalSeparator: DecimalSeparator,
     onDigit: (String) -> Unit,
     onCommitValue: () -> Unit,
     onRemoveValue: (Int) -> Unit,
@@ -2147,7 +2151,7 @@ private fun StatsSection(
                         InputChip(
                             selected = false,
                             onClick = { onRemoveValue(idx) },
-                            label = { Text(v) },
+                            label = { Text(v.replace('.', decimalSeparator.char)) },
                             trailingIcon = {
                                 if (state.statsValues.size > 1) {
                                     Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -2170,7 +2174,9 @@ private fun StatsSection(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = state.statsEntryBuffer.ifBlank { if (isPt) "Digite um valor..." else "Enter value..." },
+                        text = state.statsEntryBuffer
+                            .replace('.', decimalSeparator.char)
+                            .ifBlank { if (isPt) "Digite um valor..." else "Enter value..." },
                         style = MaterialTheme.typography.titleMedium,
                         color = if (state.statsEntryBuffer.isBlank()) {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -2192,6 +2198,7 @@ private fun StatsSection(
 
             InlineNumericPad(
                 actionLabel = strings.compute,
+                decimalSeparator = decimalSeparator,
                 onDigit = onDigit,
                 onAction = onCompute
             )
@@ -2209,6 +2216,7 @@ private fun UnitsSection(
     state: ToolsUiState,
     strings: UiStrings,
     isPt: Boolean,
+    decimalSeparator: DecimalSeparator,
     onSelectCategory: (UnitCategory) -> Unit,
     onSelectFrom: (String) -> Unit,
     onSelectTo: (String) -> Unit,
@@ -2269,7 +2277,7 @@ private fun UnitsSection(
                         )
                     } else {
                         Text(
-                            text = state.unitValue.ifBlank { "0" },
+                            text = state.unitValue.ifBlank { "0" }.replace('.', decimalSeparator.char),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -2315,6 +2323,7 @@ private fun UnitsSection(
 
             InlineNumericPad(
                 actionLabel = strings.compute,
+                decimalSeparator = decimalSeparator,
                 onDigit = onDigit,
                 onAction = onCompute
             )
@@ -2389,6 +2398,51 @@ private fun PracticeSection(
                 Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
                 Text(strings.practiceNewProblem)
+            }
+
+            state.practiceError?.let { errMsg ->
+                val cleanErr = Translator.sanitizeZeroArabic(errMsg).ifBlank {
+                    if (isPt) "Não foi possível gerar um exercício agora. Tente novamente."
+                    else "Could not generate a practice problem right now. Please try again."
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isPt) "Erro ao gerar exercício" else "Error generating problem",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        Text(
+                            text = cleanErr,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        FilledTonalButton(
+                            onClick = onNewProblem,
+                            enabled = !state.isLoading
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isPt) "Tentar novamente" else "Try again")
+                        }
+                    }
+                }
             }
 
             if (state.practiceProblemExpr.isNotBlank()) {
@@ -2887,14 +2941,16 @@ private fun DimensionStepper(
 @Composable
 private fun InlineNumericPad(
     actionLabel: String,
+    decimalSeparator: DecimalSeparator = DecimalSeparator.DOT,
     onDigit: (String) -> Unit,
     onAction: () -> Unit
 ) {
+    val decKey = decimalSeparator.char.toString()
     val rows = listOf(
         listOf("7", "8", "9", "DEL"),
         listOf("4", "5", "6", "AC"),
         listOf("1", "2", "3", "-"),
-        listOf("0", ".", "=")
+        listOf("0", decKey, "=")
     )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         rows.forEach { row ->
