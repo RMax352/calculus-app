@@ -54,6 +54,13 @@ pub fn dispatch(op: &str, payload_json: &str) -> String {
             },
             Err(e) => err_json(format!("Invalid evalControl payload: {}", e)),
         },
+        "evalTable" => match serde_json::from_str::<graph2d::EvalTableInput>(payload_json) {
+            Ok(input) => {
+                let out = graph2d::eval_table(input);
+                serde_json::to_string(&out).unwrap_or_else(|e| err_json(e.to_string()))
+            }
+            Err(e) => err_json(format!("Invalid evalTable payload: {}", e)),
+        },
         "evalScalar" | "eval_scalar" => {
             match serde_json::from_str::<scalar::EvalScalarInput>(payload_json) {
                 Ok(input) => {
@@ -163,15 +170,126 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&out_str).unwrap();
         assert_eq!(v["ok"], true);
         let segs = v["curves"][0]["segments"].as_array().unwrap();
-        assert!(segs.len() > 20);
+        assert!(segs.len() < 4, "expected fewer than 4 chained polylines, got {}", segs.len());
+        let mut total_pts = 0usize;
         for seg in segs {
-            for pt in seg.as_array().unwrap() {
+            let pts = seg.as_array().unwrap();
+            total_pts += pts.len();
+            for pt in pts {
                 let x = pt[0].as_f64().unwrap();
                 let y = pt[1].as_f64().unwrap();
                 let r = (x * x + y * y).sqrt();
                 assert!((r - 1.0).abs() < 0.08, "point off unit circle: r={}", r);
             }
         }
+        assert!(total_pts > 40, "expected > 40 total points, got {}", total_pts);
+    }
+
+    #[test]
+    fn test_implicit_circle_chaining_and_payload_size() {
+        let payload = r#"{
+            "exprs": [{"id":"c","expr":"x^2 + y^2 - 9","mode":"implicit","showDeriv":false,"integral":null}],
+            "params": {},
+            "xMin": -8.0, "xMax": 8.0, "yMin": -6.0, "yMax": 6.0, "samples": 560
+        }"#;
+        let out_str = dispatch("eval2d", payload);
+        let v: serde_json::Value = serde_json::from_str(&out_str).unwrap();
+        assert_eq!(v["ok"], true);
+        let segs = v["curves"][0]["segments"].as_array().unwrap();
+        assert_eq!(segs.len(), 1, "expected 1 closed polyline, got {}", segs.len());
+        let pts = segs[0].as_array().unwrap();
+        assert!(pts.len() > 200, "expected > 200 points in closed polyline, got {}", pts.len());
+        let first = pts.first().unwrap().as_array().unwrap();
+        let last = pts.last().unwrap().as_array().unwrap();
+        let close_dist = ((first[0].as_f64().unwrap() - last[0].as_f64().unwrap()).powi(2)
+            + (first[1].as_f64().unwrap() - last[1].as_f64().unwrap()).powi(2))
+        .sqrt();
+        assert!(close_dist < 1e-6, "expected closed polyline loop, gap={}", close_dist);
+        assert!(
+            out_str.len() < 12_000,
+            "expected JSON payload < 12 KB, got {} bytes",
+            out_str.len()
+        );
+    }
+
+    #[test]
+    fn test_eval2d_interactive_skips_critical_points_and_intersections() {
+        let payload_interactive = r#"{
+            "exprs": [
+                {"id":"f1","expr":"x^2 - 4x + 3","mode":"cart","showDeriv":false,"integral":null},
+                {"id":"f2","expr":"x + 3","mode":"cart","showDeriv":false,"integral":null}
+            ],
+            "params": {},
+            "xMin": -2.0, "xMax": 6.0, "yMin": -5.0, "yMax": 12.0, "samples": 180,
+            "interactive": true
+        }"#;
+        let v: serde_json::Value =
+            serde_json::from_str(&dispatch("eval2d", payload_interactive)).unwrap();
+        assert_eq!(v["ok"], true);
+        assert!(!v["curves"][0]["segments"].as_array().unwrap().is_empty());
+        assert!(v["curves"][0]["criticalPoints"].as_array().unwrap().is_empty());
+        assert!(v["intersections"].as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn test_eval_table_batched_modes_and_capping() {
+        // Cartesian + non-finite fallback (1/x at x=0)
+        let cart_payload = r#"{
+            "exprs": [
+                {"id":"c1","expr":"x^2 + a","mode":"cart"},
+                {"id":"c2","expr":"1/x","mode":"cart"}
+            ],
+            "params": {"a": 1.0},
+            "values": [-2.0, 0.0, 2.5]
+        }"#;
+        let cart_res: serde_json::Value =
+            serde_json::from_str(&dispatch("evalTable", cart_payload)).unwrap();
+        assert_eq!(cart_res["ok"], true);
+        let rows = cart_res["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0][0], "5");
+        assert_eq!(rows[0][1], "-0.5");
+        assert_eq!(rows[1][0], "1");
+        assert_eq!(rows[1][1], "\u{2014}");
+        assert_eq!(rows[2][0], "7.25");
+        assert_eq!(rows[2][1], "0.4");
+
+        // Polar mode
+        let polar_payload = r#"{
+            "exprs": [{"id":"p1","expr":"2*cos(theta)","mode":"polar"}],
+            "params": {},
+            "values": [0.0, 1.5707963267948966]
+        }"#;
+        let polar_res: serde_json::Value =
+            serde_json::from_str(&dispatch("evalTable", polar_payload)).unwrap();
+        assert_eq!(polar_res["ok"], true);
+        assert_eq!(polar_res["rows"][0][0], "2");
+        assert_eq!(polar_res["rows"][1][0], "0");
+
+        // Parametric mode (2 cells per curve)
+        let param_payload = r#"{
+            "exprs": [{"id":"m1","expr":"2*cos(t)","exprY":"3*sin(t)","mode":"param"}],
+            "params": {},
+            "values": [0.0]
+        }"#;
+        let param_res: serde_json::Value =
+            serde_json::from_str(&dispatch("evalTable", param_payload)).unwrap();
+        assert_eq!(param_res["ok"], true);
+        assert_eq!(param_res["rows"][0][0], "2");
+        assert_eq!(param_res["rows"][0][1], "0");
+
+        // Row capping at 200
+        let many_vals: Vec<f64> = (0..250).map(|i| i as f64).collect();
+        let cap_payload = serde_json::json!({
+            "exprs": [{"id":"c1","expr":"x","mode":"cart"}],
+            "params": {},
+            "values": many_vals
+        })
+        .to_string();
+        let cap_res: serde_json::Value =
+            serde_json::from_str(&dispatch("evalTable", &cap_payload)).unwrap();
+        assert_eq!(cap_res["ok"], true);
+        assert_eq!(cap_res["rows"].as_array().unwrap().len(), 200);
     }
 
     #[test]

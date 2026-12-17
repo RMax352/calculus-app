@@ -36,6 +36,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
@@ -75,6 +77,7 @@ fun GraphCanvas(
     onTraceWorldX: (worldX: Double) -> Unit
 ) {
     val textMeasurer = rememberTextMeasurer()
+    val density = LocalDensity.current
     val scope = rememberCoroutineScope()
     val currentState by rememberUpdatedState(state)
 
@@ -87,6 +90,41 @@ fun GraphCanvas(
     val secondaryColor = MaterialTheme.colorScheme.secondary
     val tertiaryColor = MaterialTheme.colorScheme.tertiary
     val errorColor = MaterialTheme.colorScheme.error
+
+    val reusablePath = remember { Path() }
+    val derivDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f) }
+    val crosshairDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f) }
+    val nyquistConjDashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f) }
+    val mainCurveStroke = remember(density) {
+        with(density) { Stroke(width = 2.8.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round) }
+    }
+    val derivCurveStroke = remember(density, derivDashEffect) {
+        with(density) {
+            Stroke(
+                width = 2.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+                pathEffect = derivDashEffect
+            )
+        }
+    }
+    val phaseTrajStroke = remember(density) {
+        with(density) { Stroke(width = 2.dp.toPx(), cap = StrokeCap.Round, join = StrokeJoin.Round) }
+    }
+    val nyquistConjStroke = remember(density, nyquistConjDashEffect) {
+        with(density) {
+            Stroke(
+                width = 2.dp.toPx(),
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round,
+                pathEffect = nyquistConjDashEffect
+            )
+        }
+    }
+    val polarRingStroke = remember { Stroke(width = 1.1f) }
+    val colorById = remember(state.curves) { state.curves.associate { it.id to Color(it.colorArgb) } }
+    val gridLabelStyle = remember(labelColor) { TextStyle(color = labelColor, fontSize = 10.sp) }
+    val tickLabelCache = remember(textMeasurer) { BoundedTickLabelCache(128) }
 
     val canvasSizeHolder = remember { object { var size = IntSize(1, 1) } }
     val inertiaJobHolder = remember { object { var job: Job? = null } }
@@ -237,7 +275,15 @@ fun GraphCanvas(
                 GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM -> {
                     draw2dScene(
                         state = state,
+                        colorById = colorById,
                         textMeasurer = textMeasurer,
+                        tickLabelCache = tickLabelCache,
+                        gridLabelStyle = gridLabelStyle,
+                        reusablePath = reusablePath,
+                        mainCurveStroke = mainCurveStroke,
+                        derivCurveStroke = derivCurveStroke,
+                        crosshairDash = crosshairDashEffect,
+                        polarRingStroke = polarRingStroke,
                         gridMajor = gridMajorColor,
                         gridMinor = gridMinorColor,
                         axisColor = axisColor,
@@ -270,6 +316,12 @@ fun GraphCanvas(
                         ControlSubMode.NYQUIST -> drawNyquistScene(
                             nyquist = state.controlResult?.nyquist,
                             textMeasurer = textMeasurer,
+                            tickLabelCache = tickLabelCache,
+                            gridLabelStyle = gridLabelStyle,
+                            reusablePath = reusablePath,
+                            mainCurveStroke = mainCurveStroke,
+                            conjCurveStroke = nyquistConjStroke,
+                            polarRingStroke = polarRingStroke,
                             gridColor = gridMajorColor,
                             axisColor = axisColor,
                             labelColor = labelColor,
@@ -280,6 +332,11 @@ fun GraphCanvas(
                             viewport = state.viewport,
                             phase = state.controlResult?.phase,
                             textMeasurer = textMeasurer,
+                            tickLabelCache = tickLabelCache,
+                            gridLabelStyle = gridLabelStyle,
+                            reusablePath = reusablePath,
+                            trajStroke = phaseTrajStroke,
+                            polarRingStroke = polarRingStroke,
                             gridMajor = gridMajorColor,
                             gridMinor = gridMinorColor,
                             axisColor = axisColor,
@@ -363,9 +420,31 @@ private fun fmtCompact(v: Double): String {
     }
 }
 
+private data class TickLabelKey(val text: String, val colorValue: ULong)
+
+private class BoundedTickLabelCache(private val maxEntries: Int = 128) {
+    private val map = object : LinkedHashMap<TickLabelKey, TextLayoutResult>(maxEntries, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<TickLabelKey, TextLayoutResult>?): Boolean =
+            size > maxEntries
+    }
+
+    fun getOrMeasure(
+        text: String,
+        labelColor: Color,
+        style: TextStyle,
+        textMeasurer: TextMeasurer
+    ): TextLayoutResult {
+        val key = TickLabelKey(text, labelColor.value)
+        return map[key] ?: textMeasurer.measure(text, style).also { map[key] = it }
+    }
+}
+
 private fun DrawScope.drawCartesianGrid(
     vp: GraphViewport,
     textMeasurer: TextMeasurer,
+    tickLabelCache: BoundedTickLabelCache,
+    labelStyle: TextStyle,
+    polarRingStroke: Stroke,
     gridMajor: Color,
     gridMinor: Color,
     axisColor: Color,
@@ -395,8 +474,6 @@ private fun DrawScope.drawCartesianGrid(
         yv += yMinor
     }
 
-    val labelStyle = TextStyle(color = labelColor, fontSize = 10.sp)
-
     // Axes
     val yAxisX = ((0.0 - vp.xMin) / vp.width * size.width).toFloat()
     val xAxisY = ((vp.yMax - 0.0) / vp.height * size.height).toFloat()
@@ -410,7 +487,7 @@ private fun DrawScope.drawCartesianGrid(
         val sx = ((xv - vp.xMin) / vp.width * size.width).toFloat()
         drawLine(gridMajor, Offset(sx, 0f), Offset(sx, size.height), strokeWidth = 1.4f)
         if (abs(xv) > xStep * 0.05) {
-            val lbl = textMeasurer.measure(fmtCompact(xv), labelStyle)
+            val lbl = tickLabelCache.getOrMeasure(fmtCompact(xv), labelColor, labelStyle, textMeasurer)
             val lx = (sx - lbl.size.width / 2f).coerceIn(2f, size.width - lbl.size.width - 2f)
             val ly = (clampedXAxisY + 4f).coerceIn(2f, size.height - lbl.size.height - 2f)
             drawText(lbl, topLeft = Offset(lx, ly))
@@ -425,7 +502,7 @@ private fun DrawScope.drawCartesianGrid(
         val sy = ((vp.yMax - yv) / vp.height * size.height).toFloat()
         drawLine(gridMajor, Offset(0f, sy), Offset(size.width, sy), strokeWidth = 1.4f)
         if (abs(yv) > yStep * 0.05) {
-            val lbl = textMeasurer.measure(fmtCompact(yv), labelStyle)
+            val lbl = tickLabelCache.getOrMeasure(fmtCompact(yv), labelColor, labelStyle, textMeasurer)
             val lx = (clampedYAxisX + 5f).coerceIn(2f, size.width - lbl.size.width - 2f)
             val ly = (sy - lbl.size.height / 2f).coerceIn(2f, size.height - lbl.size.height - 2f)
             drawText(lbl, topLeft = Offset(lx, ly))
@@ -450,7 +527,7 @@ private fun DrawScope.drawCartesianGrid(
                 color = gridMajor.copy(alpha = 0.35f),
                 topLeft = Offset(origin.x - rx, origin.y - ry),
                 size = androidx.compose.ui.geometry.Size(rx * 2f, ry * 2f),
-                style = Stroke(width = 1.1f)
+                style = polarRingStroke
             )
             r += xStep
         }
@@ -472,7 +549,15 @@ private fun DrawScope.drawCartesianGrid(
 
 private fun DrawScope.draw2dScene(
     state: GraphUiState,
+    colorById: Map<String, Color>,
     textMeasurer: TextMeasurer,
+    tickLabelCache: BoundedTickLabelCache,
+    gridLabelStyle: TextStyle,
+    reusablePath: Path,
+    mainCurveStroke: Stroke,
+    derivCurveStroke: Stroke,
+    crosshairDash: PathEffect,
+    polarRingStroke: Stroke,
     gridMajor: Color,
     gridMinor: Color,
     axisColor: Color,
@@ -483,6 +568,9 @@ private fun DrawScope.draw2dScene(
     drawCartesianGrid(
         vp = vp,
         textMeasurer = textMeasurer,
+        tickLabelCache = tickLabelCache,
+        labelStyle = gridLabelStyle,
+        polarRingStroke = polarRingStroke,
         gridMajor = gridMajor,
         gridMinor = gridMinor,
         axisColor = axisColor,
@@ -491,7 +579,6 @@ private fun DrawScope.draw2dScene(
     )
 
     val eval = state.eval2dResult ?: return
-    val colorById = state.curves.associate { it.id to Color(it.colorArgb) }
 
     for (curve in eval.curves) {
         val color = colorById[curve.id] ?: Color(0xFF10B981)
@@ -499,28 +586,28 @@ private fun DrawScope.draw2dScene(
         // Integral shaded polygon
         val poly = curve.integralPoly
         if (poly != null && poly.size >= 3) {
-            val path = Path()
+            reusablePath.rewind()
             val first = worldToScreen(poly.first().x, poly.first().y, size, vp)
-            path.moveTo(first.x, first.y)
+            reusablePath.moveTo(first.x, first.y)
             for (i in 1 until poly.size) {
                 val pt = worldToScreen(poly[i].x, poly[i].y, size, vp)
-                path.lineTo(pt.x, pt.y)
+                reusablePath.lineTo(pt.x, pt.y)
             }
-            path.close()
-            drawPath(path, color = color.copy(alpha = 0.22f))
+            reusablePath.close()
+            drawPath(reusablePath, color = color.copy(alpha = 0.22f))
         }
 
         // Derivative dashed segments
         if (curve.derivSegments.isNotEmpty()) {
-            val dashEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 10f), 0f)
+            val derivColor = color.copy(alpha = 0.65f)
             for (seg in curve.derivSegments) {
-                drawPolyline(seg, vp, color.copy(alpha = 0.65f), strokeWidth = 2.dp.toPx(), pathEffect = dashEffect)
+                drawPolyline(seg, vp, derivColor, reusablePath, derivCurveStroke)
             }
         }
 
         // Main curve segments
         for (seg in curve.segments) {
-            drawPolyline(seg, vp, color, strokeWidth = 2.8.dp.toPx(), pathEffect = null)
+            drawPolyline(seg, vp, color, reusablePath, mainCurveStroke)
         }
 
         // Critical points (roots & extrema)
@@ -546,7 +633,6 @@ private fun DrawScope.draw2dScene(
     val trace = state.traceResult
     if (state.traceMode && trace != null && trace.ok && trace.x.isFinite() && trace.y.isFinite()) {
         val tp = worldToScreen(trace.x, trace.y, size, vp)
-        val crosshairDash = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
         drawLine(
             color = axisColor.copy(alpha = 0.55f),
             start = Offset(tp.x, 0f),
@@ -572,11 +658,11 @@ private fun DrawScope.drawPolyline(
     pts: List<Point2D>,
     vp: GraphViewport,
     color: Color,
-    strokeWidth: Float,
-    pathEffect: PathEffect?
+    path: Path,
+    stroke: Stroke
 ) {
     if (pts.size < 2) return
-    val path = Path()
+    path.rewind()
     var started = false
     for (pt in pts) {
         if (!pt.x.isFinite() || !pt.y.isFinite()) {
@@ -595,12 +681,7 @@ private fun DrawScope.drawPolyline(
         drawPath(
             path = path,
             color = color,
-            style = Stroke(
-                width = strokeWidth,
-                cap = StrokeCap.Round,
-                join = StrokeJoin.Round,
-                pathEffect = pathEffect
-            )
+            style = stroke
         )
     }
 }
@@ -876,6 +957,12 @@ private fun DrawScope.drawBodeScene(
 private fun DrawScope.drawNyquistScene(
     nyquist: NyquistData?,
     textMeasurer: TextMeasurer,
+    tickLabelCache: BoundedTickLabelCache,
+    gridLabelStyle: TextStyle,
+    reusablePath: Path,
+    mainCurveStroke: Stroke,
+    conjCurveStroke: Stroke,
+    polarRingStroke: Stroke,
     gridColor: Color,
     axisColor: Color,
     labelColor: Color,
@@ -890,6 +977,9 @@ private fun DrawScope.drawNyquistScene(
     drawCartesianGrid(
         vp = vp,
         textMeasurer = textMeasurer,
+        tickLabelCache = tickLabelCache,
+        labelStyle = gridLabelStyle,
+        polarRingStroke = polarRingStroke,
         gridMajor = gridColor,
         gridMinor = gridColor.copy(alpha = 0.35f),
         axisColor = axisColor,
@@ -907,15 +997,15 @@ private fun DrawScope.drawNyquistScene(
     )
 
     if (pts.size >= 2) {
-        drawPolyline(pts, vp, curveColor, strokeWidth = 2.8.dp.toPx(), pathEffect = null)
+        drawPolyline(pts, vp, curveColor, reusablePath, mainCurveStroke)
         // Mirror conjugate branch in lighter tint
         val conj = pts.map { Point2D(it.x, -it.y) }
         drawPolyline(
             conj,
             vp,
             curveColor.copy(alpha = 0.42f),
-            strokeWidth = 2.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+            reusablePath,
+            conjCurveStroke
         )
     }
 }
@@ -924,6 +1014,11 @@ private fun DrawScope.drawPhaseScene(
     viewport: GraphViewport,
     phase: PhaseData?,
     textMeasurer: TextMeasurer,
+    tickLabelCache: BoundedTickLabelCache,
+    gridLabelStyle: TextStyle,
+    reusablePath: Path,
+    trajStroke: Stroke,
+    polarRingStroke: Stroke,
     gridMajor: Color,
     gridMinor: Color,
     axisColor: Color,
@@ -934,6 +1029,9 @@ private fun DrawScope.drawPhaseScene(
     drawCartesianGrid(
         vp = viewport,
         textMeasurer = textMeasurer,
+        tickLabelCache = tickLabelCache,
+        labelStyle = gridLabelStyle,
+        polarRingStroke = polarRingStroke,
         gridMajor = gridMajor,
         gridMinor = gridMinor,
         axisColor = axisColor,
@@ -961,6 +1059,6 @@ private fun DrawScope.drawPhaseScene(
 
     // RK4 trajectories
     for (traj in phase.trajectories) {
-        drawPolyline(traj, viewport, trajColor, strokeWidth = 2.dp.toPx(), pathEffect = null)
+        drawPolyline(traj, viewport, trajColor, reusablePath, trajStroke)
     }
 }

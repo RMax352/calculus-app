@@ -1,8 +1,54 @@
 use std::collections::HashMap;
 use std::f64::consts::{E, PI, TAU};
+use std::sync::{Arc, Mutex, OnceLock};
 use num_complex::Complex64;
 
 use crate::parser::{self, BinOp, ConstKind, Expr};
+
+const EXPR_CACHE_CAP: usize = 64;
+
+struct ExprLruCache {
+    cap: usize,
+    entries: Vec<(String, Arc<CompiledExpr>)>,
+}
+
+impl ExprLruCache {
+    fn new(cap: usize) -> Self {
+        Self {
+            cap: cap.max(1),
+            entries: Vec::with_capacity(cap.min(64)),
+        }
+    }
+
+    fn get(&mut self, key: &str) -> Option<Arc<CompiledExpr>> {
+        let pos = self.entries.iter().position(|(k, _)| k == key)?;
+        if pos + 1 < self.entries.len() {
+            let item = self.entries.remove(pos);
+            self.entries.push(item);
+        }
+        Some(Arc::clone(&self.entries.last().unwrap().1))
+    }
+
+    fn insert(&mut self, key: &str, value: Arc<CompiledExpr>) -> Arc<CompiledExpr> {
+        if let Some(pos) = self.entries.iter().position(|(k, _)| k == key) {
+            if pos + 1 < self.entries.len() {
+                let item = self.entries.remove(pos);
+                self.entries.push(item);
+            }
+            return Arc::clone(&self.entries.last().unwrap().1);
+        }
+        if self.entries.len() >= self.cap {
+            self.entries.remove(0);
+        }
+        self.entries.push((key.to_string(), Arc::clone(&value)));
+        value
+    }
+}
+
+fn global_expr_cache() -> &'static Mutex<ExprLruCache> {
+    static CACHE: OnceLock<Mutex<ExprLruCache>> = OnceLock::new();
+    CACHE.get_or_init(|| Mutex::new(ExprLruCache::new(EXPR_CACHE_CAP)))
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AngleMode {
@@ -73,6 +119,22 @@ impl CompiledExpr {
         let mut sym_map: HashMap<String, u16> = HashMap::new();
         Self::emit(&ast, &mut ops, &mut symbols, &mut sym_map)?;
         Ok(Self { ops, symbols })
+    }
+
+    pub fn compile_cached(input: &str) -> Result<Arc<Self>, String> {
+        {
+            let mut guard = global_expr_cache()
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            if let Some(hit) = guard.get(input) {
+                return Ok(hit);
+            }
+        }
+        let compiled = Arc::new(Self::compile(input)?);
+        let mut guard = global_expr_cache()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        Ok(guard.insert(input, compiled))
     }
 
     fn intern_var(name: &str, symbols: &mut Vec<String>, sym_map: &mut HashMap<String, u16>) -> u16 {
@@ -559,5 +621,43 @@ pub fn factorial_f64(v: f64) -> f64 {
         acc
     } else {
         gamma_lanczos(v + 1.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_compile_cached_reuses_arc() {
+        let expr = "sin(x^2) + cos(2*x) - 0.5";
+        let first = CompiledExpr::compile_cached(expr).unwrap();
+        let second = CompiledExpr::compile_cached(expr).unwrap();
+        assert!(Arc::ptr_eq(&first, &second), "expected cache hit to reuse Arc<CompiledExpr>");
+    }
+
+    #[test]
+    fn test_lru_cache_eviction_and_promotion() {
+        let mut cache = ExprLruCache::new(EXPR_CACHE_CAP);
+        let mut arcs = Vec::with_capacity(EXPR_CACHE_CAP);
+        for i in 0..EXPR_CACHE_CAP {
+            let key = format!("x + {}", i);
+            let val = Arc::new(CompiledExpr::compile(&key).unwrap());
+            arcs.push((key.clone(), Arc::clone(&val)));
+            cache.insert(&key, val);
+        }
+        assert_eq!(cache.entries.len(), EXPR_CACHE_CAP);
+
+        // Promote entry 0 to MRU so entry 1 becomes LRU
+        let hit0 = cache.get("x + 0").expect("entry 0 should be cached");
+        assert!(Arc::ptr_eq(&hit0, &arcs[0].1));
+
+        // Insert 65th entry -> should evict entry 1 (not entry 0)
+        let extra = Arc::new(CompiledExpr::compile("x + 999").unwrap());
+        cache.insert("x + 999", extra);
+        assert_eq!(cache.entries.len(), EXPR_CACHE_CAP);
+        assert!(cache.get("x + 1").is_none(), "LRU entry 1 should have been evicted");
+        assert!(cache.get("x + 0").is_some(), "promoted entry 0 should still be cached");
+        assert!(cache.get("x + 999").is_some(), "newly inserted entry should be cached");
     }
 }
