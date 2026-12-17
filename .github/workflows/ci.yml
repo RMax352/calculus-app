@@ -13,6 +13,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Run cargo clippy
+        working-directory: rust
+        run: cargo clippy --all-targets -- -D warnings
       - name: Run cargo test --release
         working-directory: rust
         run: cargo test --release
@@ -55,6 +60,14 @@ jobs:
           fi
           if grep -rn "android\.webkit" app/src/main/java/; then
             echo "ERROR: WebView reference found in Kotlin sources"
+            exit 1
+          fi
+          if [ -e app/src/main/assets/index.html ]; then
+            echo "ERROR: Legacy WebView asset app/src/main/assets/index.html found"
+            exit 1
+          fi
+          if [ -e app/src/main/assets/katex ]; then
+            echo "ERROR: Legacy KaTeX asset app/src/main/assets/katex found"
             exit 1
           fi
           echo "Offline & Zero-WebView policy check passed"

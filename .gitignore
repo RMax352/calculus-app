@@ -1,5 +1,4 @@
 rust/target/
-ui/node_modules/
 **/__pycache__/
 *.pyc
 *.apk
