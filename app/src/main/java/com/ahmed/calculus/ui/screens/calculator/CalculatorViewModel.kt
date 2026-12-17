@@ -24,6 +24,7 @@ import kotlinx.coroutines.withContext
 
 data class CalculatorUiState(
     val exprLatex: String = "",
+    val exprSpoken: String = "",
     val exprRaw: String = "",
     val isEmpty: Boolean = true,
     val liveScalar: String = "",
@@ -45,7 +46,12 @@ class CalculatorViewModel(
     private var liveEvalJob: Job? = null
     private var solveJob: Job? = null
 
-    private val _uiState = MutableStateFlow(CalculatorUiState(exprLatex = exprBuffer.toLatex(true)))
+    private val _uiState = MutableStateFlow(
+        CalculatorUiState(
+            exprLatex = exprBuffer.toLatex(true),
+            exprSpoken = exprBuffer.toSpokenText(isPortuguese = true)
+        )
+    )
     val uiState: StateFlow<CalculatorUiState> = _uiState.asStateFlow()
 
     val history = historyRepository.history
@@ -56,7 +62,12 @@ class CalculatorViewModel(
             settings.outputNotation != currentSettings.outputNotation ||
             settings.precision != currentSettings.precision ||
             settings.decimalSeparator != currentSettings.decimalSeparator
+        val languageChanged = settings.language != currentSettings.language
         currentSettings = settings
+        if (languageChanged) {
+            val isPt = settings.language.code.trim().lowercase().startsWith("pt")
+            _uiState.update { it.copy(exprSpoken = exprBuffer.toSpokenText(isPt)) }
+        }
         if (calcSettingsChanged) {
             triggerLiveScalarEval()
         }
@@ -78,8 +89,10 @@ class CalculatorViewModel(
     fun onClear() {
         solveJob?.cancel()
         exprBuffer.clear()
+        val isPt = currentSettings.language.code.trim().lowercase().startsWith("pt")
         _uiState.value = CalculatorUiState(
             exprLatex = exprBuffer.toLatex(showCursor = true),
+            exprSpoken = exprBuffer.toSpokenText(isPt),
             exprRaw = "",
             isEmpty = true,
             liveScalar = "",
@@ -231,9 +244,12 @@ class CalculatorViewModel(
     private fun syncBufferState(clearSympyResult: Boolean, closeHistory: Boolean = false) {
         val raw = exprBuffer.toSympyCmd()
         val latex = exprBuffer.toLatex(showCursor = true)
+        val isPt = currentSettings.language.code.trim().lowercase().startsWith("pt")
+        val spoken = exprBuffer.toSpokenText(isPt)
         _uiState.update { state ->
             state.copy(
                 exprLatex = latex,
+                exprSpoken = spoken,
                 exprRaw = raw,
                 isEmpty = exprBuffer.isEmpty(),
                 sympyResult = if (clearSympyResult) null else state.sympyResult,

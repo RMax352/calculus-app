@@ -27,10 +27,14 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ahmed.calculus.core.i18n.MathSpeechFormatter
+import com.ahmed.calculus.ui.theme.LocalIsPortuguese
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -157,7 +161,8 @@ fun LatexView(
     modifier: Modifier = Modifier,
     textSizeSp: Float = 20f,
     color: Color = LocalContentColor.current,
-    displayMode: Boolean = false
+    displayMode: Boolean = false,
+    spokenDescription: String? = null
 ) {
     if (tex.isBlank()) {
         Spacer(modifier = modifier.height((textSizeSp * 1.2f).dp))
@@ -165,6 +170,9 @@ fun LatexView(
     }
 
     val isReady by JLatexMathInitializer.isReady.collectAsState()
+    val isPortuguese = LocalIsPortuguese.current
+    val resolvedDescription = spokenDescription
+        ?: remember(tex, isPortuguese) { MathSpeechFormatter.fromLatex(tex, isPortuguese) }
     val context = LocalContext.current
     val appContext = context.applicationContext ?: context
     LaunchedEffect(appContext) {
@@ -193,7 +201,7 @@ fun LatexView(
     if (rendered != null) {
         Image(
             bitmap = rendered,
-            contentDescription = tex,
+            contentDescription = resolvedDescription,
             contentScale = ContentScale.Inside,
             modifier = modifier
         )
@@ -201,7 +209,7 @@ fun LatexView(
         val fallback = remember(tex) { LatexBitmapCache.fallbackPlainText(tex) }
         Text(
             text = fallback,
-            modifier = modifier,
+            modifier = modifier.semantics { contentDescription = resolvedDescription },
             color = color,
             fontSize = textSizeSp.sp,
             fontFamily = FontFamily.Monospace,

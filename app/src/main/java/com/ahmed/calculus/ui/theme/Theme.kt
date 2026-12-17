@@ -13,6 +13,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import com.ahmed.calculus.core.i18n.AppStrings
+import com.ahmed.calculus.core.i18n.UiStrings
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -112,7 +115,18 @@ fun CalculusTheme(
         }
     }
 
-    CompositionLocalProvider(LocalCalculusColors provides calculusColors) {
+    val isPortuguese = remember(settings.language) {
+        settings.language.code.trim().lowercase().startsWith("pt")
+    }
+    val uiStrings = remember(settings.language) {
+        AppStrings.forLanguage(settings.language.code)
+    }
+
+    CompositionLocalProvider(
+        LocalCalculusColors provides calculusColors,
+        LocalUiStrings provides uiStrings,
+        LocalIsPortuguese provides isPortuguese
+    ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
             motionScheme = MotionScheme.expressive(),
@@ -121,3 +135,6 @@ fun CalculusTheme(
         )
     }
 }
+
+val LocalUiStrings = staticCompositionLocalOf<UiStrings> { AppStrings.PtBr }
+val LocalIsPortuguese = staticCompositionLocalOf { true }
