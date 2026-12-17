@@ -497,7 +497,7 @@ object RustBridge {
         return buildList {
             for (i in 0 until arr.length()) {
                 val pt = arr.optJSONArray(i) ?: continue
-                add(Point2D(x = pt.optDouble(0, 0.0), y = pt.optDouble(1, 0.0)))
+                add(Point2D(x = pt.optDouble(0, Double.NaN), y = pt.optDouble(1, Double.NaN)))
             }
         }
     }
