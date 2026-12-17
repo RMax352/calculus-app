@@ -468,6 +468,19 @@ def strip_kw(text):
     for kind, words in KW:
         for w in sorted(words, key=len, reverse=True):
             if low.startswith(w.lower()) and (len(s) == len(w) or not s[len(w)].isalpha() or ARABIC.match(w[0]) or w in ('∫', 'd/dx')):
+                rest = s[len(w):].lstrip()
+                if w.lower() in ('diff', 'integral', 'limit') and rest.startswith('('):
+                    depth = 0
+                    end_i = -1
+                    for idx, ch in enumerate(rest):
+                        if ch == '(': depth += 1
+                        elif ch == ')':
+                            depth -= 1
+                            if depth == 0:
+                                end_i = idx
+                                break
+                    if end_i != -1 and rest[end_i + 1:].strip():
+                        continue
                 return kind, re.sub(r'(?i)^of\s+(?=\S)', '', s[len(w):].strip(' :'))
     return None, s
 
@@ -604,7 +617,9 @@ def _partial_route(raw):
     return None
 
 def _temp_conv(v, a, b):
-    v = sp.Rational(v)
+    a = a.upper()
+    b = b.upper()
+    v = sp.Rational(str(v).replace('−', '-'))
     k = {'C': v + sp.Rational(27315, 100), 'K': v, 'F': (v - 32) * 5 / 9 + sp.Rational(27315, 100)}[a]
     r = {'C': k - sp.Rational(27315, 100), 'K': k, 'F': (k - sp.Rational(27315, 100)) * 9 / 5 + 32}[b]
     nm = {'C': '°C', 'F': '°F', 'K': 'K'}
@@ -635,8 +650,8 @@ def smart(text, opts=None):
         return dict(route='diffat', args=(_m2.group(2).strip(), _m2.group(4)))
     _m2 = re.match(r'(?is)^\s*(second|third|2nd|3rd)\s+derivative\s+(?:of\s+)?(.+)$', raw)
     if _m2: raw = 'diff ' + _m2.group(2).strip() + (' second' if _m2.group(1).lower() in ('second', '2nd') else ' third')
-    _m2 = re.match(r'(?is)^\s*(\d+(?:\.\d+)?)\s*(?:°\s*)?([FCK])\s+(?:to|in|->|الى|إلى)\s+°?\s*([FCK])\s*$', raw)
-    if _m2 and _m2.group(2) != _m2.group(3): return _temp_conv(_m2.group(1), _m2.group(2), _m2.group(3))
+    _m2 = re.match(r'(?is)^\s*([-−]?\d+(?:\.\d+)?)\s*(?:°\s*)?([FCK])\s+(?:to|in|->|الى|إلى)\s+°?\s*([FCK])\s*$', raw)
+    if _m2 and _m2.group(2).upper() != _m2.group(3).upper(): return _temp_conv(_m2.group(1), _m2.group(2), _m2.group(3))
     _m2 = re.match(r'(?is)^\s*(\d+)\s*(?:nCr|C)\s*(\d+)\s*$', raw)
     if _m2: return dict(route='comb', args=('C(%s,%s)' % _m2.groups(),))
     _m2 = re.match(r'(?is)^\s*(\d+)\s*(?:nPr|P)\s*(\d+)\s*$', raw)
@@ -789,7 +804,7 @@ def smart(text, opts=None):
         raise InputError("⚠ مصفوفة ناقصة")
     if st.startswith('[['):
         M = A.parse_matrix(st)
-        return dict(route='matrix', args=('det' if M.is_square else 'rref', st, ''), suggest=[dict(l=n_, k='matrix', a=n_, b=st) for n_ in ('det', 'inv', 'rank', 'rref', 'eig', 'transpose', 'lu', 'qr')])
+        return dict(route='matrix', args=('det' if M.is_square else 'rref', st, ''), suggest=[dict(l=n_, k='matrix', a=st, b=n_) for n_ in ('det', 'inv', 'rank', 'rref', 'eig', 'transpose', 'lu', 'qr')])
     st = ODS.canon_deriv(st)
     st = ODS.fixdp(st)
     if '=' in st and (re.search(ODS._DRE + r'|(?<![A-Za-z])d\d?[xyzt]\s*\)?\s*/', st) or re.search(r'(?<![A-Za-z])d\d?\(?([A-Za-z])\)?\s*/\s*\(?d\(?([A-Za-z])\)?(?![A-Za-z0-9(])', st)):

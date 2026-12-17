@@ -1,5 +1,6 @@
 package com.ahmed.calculus
 
+import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.screens.tools.BeamLoad
 import com.ahmed.calculus.ui.screens.tools.BeamLoadKind
 import com.ahmed.calculus.ui.screens.tools.ForceRow
@@ -225,5 +226,73 @@ class ToolsCatalogTest {
         assertEquals("diff", chk.a)
         assertEquals("x^2", chk.b)
         assertEquals("2*x", chk.c)
+    }
+
+    @Test
+    fun all8UnitCategoriesEmitValidConversionPayloadsIncludingInchesAndNegativeTemp() {
+        assertEquals(8, UnitCategory.entries.size)
+        UnitCategory.entries.forEach { cat ->
+            val p = ToolsPayloadBuilder.buildUnits(cat, "10", cat.units.first(), cat.units.last())
+            val expectedKind = if (cat == UnitCategory.TEMP) "smart" else "units"
+            assertEquals("Wrong kind for $cat", expectedKind, p.kind)
+            assertEquals("10 ${cat.units.first()} to ${cat.units.last()}", p.a)
+        }
+
+        val inToCm = ToolsPayloadBuilder.buildUnits(UnitCategory.LENGTH, "10", "in", "cm")
+        assertEquals("units", inToCm.kind)
+        assertEquals("10 in to cm", inToCm.a)
+
+        val cmToIn = ToolsPayloadBuilder.buildUnits(UnitCategory.LENGTH, "10", "cm", "in")
+        assertEquals("units", cmToIn.kind)
+        assertEquals("10 cm to in", cmToIn.a)
+
+        val negTemp = ToolsPayloadBuilder.buildUnits(UnitCategory.TEMP, "-40", "C", "F")
+        assertEquals("smart", negTemp.kind)
+        assertEquals("-40 C to F", negTemp.a)
+
+        val lowerTemp = ToolsPayloadBuilder.buildUnits(UnitCategory.TEMP, "100", "c", "f")
+        assertEquals("smart", lowerTemp.kind)
+        assertEquals("100 c to f", lowerTemp.a)
+    }
+
+    @Test
+    fun sympyResultParsesPendingOverviewFieldsRootsTexAndMatrixSuggestions() {
+        val ovJson = """
+            {
+              "ok": true,
+              "kind": "overview",
+              "result": "x^2 - 4",
+              "latex": "x^{2} - 4",
+              "pending_ov": true,
+              "ov_arg": "x^2 - 4",
+              "ov_n": 7,
+              "sections": []
+            }
+        """.trimIndent()
+        val ovRes = SympyResult.fromJson(ovJson)
+        assertTrue(ovRes.ok)
+        assertTrue(ovRes.pendingOv)
+        assertEquals("x^2 - 4", ovRes.ovArg)
+        assertEquals(7, ovRes.ovN)
+        assertTrue(ovRes.sections.isEmpty())
+
+        val rootsJson = """
+            {
+              "ok": true,
+              "kind": "solve",
+              "result": "x = -2, x = 2",
+              "rootsTex": "\\begin{array}{l}x_{1} = -2 \\\\ x_{2} = 2\\end{array}",
+              "suggest": [
+                {"l": "det", "k": "matrix", "a": "[[1,2],[3,4]]", "b": "det"}
+              ]
+            }
+        """.trimIndent()
+        val rootsRes = SympyResult.fromJson(rootsJson)
+        assertTrue(rootsRes.ok)
+        assertFalse(rootsRes.pendingOv)
+        assertTrue(rootsRes.rootsTex.contains("x_{1}"))
+        assertEquals(1, rootsRes.suggest.size)
+        assertEquals("[[1,2],[3,4]]", rootsRes.suggest[0].a)
+        assertEquals("det", rootsRes.suggest[0].b)
     }
 }
