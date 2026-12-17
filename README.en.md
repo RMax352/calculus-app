@@ -84,7 +84,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full technical design
 3. Open the downloaded `.apk` on your Android device and allow installation from your file manager/browser if prompted.
 
 > [!NOTE]
-> Just like upstream `d/dx`, release APKs are signed with a **debug key** (not a Play Store build). The app declares zero `android.permission.INTERNET` and works 100% offline.
+> Prebuilt releases fall back to **debug signing** when no release keystore is configured (not a Play Store build). To sign a release APK with your own keystore, supply `RELEASE_STORE_FILE`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, and `RELEASE_KEY_PASSWORD` via Gradle properties or environment variables (see below). The app declares zero `android.permission.INTERNET` and works 100% offline.
 
 ---
 
@@ -92,14 +92,30 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full technical design
 
 Requirements: JDK 17, Android SDK (API 35 compile / 34 target / 24 min) + NDK, Rust toolchain (`aarch64-linux-android` + `cargo-ndk`), Gradle 8.7+.
 
+Gradle runs `verifyRustJniLibs` before JNI packaging and fails fast if `app/src/main/jniLibs/<abi>/libcalc_core.so` is missing for any ABI listed in `-Pabis` (default: `arm64-v8a`).
+
 ```bash
-# 1. Build Rust JNI library for arm64-v8a
+# Option A: Build Rust JNI library manually, then assemble Release APK
 cd rust/calc-core
 cargo ndk -t arm64-v8a -o ../../app/src/main/jniLibs build --release --features android
-
-# 2. Build R8-shrunk Android Release APK
 cd ../..
 gradle assembleRelease -Pabis=arm64-v8a
+
+# Option B: Let Gradle invoke cargo-ndk automatically via buildRustCore
+gradle assembleRelease -Pabis=arm64-v8a -PbuildRust=true
+```
+
+### Release Signing (Optional)
+
+If release signing credentials are not provided, `assembleRelease` falls back to `signingConfigs.debug` with a warning. To sign with a release keystore (and fail the build if credentials are missing), pass Gradle properties (`-P...`) or matching environment variables along with `-PrequireReleaseSigning=true`:
+
+```bash
+gradle assembleRelease -Pabis=arm64-v8a \
+  -PrequireReleaseSigning=true \
+  -PRELEASE_STORE_FILE=path/to/release.keystore \
+  -PRELEASE_STORE_PASSWORD=*** \
+  -PRELEASE_KEY_ALIAS=release \
+  -PRELEASE_KEY_PASSWORD=***
 ```
 
 ### Running Tests

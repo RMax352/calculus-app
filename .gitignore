@@ -3,6 +3,8 @@ ui/node_modules/
 **/__pycache__/
 *.pyc
 *.apk
+*.jks
+*.keystore
 local.properties
 .gradle/
 build/
