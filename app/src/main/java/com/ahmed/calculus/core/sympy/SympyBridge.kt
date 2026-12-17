@@ -21,13 +21,17 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 class SympyBridge(
-    private val translatorDeferred: Deferred<Translator>
+    private val translatorDeferred: Deferred<Translator>,
+    appContext: Context? = null
 ) {
-    constructor(translator: Translator) : this(CompletableDeferred(translator))
+    constructor(translator: Translator) : this(CompletableDeferred(translator), null)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val initStarted = AtomicBoolean(false)
     private val readySignal = CompletableDeferred<Unit>()
     private val callMutex = Mutex()
+
+    @Volatile
+    private var appContext: Context? = appContext?.applicationContext ?: appContext
 
     @Volatile
     private var apiModule: PyObject? = null
@@ -39,21 +43,36 @@ class SympyBridge(
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
     fun startAsync(context: Context) {
+        if (appContext == null) {
+            appContext = context.applicationContext ?: context
+        }
+        ensureStarted()
+    }
+
+    fun ensureStarted() {
+        val ctx = appContext ?: return
         if (!initStarted.compareAndSet(false, true)) return
-        val appContext = context.applicationContext
         scope.launch {
             try {
                 if (!Python.isStarted()) {
-                    Python.start(AndroidPlatform(appContext))
+                    Python.start(AndroidPlatform(ctx))
                 }
                 val api = Python.getInstance().getModule("api")
-                api.callAttr("warmup")
+                var appliedMode: String? = null
                 pendingAngleMode?.let { mode ->
                     val payload = JSONObject().put("angle", mode).toString()
                     api.callAttr("run", "settings", payload, "", "", "")
+                    appliedMode = mode
                 }
                 apiModule = api
                 _isReady.value = true
+                val latestMode = pendingAngleMode
+                if (latestMode != null && latestMode != appliedMode) {
+                    callMutex.withLock {
+                        val payload = JSONObject().put("angle", latestMode).toString()
+                        api.callAttr("run", "settings", payload, "", "", "")
+                    }
+                }
                 readySignal.complete(Unit)
             } catch (t: Throwable) {
                 readySignal.completeExceptionally(t)
@@ -71,6 +90,8 @@ class SympyBridge(
         timeoutSeconds: Int = 22
     ): SympyResult = withContext(Dispatchers.IO) {
         try {
+            ensureStarted()
+            translatorDeferred.start()
             readySignal.await()
             val rawJson = callMutex.withLock {
                 val api = apiModule ?: Python.getInstance().getModule("api").also { apiModule = it }
