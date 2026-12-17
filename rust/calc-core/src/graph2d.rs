@@ -279,6 +279,7 @@ fn sample_polar(
     segments
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sample_param(
     expr_x: &CompiledExpr,
     env_x: &mut [f64],

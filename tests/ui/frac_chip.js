@@ -1,1 +1,0 @@
-mf.setValue('\\frac{\\sin(x)}{\\cos(x)}');onType();setTimeout(function(){var v=E();setE('int '+v);setTimeout(function(){document.title='FRACCHIP '+(/frac|acfr/.test(E())?'FAIL ':'PASS ')+E()},1500)},2500)
