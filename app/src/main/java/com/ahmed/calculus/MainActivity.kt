@@ -63,7 +63,6 @@ class MainActivity : ComponentActivity() {
             val settings by runtime.settingsRepository.settings.collectAsState(
                 initial = AppSettings()
             )
-            val translator by runtime.translatorFlow.collectAsState()
 
             LaunchedEffect(settings.keepScreenOn) {
                 if (settings.keepScreenOn) {
@@ -82,7 +81,7 @@ class MainActivity : ComponentActivity() {
                 settingsRepository = runtime.settingsRepository,
                 historyRepository = runtime.historyRepository,
                 sympyBridge = runtime.sympyBridge,
-                translator = translator
+                translatorFlow = runtime.translatorFlow
             )
         }
     }
