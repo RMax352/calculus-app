@@ -48,6 +48,12 @@ enum class GraphEditField {
     EXPR_Y,
     INTEGRAL_A,
     INTEGRAL_B,
+    DOMAIN_T_MIN,
+    DOMAIN_T_MAX,
+    DOMAIN_3D_X_MIN,
+    DOMAIN_3D_X_MAX,
+    DOMAIN_3D_Y_MIN,
+    DOMAIN_3D_Y_MAX,
     BODE_NUM,
     BODE_DEN,
     PHASE_DX,
@@ -110,7 +116,9 @@ data class GraphCurveEntry(
     val integralA: String = "0",
     val integralB: String = "2",
     val tMin: Double = 0.0,
-    val tMax: Double = 2.0 * PI
+    val tMax: Double = 2.0 * PI,
+    val tMinRaw: String = "0",
+    val tMaxRaw: String = "2*pi"
 )
 
 data class GraphUiState(
@@ -129,6 +137,10 @@ data class GraphUiState(
     val eval2dResult: Eval2dResult? = null,
     val eval3dResult: Eval3dResult? = null,
     val controlResult: ControlResult? = null,
+    val domain3dXMin: String = "-3",
+    val domain3dXMax: String = "3",
+    val domain3dYMin: String = "-3",
+    val domain3dYMax: String = "3",
     val yawRad: Float = 0.65f,
     val pitchRad: Float = 0.48f,
     val zoom3d: Float = 1.0f,
@@ -261,25 +273,27 @@ object GraphExprHelper {
                 val body = raw.replace(Regex("^\\s*r\\s*=\\s*", RegexOption.IGNORE_CASE), "")
                 val norm = normalizeForRust(body)
                 if (norm.isEmpty()) return null
+                val (tLo, tHi) = resolveDomainBounds(entry.tMinRaw, entry.tMaxRaw) ?: (entry.tMin to entry.tMax)
                 CurveSpec(
                     id = entry.id,
                     expr = norm,
                     mode = "polar",
-                    tMin = entry.tMin,
-                    tMax = entry.tMax
+                    tMin = tLo,
+                    tMax = tHi
                 )
             }
             GraphMode.PARAM -> {
                 val nx = normalizeForRust(raw)
                 val ny = normalizeForRust(entry.exprYRaw)
                 if (nx.isEmpty() || ny.isEmpty()) return null
+                val (tLo, tHi) = resolveDomainBounds(entry.tMinRaw, entry.tMaxRaw) ?: (entry.tMin to entry.tMax)
                 CurveSpec(
                     id = entry.id,
                     expr = nx,
                     mode = "param",
                     exprY = ny,
-                    tMin = entry.tMin,
-                    tMax = entry.tMax
+                    tMin = tLo,
+                    tMax = tHi
                 )
             }
             GraphMode.THREE_D, GraphMode.BODE -> null
@@ -311,19 +325,171 @@ object GraphExprHelper {
     fun parseBoundScalar(raw: String): Double? {
         val clean = raw.trim()
             .replace('−', '-')
-            .replace("π", Math.PI.toString())
-            .replace("pi", Math.PI.toString(), ignoreCase = true)
-            .replace("e", Math.E.toString(), ignoreCase = true)
-        clean.toDoubleOrNull()?.let { return it }
-        if (clean.contains('/')) {
-            val parts = clean.split('/')
-            if (parts.size == 2) {
-                val n = parts[0].trim().toDoubleOrNull()
-                val d = parts[1].trim().toDoubleOrNull()
-                if (n != null && d != null && d != 0.0) return n / d
+            .replace('×', '*')
+            .replace('·', '*')
+            .replace('÷', '/')
+            .replace(',', '.')
+        if (clean.isEmpty()) return null
+        val parser = BoundScalarParser(clean)
+        val value = parser.parseExpression() ?: return null
+        if (!parser.isAtEnd() || !value.isFinite()) return null
+        return value
+    }
+
+    fun resolveDomainBounds(minRaw: String, maxRaw: String): Pair<Double, Double>? {
+        val lo = parseBoundScalar(minRaw) ?: return null
+        val hi = parseBoundScalar(maxRaw) ?: return null
+        if (!lo.isFinite() || !hi.isFinite() || hi <= lo) return null
+        return lo to hi
+    }
+
+    fun formatBoundDisplay(raw: String, fallback: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return fallback
+        return trimmed
+            .replace("pi", "π", ignoreCase = true)
+            .replace("tau", "τ", ignoreCase = true)
+            .replace("*π", "π")
+            .replace("*τ", "τ")
+    }
+
+    fun normalize3dAxis(value: Double, min: Double, max: Double): Float {
+        val mid = 0.5 * (min + max)
+        val halfSpan = (0.5 * (max - min)).coerceAtLeast(1e-9)
+        return ((value - mid) / halfSpan).toFloat()
+    }
+
+    private class BoundScalarParser(private val s: String) {
+        private var pos = 0
+
+        fun isAtEnd(): Boolean {
+            skipWhitespace()
+            return pos >= s.length
+        }
+
+        private fun skipWhitespace() {
+            while (pos < s.length && s[pos].isWhitespace()) pos++
+        }
+
+        fun parseExpression(): Double? {
+            var left = parseTerm() ?: return null
+            while (true) {
+                skipWhitespace()
+                if (pos >= s.length) break
+                val ch = s[pos]
+                if (ch == '+' || ch == '-') {
+                    pos++
+                    val right = parseTerm() ?: return null
+                    left = if (ch == '+') left + right else left - right
+                } else {
+                    break
+                }
+            }
+            return left
+        }
+
+        private fun parseTerm(): Double? {
+            var left = parseUnary() ?: return null
+            while (true) {
+                skipWhitespace()
+                if (pos >= s.length) break
+                val ch = s[pos]
+                when {
+                    ch == '*' -> {
+                        pos++
+                        val right = parseUnary() ?: return null
+                        left *= right
+                    }
+                    ch == '/' -> {
+                        pos++
+                        val right = parseUnary() ?: return null
+                        if (right == 0.0) return null
+                        left /= right
+                    }
+                    ch == '(' || ch == 'π' || ch == 'τ' || ch.isLetter() -> {
+                        // Implicit multiplication such as 4pi, 4π, 2(pi)
+                        val right = parseUnary() ?: return null
+                        left *= right
+                    }
+                    else -> break
+                }
+            }
+            return left
+        }
+
+        private fun parseUnary(): Double? {
+            skipWhitespace()
+            if (pos >= s.length) return null
+            return when (s[pos]) {
+                '+' -> {
+                    pos++
+                    parseUnary()
+                }
+                '-' -> {
+                    pos++
+                    parseUnary()?.let { -it }
+                }
+                else -> parsePrimary()
             }
         }
-        return null
+
+        private fun parsePrimary(): Double? {
+            skipWhitespace()
+            if (pos >= s.length) return null
+            val ch = s[pos]
+            if (ch == '(') {
+                pos++
+                val inner = parseExpression() ?: return null
+                skipWhitespace()
+                if (pos >= s.length || s[pos] != ')') return null
+                pos++
+                return inner
+            }
+            if (ch == 'π') {
+                pos++
+                return Math.PI
+            }
+            if (ch == 'τ') {
+                pos++
+                return 2.0 * Math.PI
+            }
+            if (ch.isDigit() || ch == '.') {
+                val start = pos
+                var hasDot = false
+                while (pos < s.length && (s[pos].isDigit() || s[pos] == '.')) {
+                    if (s[pos] == '.') {
+                        if (hasDot) return null
+                        hasDot = true
+                    }
+                    pos++
+                }
+                // Optional scientific notation exponent (e.g. 1e-3, 2.5E+2)
+                if (pos < s.length && (s[pos] == 'e' || s[pos] == 'E')) {
+                    val expStart = pos
+                    var scan = pos + 1
+                    if (scan < s.length && (s[scan] == '+' || s[scan] == '-')) scan++
+                    val digitStart = scan
+                    while (scan < s.length && s[scan].isDigit()) scan++
+                    if (scan > digitStart) {
+                        pos = scan
+                    } else {
+                        pos = expStart
+                    }
+                }
+                return s.substring(start, pos).toDoubleOrNull()
+            }
+            if (ch.isLetter()) {
+                val start = pos
+                while (pos < s.length && s[pos].isLetter()) pos++
+                return when (s.substring(start, pos).lowercase()) {
+                    "pi" -> Math.PI
+                    "tau" -> 2.0 * Math.PI
+                    "e" -> Math.E
+                    else -> null
+                }
+            }
+            return null
+        }
     }
 
     fun extractParameters(expressions: List<String>): List<String> {
