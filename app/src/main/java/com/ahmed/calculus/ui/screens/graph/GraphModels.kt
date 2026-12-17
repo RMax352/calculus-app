@@ -308,12 +308,15 @@ object GraphExprHelper {
         )
     }
 
+    private val STANDALONE_PI_REGEX = Regex("(?<![A-Za-z0-9_.])pi(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
+    private val STANDALONE_E_REGEX = Regex("(?<![A-Za-z0-9_.])e(?![A-Za-z0-9_])", RegexOption.IGNORE_CASE)
+
     fun parseBoundScalar(raw: String): Double? {
         val clean = raw.trim()
             .replace('−', '-')
             .replace("π", Math.PI.toString())
-            .replace("pi", Math.PI.toString(), ignoreCase = true)
-            .replace("e", Math.E.toString(), ignoreCase = true)
+            .replace(STANDALONE_PI_REGEX, Math.PI.toString())
+            .replace(STANDALONE_E_REGEX, Math.E.toString())
         clean.toDoubleOrNull()?.let { return it }
         if (clean.contains('/')) {
             val parts = clean.split('/')

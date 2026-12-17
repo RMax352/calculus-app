@@ -8,11 +8,13 @@ import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.history.HistoryItem
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.rust.RustBridge
+import com.ahmed.calculus.core.rust.ScalarEvaluator
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.core.settings.SettingsRepository
 import com.ahmed.calculus.core.sympy.SuggestItem
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -37,7 +39,9 @@ data class CalculatorUiState(
 class CalculatorViewModel(
     private val sympyBridge: SympyBridge,
     private val settingsRepository: SettingsRepository,
-    private val historyRepository: HistoryRepository
+    private val historyRepository: HistoryRepository,
+    private val scalarEvaluator: ScalarEvaluator = ScalarEvaluator(RustBridge::evalScalar),
+    private val evalDispatcher: CoroutineDispatcher = Dispatchers.Default
 ) : ViewModel() {
 
     private val exprBuffer = ExprBuffer()
@@ -76,6 +80,7 @@ class CalculatorViewModel(
     }
 
     fun onClear() {
+        liveEvalJob?.cancel()
         solveJob?.cancel()
         exprBuffer.clear()
         _uiState.value = CalculatorUiState(
@@ -134,8 +139,8 @@ class CalculatorViewModel(
         solveJob = viewModelScope.launch {
             // Immediate Rust evaluation first when scalar-compatible
             val immediateScalar = if (rustExpr != null) {
-                withContext(Dispatchers.Default) {
-                    RustBridge.evalScalar(
+                withContext(evalDispatcher) {
+                    scalarEvaluator.evalScalar(
                         expr = rustExpr,
                         angleMode = settingsSnap.angleMode,
                         notation = settingsSnap.outputNotation,
@@ -254,8 +259,8 @@ class CalculatorViewModel(
         val settingsSnap = currentSettings
         liveEvalJob?.cancel()
         liveEvalJob = viewModelScope.launch {
-            val res = withContext(Dispatchers.Default) {
-                RustBridge.evalScalar(
+            val res = withContext(evalDispatcher) {
+                scalarEvaluator.evalScalar(
                     expr = rustExpr,
                     angleMode = settingsSnap.angleMode,
                     notation = settingsSnap.outputNotation,
@@ -269,7 +274,7 @@ class CalculatorViewModel(
         }
     }
 
-    private fun inferGraphableExpr(cmd: String, res: SympyResult?): String? {
+    internal fun inferGraphableExpr(cmd: String, res: SympyResult?): String? {
         val trimmed = cmd.trim()
         if (trimmed.isEmpty()) return null
         // Extract inner integrand/body if calculus wrapper, or direct expression with x
@@ -280,14 +285,18 @@ class CalculatorViewModel(
             .matchEntire(trimmed)
         if (intMatch != null) return intMatch.groupValues[1].trim()
 
-        if (trimmed.contains("x") && !trimmed.startsWith("lim ", ignoreCase = true) && !trimmed.startsWith("sum ", ignoreCase = true)) {
+        if (STANDALONE_X_REGEX.containsMatchIn(trimmed) && !trimmed.startsWith("lim ", ignoreCase = true) && !trimmed.startsWith("sum ", ignoreCase = true)) {
             return trimmed
         }
         val r = res?.result?.trim().orEmpty()
-        if (r.contains("x") && !r.contains("=") && r.length < 80) {
+        if (STANDALONE_X_REGEX.containsMatchIn(r) && !r.contains("=") && r.length < 80) {
             return r
         }
         return null
+    }
+
+    companion object {
+        private val STANDALONE_X_REGEX = Regex("""\bx\b""")
     }
 
     class Factory(
