@@ -1,0 +1,129 @@
+package com.ahmed.calculus.ui.components
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.unit.dp
+import com.ahmed.calculus.core.expr.MathKeyToken
+import com.ahmed.calculus.core.i18n.UiStrings
+import com.ahmed.calculus.core.settings.AppSettings
+
+data class QuickKeypadToken(
+    val label: String,
+    val token: MathKeyToken
+)
+
+@Composable
+fun MathKeypadDock(
+    editorLatex: String,
+    settings: AppSettings,
+    strings: UiStrings,
+    quickTokens: List<QuickKeypadToken>,
+    onHide: () -> Unit,
+    onInsertToken: (MathKeyToken) -> Unit,
+    onBackspace: () -> Unit,
+    onClear: () -> Unit,
+    onSubmit: () -> Unit,
+    modifier: Modifier = Modifier,
+    isSolving: Boolean = false,
+    showGraphKeys: Boolean = true,
+    showCalculusStrip: Boolean = false,
+    showMoveButtons: Boolean = true
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(top = 6.dp, bottom = 6.dp)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                LatexView(
+                    tex = editorLatex.ifBlank { "\\fgcolor{#FFA451}{\\vert}" },
+                    textSizeSp = 18f,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            FilledTonalIconButton(onClick = onHide) {
+                Icon(Icons.Rounded.Check, contentDescription = strings.close)
+            }
+        }
+
+        if (quickTokens.isNotEmpty() || showMoveButtons) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = 10.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                quickTokens.forEach { quick ->
+                    FilterChip(
+                        selected = false,
+                        onClick = { onInsertToken(quick.token) },
+                        label = { Text(quick.label) }
+                    )
+                }
+                if (showMoveButtons) {
+                    FilterChip(
+                        selected = false,
+                        onClick = { onInsertToken(MathKeyToken.MoveLeft) },
+                        label = { Text("◀") }
+                    )
+                    FilterChip(
+                        selected = false,
+                        onClick = { onInsertToken(MathKeyToken.MoveRight) },
+                        label = { Text("▶") }
+                    )
+                }
+            }
+        }
+
+        MathKeypad(
+            strings = strings,
+            keyShapeStyle = settings.keyShapeStyle,
+            hapticsEnabled = settings.hapticsEnabled,
+            showGraphKeys = showGraphKeys,
+            showCalculusStrip = showCalculusStrip,
+            decimalSeparator = settings.decimalSeparator,
+            isSolving = isSolving,
+            onInsertToken = onInsertToken,
+            onBackspace = onBackspace,
+            onClear = onClear,
+            onSubmit = onSubmit
+        )
+    }
+}

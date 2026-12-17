@@ -84,6 +84,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ahmed.calculus.core.export.SolutionExporter
+import com.ahmed.calculus.core.expr.ConstKind
 import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
@@ -94,7 +95,8 @@ import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.components.LatexView
-import com.ahmed.calculus.ui.components.MathKeypad
+import com.ahmed.calculus.ui.components.MathKeypadDock
+import com.ahmed.calculus.ui.components.QuickKeypadToken
 import com.ahmed.calculus.ui.components.StepsBottomSheet
 import kotlinx.coroutines.launch
 
@@ -485,14 +487,15 @@ fun ToolsScreen(
                 // Dedicated MathKeypad Dock for symbolic/numeric fields
                 val usesInlineKeypad = toolId == ToolId.UNITS || toolId == ToolId.STATS
                 AnimatedVisibility(visible = state.keypadVisible && !usesInlineKeypad) {
-                    ToolMathKeypadDock(
-                        toolId = toolId,
-                        state = state,
+                    val quickTokens = remember(toolId) { toolsQuickTokensFor(toolId) }
+                    MathKeypadDock(
+                        editorLatex = state.activeEditorLatex,
                         settings = settings,
                         strings = strings,
+                        quickTokens = quickTokens,
+                        isSolving = state.isLoading,
                         onHide = vm::hideKeypad,
                         onInsertToken = vm::onInsertToken,
-                        onInsertPrime = vm::onInsertPrime,
                         onBackspace = vm::onBackspace,
                         onClear = vm::onClearEditor,
                         onSubmit = { vm.onKeypadSubmit(sympyBridge, lang) }
@@ -2698,113 +2701,46 @@ private fun RichToolResultCard(
 }
 
 // =============================================================================
-// Shared UI Helpers & Docked MathKeypad
+// Shared UI Helpers & Docked MathKeypad Tokens
 // =============================================================================
 
-@Composable
-private fun ToolMathKeypadDock(
-    toolId: ToolId,
-    state: ToolsUiState,
-    settings: AppSettings,
-    strings: UiStrings,
-    onHide: () -> Unit,
-    onInsertToken: (MathKeyToken) -> Unit,
-    onInsertPrime: () -> Unit,
-    onBackspace: () -> Unit,
-    onClear: () -> Unit,
-    onSubmit: () -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(MaterialTheme.colorScheme.surfaceContainer)
-            .padding(top = 6.dp, bottom = 6.dp)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .horizontalScroll(rememberScrollState())
-            ) {
-                LatexView(
-                    tex = state.activeEditorLatex.ifBlank { "\\fgcolor{#FFA451}{\\vert}" },
-                    textSizeSp = 18f,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Spacer(Modifier.width(6.dp))
-            FilledTonalIconButton(onClick = onHide) {
-                Icon(Icons.Rounded.Check, contentDescription = strings.close)
-            }
-        }
-
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 10.dp, vertical = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            val extraVars = when (toolId) {
-                ToolId.MULTI_INTEGRAL -> listOf("z", "r", "theta", "phi", "rho")
-                ToolId.VECTOR_CALC -> listOf("x", "y", "z")
-                ToolId.ODE_TRANSFORMS -> listOf("s", "w", "n", "z")
-                ToolId.COMPLEX_PHASOR -> listOf("i", "e", "pi")
-                ToolId.MATRIX -> listOf("a", "b", "k")
-                else -> listOf("x", "y", "t")
-            }
-            extraVars.forEach { v ->
-                val label = when (v) {
-                    "theta" -> "θ"
-                    "phi" -> "φ"
-                    "rho" -> "ρ"
-                    "pi" -> "π"
-                    else -> v
-                }
-                FilterChip(
-                    selected = false,
-                    onClick = { onInsertToken(MathKeyToken.Variable(v)) },
-                    label = { Text(label) }
-                )
-            }
-            if (toolId == ToolId.ODE_TRANSFORMS) {
-                FilterChip(selected = false, onClick = onInsertPrime, label = { Text("'") })
-                FilterChip(
-                    selected = false,
-                    onClick = { onInsertToken(MathKeyToken.Operator(OpKind.EQ)) },
-                    label = { Text("=") }
-                )
-                FilterChip(
-                    selected = false,
-                    onClick = { onInsertToken(MathKeyToken.Operator(OpKind.COMMA)) },
-                    label = { Text(",") }
-                )
-            }
-            FilterChip(selected = false, onClick = { onInsertToken(MathKeyToken.MoveLeft) }, label = { Text("◀") })
-            FilterChip(selected = false, onClick = { onInsertToken(MathKeyToken.MoveRight) }, label = { Text("▶") })
-        }
-
-        MathKeypad(
-            keyShapeStyle = settings.keyShapeStyle,
-            hapticsEnabled = settings.hapticsEnabled,
-            showGraphKeys = true,
-            showCalculusStrip = false,
-            decimalSeparator = settings.decimalSeparator,
-            isSolving = state.isLoading,
-            onInsertToken = onInsertToken,
-            onBackspace = onBackspace,
-            onClear = onClear,
-            onSubmit = onSubmit
-        )
-    }
+internal fun toolsQuickTokensFor(toolId: ToolId): List<QuickKeypadToken> = when (toolId) {
+    ToolId.MULTI_INTEGRAL -> listOf(
+        QuickKeypadToken("z", MathKeyToken.Variable("z")),
+        QuickKeypadToken("r", MathKeyToken.Variable("r")),
+        QuickKeypadToken("θ", MathKeyToken.Variable("theta")),
+        QuickKeypadToken("φ", MathKeyToken.Variable("phi")),
+        QuickKeypadToken("ρ", MathKeyToken.Variable("rho"))
+    )
+    ToolId.VECTOR_CALC -> listOf(
+        QuickKeypadToken("x", MathKeyToken.Variable("x")),
+        QuickKeypadToken("y", MathKeyToken.Variable("y")),
+        QuickKeypadToken("z", MathKeyToken.Variable("z"))
+    )
+    ToolId.ODE_TRANSFORMS -> listOf(
+        QuickKeypadToken("s", MathKeyToken.Variable("s")),
+        QuickKeypadToken("w", MathKeyToken.Variable("w")),
+        QuickKeypadToken("n", MathKeyToken.Variable("n")),
+        QuickKeypadToken("z", MathKeyToken.Variable("z")),
+        QuickKeypadToken("'", MathKeyToken.Operator(OpKind.PRIME)),
+        QuickKeypadToken("=", MathKeyToken.Operator(OpKind.EQ)),
+        QuickKeypadToken(",", MathKeyToken.Operator(OpKind.COMMA))
+    )
+    ToolId.COMPLEX_PHASOR -> listOf(
+        QuickKeypadToken("i", MathKeyToken.Variable("i")),
+        QuickKeypadToken("e", MathKeyToken.Constant(ConstKind.E)),
+        QuickKeypadToken("π", MathKeyToken.Constant(ConstKind.PI))
+    )
+    ToolId.MATRIX -> listOf(
+        QuickKeypadToken("a", MathKeyToken.Variable("a")),
+        QuickKeypadToken("b", MathKeyToken.Variable("b")),
+        QuickKeypadToken("k", MathKeyToken.Variable("k"))
+    )
+    else -> listOf(
+        QuickKeypadToken("x", MathKeyToken.Variable("x")),
+        QuickKeypadToken("y", MathKeyToken.Variable("y")),
+        QuickKeypadToken("t", MathKeyToken.Variable("t"))
+    )
 }
 
 @Composable

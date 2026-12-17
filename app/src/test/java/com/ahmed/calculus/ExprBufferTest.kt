@@ -284,4 +284,35 @@ class ExprBufferTest {
         assertTrue(secondOrder.toLatex(showCursor = false).contains("y''"))
         assertNull(secondOrder.toRustExpr())
     }
+
+    @Test
+    fun piEAndRhoTokens_stayDeterministicAcrossLatexRustAndSympy() {
+        val piBuf = ExprBuffer()
+        piBuf.insertToken(MathKeyToken.Constant(ConstKind.PI))
+        assertEquals(listOf(MathNode.Const(ConstKind.PI)), piBuf.root.nodes)
+        assertEquals("\\pi ", piBuf.toLatex(showCursor = false))
+        assertEquals("pi", piBuf.toRustExpr())
+        assertEquals("pi", piBuf.toSympyCmd())
+
+        val eBuf = ExprBuffer()
+        eBuf.insertToken(MathKeyToken.Constant(ConstKind.E))
+        assertEquals(listOf(MathNode.Const(ConstKind.E)), eBuf.root.nodes)
+        assertEquals("e", eBuf.toLatex(showCursor = false))
+        assertEquals("e", eBuf.toRustExpr())
+        assertEquals("e", eBuf.toSympyCmd())
+
+        val rhoBuf = ExprBuffer()
+        rhoBuf.insertToken(MathKeyToken.Variable("rho"))
+        assertEquals(listOf(MathNode.Var("rho")), rhoBuf.root.nodes)
+        assertEquals("\\rho ", rhoBuf.toLatex(showCursor = false))
+        assertEquals("rho", rhoBuf.toRustExpr())
+        assertEquals("rho", rhoBuf.toSympyCmd())
+
+        val parsedRho = ExprBuffer()
+        parsedRho.setExpression("rho^2*sin(phi)")
+        assertEquals(listOf(MathNode.Var("rho")), (parsedRho.root.nodes[0] as MathNode.Pow).base.nodes)
+        assertEquals("{\\rho }^{2}\\times \\sin\\left(\\phi \\right)", parsedRho.toLatex(showCursor = false))
+        assertEquals("rho^2*sin(phi)", parsedRho.toRustExpr())
+        assertEquals("rho^2*sin(phi)", parsedRho.toSympyCmd())
+    }
 }
