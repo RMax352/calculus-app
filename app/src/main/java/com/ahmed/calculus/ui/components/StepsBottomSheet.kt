@@ -210,7 +210,20 @@ fun StepsBottomSheet(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (result.latex.isNotBlank()) {
+                    if (result.rootsTex.isNotBlank()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                        ) {
+                            LatexView(
+                                tex = result.rootsTex,
+                                textSizeSp = 20f,
+                                color = MaterialTheme.colorScheme.primary,
+                                displayMode = true
+                            )
+                        }
+                    } else if (result.latex.isNotBlank()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()

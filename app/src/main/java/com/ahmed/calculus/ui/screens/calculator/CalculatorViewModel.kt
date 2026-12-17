@@ -44,6 +44,7 @@ class CalculatorViewModel(
     private var currentSettings = AppSettings()
     private var liveEvalJob: Job? = null
     private var solveJob: Job? = null
+    private var overviewJob: Job? = null
 
     private val _uiState = MutableStateFlow(CalculatorUiState(exprLatex = exprBuffer.toLatex(true)))
     val uiState: StateFlow<CalculatorUiState> = _uiState.asStateFlow()
@@ -77,6 +78,7 @@ class CalculatorViewModel(
 
     fun onClear() {
         solveJob?.cancel()
+        overviewJob?.cancel()
         exprBuffer.clear()
         _uiState.value = CalculatorUiState(
             exprLatex = exprBuffer.toLatex(showCursor = true),
@@ -131,6 +133,7 @@ class CalculatorViewModel(
         val settingsSnap = currentSettings
 
         solveJob?.cancel()
+        overviewJob?.cancel()
         solveJob = viewModelScope.launch {
             // Immediate Rust evaluation first when scalar-compatible
             val immediateScalar = if (rustExpr != null) {
@@ -178,6 +181,14 @@ class CalculatorViewModel(
                 )
             }
 
+            if (res.ok && !res.error && res.pendingOv) {
+                fetchOverviewSections(
+                    ovArg = res.ovArg.ifBlank { cmd },
+                    ovN = res.ovN,
+                    lang = settingsSnap.language.code
+                )
+            }
+
             if (res.ok && !res.error && displayResult.isNotBlank()) {
                 val commitVal = res.decimal.ifBlank { res.result }
                 launch { sympyBridge.commitAns(commitVal) }
@@ -208,6 +219,7 @@ class CalculatorViewModel(
         if (item.k.isBlank()) return
         val settingsSnap = currentSettings
         solveJob?.cancel()
+        overviewJob?.cancel()
         solveJob = viewModelScope.launch {
             _uiState.update { it.copy(isSolving = true) }
             val res = sympyBridge.run(
@@ -225,10 +237,60 @@ class CalculatorViewModel(
                     graphableExpr = graphExpr
                 )
             }
+            if (res.ok && !res.error && res.pendingOv) {
+                fetchOverviewSections(
+                    ovArg = res.ovArg.ifBlank { item.a.ifBlank { _uiState.value.exprRaw } },
+                    ovN = res.ovN,
+                    lang = settingsSnap.language.code
+                )
+            }
+        }
+    }
+
+    private fun fetchOverviewSections(ovArg: String, ovN: Int, lang: String) {
+        if (ovArg.isBlank()) return
+        overviewJob?.cancel()
+        overviewJob = viewModelScope.launch {
+            val indices = if (ovN > 0) (0 until ovN).map { it.toString() } else listOf("")
+            for (idx in indices) {
+                val secRes = sympyBridge.run(
+                    kind = "ovsec",
+                    a = ovArg,
+                    b = idx,
+                    lang = lang,
+                    timeoutSeconds = 10
+                )
+                if (secRes.ok && !secRes.error && secRes.sections.isNotEmpty()) {
+                    _uiState.update { state ->
+                        val current = state.sympyResult ?: return@update state
+                        val activeArg = current.ovArg.ifBlank { current.input }
+                        if (activeArg.isNotBlank() && activeArg != ovArg) return@update state
+                        val existingTitles = current.sections.map { it.title }.toSet()
+                        val newSections = secRes.sections.filter { it.title !in existingTitles }
+                        if (newSections.isEmpty()) {
+                            state
+                        } else {
+                            state.copy(sympyResult = current.copy(sections = current.sections + newSections))
+                        }
+                    }
+                }
+            }
+            _uiState.update { state ->
+                val current = state.sympyResult ?: return@update state
+                val activeArg = current.ovArg.ifBlank { current.input }
+                if (current.pendingOv && (activeArg.isBlank() || activeArg == ovArg)) {
+                    state.copy(sympyResult = current.copy(pendingOv = false))
+                } else {
+                    state
+                }
+            }
         }
     }
 
     private fun syncBufferState(clearSympyResult: Boolean, closeHistory: Boolean = false) {
+        if (clearSympyResult) {
+            overviewJob?.cancel()
+        }
         val raw = exprBuffer.toSympyCmd()
         val latex = exprBuffer.toLatex(showCursor = true)
         _uiState.update { state ->
