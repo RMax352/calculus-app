@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ahmed.calculus.ui.theme.LocalMathFontScale
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -159,8 +160,9 @@ fun LatexView(
     color: Color = LocalContentColor.current,
     displayMode: Boolean = false
 ) {
+    val scaledTextSizeSp = textSizeSp * LocalMathFontScale.current
     if (tex.isBlank()) {
-        Spacer(modifier = modifier.height((textSizeSp * 1.2f).dp))
+        Spacer(modifier = modifier.height((scaledTextSizeSp * 1.2f).dp))
         return
     }
 
@@ -174,7 +176,7 @@ fun LatexView(
     }
 
     val density = LocalDensity.current
-    val textSizePx = with(density) { textSizeSp.sp.toPx() }
+    val textSizePx = with(density) { scaledTextSizeSp.sp.toPx() }
     val colorArgb = color.toArgb()
 
     val rendered = if (isReady) {
@@ -203,7 +205,7 @@ fun LatexView(
             text = fallback,
             modifier = modifier,
             color = color,
-            fontSize = textSizeSp.sp,
+            fontSize = scaledTextSizeSp.sp,
             fontFamily = FontFamily.Monospace,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis
@@ -224,13 +226,14 @@ fun MixedLatexText(
     mathSizeSp: Float = 15f
 ) {
     if (text.isBlank()) return
+    val scaledTextSizeSp = textSizeSp * LocalMathFontScale.current
     val parts = remember(text) { splitInlineLatex(text) }
     if (parts.size == 1 && !parts[0].second) {
         Text(
             text = parts[0].first,
             modifier = modifier,
             color = color,
-            style = LocalTextStyle.current.copy(fontSize = textSizeSp.sp)
+            style = LocalTextStyle.current.copy(fontSize = scaledTextSizeSp.sp)
         )
         return
     }
@@ -253,7 +256,7 @@ fun MixedLatexText(
                 Text(
                     text = content.trim(),
                     color = color,
-                    style = LocalTextStyle.current.copy(fontSize = textSizeSp.sp)
+                    style = LocalTextStyle.current.copy(fontSize = scaledTextSizeSp.sp)
                 )
             }
         }

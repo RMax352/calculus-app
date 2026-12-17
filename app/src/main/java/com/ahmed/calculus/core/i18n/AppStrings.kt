@@ -99,7 +99,9 @@ data class UiStrings(
     val langPtBr: String,
     val langEn: String,
     val settingsAbout: String,
-    val settingsAboutOffline: String
+    val settingsAboutOffline: String,
+    val settingsDarkEmeraldPaletteNote: String,
+    val pdfExportError: String
 )
 
 object AppStrings {
@@ -202,7 +204,9 @@ object AppStrings {
         langPtBr = "Português (BR)",
         langEn = "English",
         settingsAbout = "Sobre",
-        settingsAboutOffline = "100% Offline — zero permissões de rede, zero telemetria. Motores locais Rust + SymPy."
+        settingsAboutOffline = "100% Offline — zero permissões de rede, zero telemetria. Motores locais Rust + SymPy.",
+        settingsDarkEmeraldPaletteNote = "Esmeralda Escuro usa uma paleta fixa; Cor Dinâmica e Paleta de Cores ficam desativadas.",
+        pdfExportError = "Não foi possível exportar o PDF."
     )
 
     val En = UiStrings(
@@ -304,7 +308,9 @@ object AppStrings {
         langPtBr = "Português (BR)",
         langEn = "English",
         settingsAbout = "About",
-        settingsAboutOffline = "100% Offline — zero network permissions, zero telemetry. Local Rust + SymPy engines."
+        settingsAboutOffline = "100% Offline — zero network permissions, zero telemetry. Local Rust + SymPy engines.",
+        settingsDarkEmeraldPaletteNote = "Dark Emerald uses a fixed palette; Dynamic Color and Seed Palette are disabled.",
+        pdfExportError = "Could not export PDF."
     )
 
     fun forLanguage(langCode: String): UiStrings =
