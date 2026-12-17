@@ -45,6 +45,7 @@ data class ToolsUiState(
     val searchQuery: String = "",
     val isLoading: Boolean = false,
     val result: SympyResult? = null,
+    val resultLang: String? = null,
     val keypadVisible: Boolean = false,
     val activeField: ActiveEditorField? = null,
     val activeEditorLatex: String = "",
@@ -142,16 +143,23 @@ data class ToolsUiState(
     val practiceTopic: String = "diff",
     val practiceLevel: Int = 2,
     val practiceProblemText: String = "",
+    val practiceProblemLang: String? = null,
     val practiceProblemExpr: String = "",
     val practiceActiveTopic: String = "diff",
     val practiceUserAnswer: String = "",
-    val practiceCheckResult: SympyResult? = null
+    val practiceCheckResult: SympyResult? = null,
+    val practiceCheckLang: String? = null
 )
 
 class ToolsViewModel : ViewModel() {
 
+    private data class CachedToolResult(
+        val result: SympyResult,
+        val lang: String
+    )
+
     private val editBuffer = ExprBuffer()
-    private val toolResults = mutableMapOf<ToolId, SympyResult?>()
+    private val toolResults = mutableMapOf<ToolId, CachedToolResult>()
 
     private val _uiState = MutableStateFlow(ToolsUiState())
     val uiState: StateFlow<ToolsUiState> = _uiState.asStateFlow()
@@ -161,10 +169,12 @@ class ToolsViewModel : ViewModel() {
     // -------------------------------------------------------------------------
 
     fun selectTool(tool: ToolId?) {
+        val cached = if (tool != null) toolResults[tool] else null
         _uiState.update {
             it.copy(
                 selectedTool = tool,
-                result = if (tool != null) toolResults[tool] else null,
+                result = cached?.result,
+                resultLang = cached?.lang,
                 keypadVisible = false,
                 activeField = null
             )
@@ -378,8 +388,8 @@ class ToolsViewModel : ViewModel() {
                 result = "$v ${state.unitTo}",
                 latex = "$v\\,\\text{${state.unitTo}}"
             )
-            toolResults[ToolId.UNITS] = res
-            _uiState.update { it.copy(result = res) }
+            toolResults[ToolId.UNITS] = CachedToolResult(res, lang)
+            _uiState.update { it.copy(result = res, resultLang = lang) }
             return
         }
 
@@ -462,12 +472,17 @@ class ToolsViewModel : ViewModel() {
                 d = payload.d,
                 lang = lang
             )
-            toolResults[targetTool] = res
+            toolResults[targetTool] = CachedToolResult(res, lang)
             _uiState.update {
-                it.copy(
-                    isLoading = false,
-                    result = if (it.selectedTool == targetTool) res else it.result
-                )
+                if (it.selectedTool == targetTool) {
+                    it.copy(
+                        isLoading = false,
+                        result = res,
+                        resultLang = lang
+                    )
+                } else {
+                    it.copy(isLoading = false)
+                }
             }
         }
     }
@@ -1034,7 +1049,15 @@ class ToolsViewModel : ViewModel() {
         val state = _uiState.value
         val payload = ToolsPayloadBuilder.buildPracticeGenerate(state.practiceTopic, state.practiceLevel)
         viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, practiceCheckResult = null, keypadVisible = false, activeField = null) }
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    practiceCheckResult = null,
+                    practiceCheckLang = null,
+                    keypadVisible = false,
+                    activeField = null
+                )
+            }
             val res = sympyBridge.run(
                 kind = payload.kind,
                 a = payload.a,
@@ -1044,10 +1067,12 @@ class ToolsViewModel : ViewModel() {
                 it.copy(
                     isLoading = false,
                     practiceProblemText = res.problem,
+                    practiceProblemLang = lang,
                     practiceProblemExpr = res.expr,
                     practiceActiveTopic = res.topic.ifBlank { state.practiceTopic },
                     practiceUserAnswer = "",
-                    practiceCheckResult = null
+                    practiceCheckResult = null,
+                    practiceCheckLang = null
                 )
             }
         }
@@ -1070,7 +1095,13 @@ class ToolsViewModel : ViewModel() {
                 c = payload.c,
                 lang = lang
             )
-            _uiState.update { it.copy(isLoading = false, practiceCheckResult = res) }
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    practiceCheckResult = res,
+                    practiceCheckLang = lang
+                )
+            }
         }
     }
 

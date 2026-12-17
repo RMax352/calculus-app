@@ -455,7 +455,9 @@ fun ToolsScreen(
 
                     if (toolId != ToolId.PRACTICE) {
                         state.result?.let { res ->
-                            val cleanRes = translator.translateSympyResult(res, lang)
+                            val cleanRes = remember(res, state.resultLang, lang) {
+                                resolveLocalizedSympyResult(res, state.resultLang, lang, translator)
+                            }
                             val plotExpr = resolvePlotCandidate(toolId, state, cleanRes)
                             val calcExpr = resolveCalcCandidate(toolId, state, cleanRes)
                             RichToolResultCard(
@@ -2401,10 +2403,20 @@ private fun PracticeSection(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        val localizedPrompt = remember(
+                            state.practiceProblemText,
+                            state.practiceProblemLang,
+                            lang
+                        ) {
+                            resolveLocalizedPracticePrompt(
+                                problemText = state.practiceProblemText,
+                                problemLang = state.practiceProblemLang,
+                                targetLang = lang,
+                                translator = translator
+                            )
+                        }
                         Text(
-                            text = Translator.sanitizeZeroArabic(
-                                translator.translateText(state.practiceProblemText, lang)
-                            ),
+                            text = localizedPrompt,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -2444,7 +2456,9 @@ private fun PracticeSection(
             }
 
             state.practiceCheckResult?.let { chk ->
-                val clean = translator.translateSympyResult(chk, lang)
+                val clean = remember(chk, state.practiceCheckLang, lang) {
+                    resolveLocalizedSympyResult(chk, state.practiceCheckLang, lang, translator)
+                }
                 val isOk = clean.correct
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -2994,3 +3008,30 @@ private fun ClickableLatexField(
         }
     }
 }
+
+internal fun resolveLocalizedSympyResult(
+    result: SympyResult,
+    resultLang: String?,
+    targetLang: String,
+    translator: Translator
+): SympyResult {
+    return if (resultLang == targetLang) {
+        result
+    } else {
+        translator.translateSympyResult(result, targetLang)
+    }
+}
+
+internal fun resolveLocalizedPracticePrompt(
+    problemText: String,
+    problemLang: String?,
+    targetLang: String,
+    translator: Translator
+): String {
+    return if (problemLang == targetLang) {
+        problemText
+    } else {
+        Translator.sanitizeZeroArabic(translator.translateText(problemText, targetLang))
+    }
+}
+
