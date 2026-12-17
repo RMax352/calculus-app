@@ -25,8 +25,6 @@ class ExprBuffer {
         cursor = Cursor(root.id, 0)
     }
 
-    fun snapshotText(): String = toSympyCmd()
-
     // -------------------------------------------------------------------------
     // Token dispatch & insertion
     // -------------------------------------------------------------------------
@@ -659,7 +657,7 @@ class ExprBuffer {
                             "e" -> target.nodes.add(MathNode.Const(ConstKind.E))
                             "oo", "inf" -> target.nodes.add(MathNode.Const(ConstKind.INF))
                             "ans" -> target.nodes.add(MathNode.Const(ConstKind.ANS))
-                            "theta", "phi", "alpha", "beta", "gamma", "omega", "lambda", "mu", "sigma", "tau" ->
+                            "theta", "phi", "rho", "alpha", "beta", "gamma", "omega", "lambda", "mu", "sigma", "tau" ->
                                 target.nodes.add(MathNode.Var(lower))
                             else -> {
                                 if (word.length == 1) {
@@ -757,6 +755,7 @@ class ExprBuffer {
         is MathNode.Var -> when (node.name) {
             "theta" -> "\\theta "
             "phi" -> "\\phi "
+            "rho" -> "\\rho "
             "alpha" -> "\\alpha "
             "beta" -> "\\beta "
             "gamma" -> "\\gamma "

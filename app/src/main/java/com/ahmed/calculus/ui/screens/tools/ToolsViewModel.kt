@@ -1073,22 +1073,4 @@ class ToolsViewModel : ViewModel() {
             _uiState.update { it.copy(isLoading = false, practiceCheckResult = res) }
         }
     }
-
-    companion object {
-        fun parseMultiSpec(specText: String): List<List<String>> {
-            return specText.split(',')
-                .mapNotNull { part ->
-                    val colonIdx = part.indexOf(':')
-                    val dotsIdx = part.indexOf("..")
-                    if (colonIdx > 0 && dotsIdx > colonIdx) {
-                        val v = part.substring(0, colonIdx).trim()
-                        val lo = part.substring(colonIdx + 1, dotsIdx).trim()
-                        val hi = part.substring(dotsIdx + 2).trim()
-                        if (v.isNotEmpty() && lo.isNotEmpty() && hi.isNotEmpty()) {
-                            listOf(v, lo, hi)
-                        } else null
-                    } else null
-                }
-        }
-    }
 }

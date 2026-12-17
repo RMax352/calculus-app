@@ -113,17 +113,6 @@ class SympyBridge(
         }
     }
 
-    fun cancelAll() {
-        if (!Python.isStarted()) return
-        scope.launch {
-            try {
-                val api = apiModule ?: Python.getInstance().getModule("api")
-                api.callAttr("cancel_all")
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
     suspend fun commitAns(resultText: String) {
         if (resultText.isBlank() || !_isReady.value) return
         withContext(Dispatchers.IO) {

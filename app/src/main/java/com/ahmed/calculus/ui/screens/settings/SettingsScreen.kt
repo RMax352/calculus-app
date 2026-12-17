@@ -52,6 +52,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ahmed.calculus.BuildConfig
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.rust.RustBridge
 import com.ahmed.calculus.core.settings.AngleMode
@@ -564,7 +565,7 @@ fun SettingsScreen(
                         )
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "${strings.appName} • v2.0.0-compose-m3e",
+                                text = "${strings.appName} • v${BuildConfig.VERSION_NAME}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = MaterialTheme.colorScheme.onSurface

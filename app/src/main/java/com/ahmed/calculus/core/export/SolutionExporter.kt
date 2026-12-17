@@ -13,6 +13,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
+import com.ahmed.calculus.core.latex.JLatexMathSanitizer
 import com.ahmed.calculus.core.sympy.SympyResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -100,8 +101,9 @@ object SolutionExporter {
             fun drawLatex(tex: String, textSize: Float, colorHex: String, indent: Float = 0f) {
                 val clean = tex.trim()
                 if (clean.isEmpty()) return
+                val prepared = JLatexMathSanitizer.sanitizeForJLatexMath(clean, displayMode = true)
                 val drawable = runCatching {
-                    JLatexMathDrawable.builder("\\displaystyle ${clean.replace("\\color{", "\\fgcolor{")}")
+                    JLatexMathDrawable.builder(prepared)
                         .textSize(textSize)
                         .color(Color.parseColor(colorHex))
                         .padding(4)
@@ -122,7 +124,7 @@ object SolutionExporter {
                     canvas.restore()
                     y += drawH + 8f
                 } else {
-                    drawWrappedText(clean, bodyPaint, indent)
+                    drawWrappedText(JLatexMathSanitizer.fallbackPlainText(clean), bodyPaint, indent)
                 }
             }
 

@@ -114,10 +114,6 @@ class SettingsRepository(
         dataStore.edit { it[Keys.KEEP_SCREEN_ON] = enabled }
     }
 
-    suspend fun resetToDefaults() {
-        dataStore.edit { it.clear() }
-    }
-
     private inline fun <reified T : Enum<T>> enumOrDefault(raw: String?, default: T): T {
         if (raw.isNullOrBlank()) return default
         return runCatching { enumValueOf<T>(raw) }.getOrDefault(default)

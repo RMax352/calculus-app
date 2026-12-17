@@ -448,6 +448,7 @@ fun CalculatorScreen(
 
         // Geometric M3E Keypad
         MathKeypad(
+            strings = strings,
             keyShapeStyle = settings.keyShapeStyle,
             hapticsEnabled = settings.hapticsEnabled,
             showGraphKeys = false,
