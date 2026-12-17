@@ -1,15 +1,42 @@
 # -*- coding: utf-8 -*-
 """نقطة الدخول الوحيدة من التطبيق: api.run(kind, a, b, c, d) -> JSON."""
-import json, math, re, threading, time
+import json, math, re, sys, threading, time
 import sympy as sp
 import engine as E
-import odes as ODS
-import adv as A
-import ctrl as CTL
-import trans as TRN
-import units as U
 import pedagogy
 from engine import x, y, z, t, P, PR, S, same, InputError, norm, SESSION, DEFS
+
+def _odes():
+    import odes
+    return odes
+
+def _adv():
+    import adv
+    return adv
+
+def _ctrl():
+    import ctrl
+    return ctrl
+
+def _trans():
+    import trans
+    return trans
+
+def _units():
+    import units
+    return units
+
+_CTRL_HINT_RE = re.compile(
+    r"(?is)^\s*(?:bode|nyquist|بود|نايكويست|نيكويست|نايكوست|phase\s*portrait|phase\s*plane|phase|مستوى\s*الطور|مستوي\s*الطور|بورتريه\s*الطور)\b"
+)
+_NUMFACTS_HINT_RE = re.compile(
+    r"(?is)^\s*(?:prime|factori[sz]|factor|تحليل|حلل|عوامل|divisors?|factors\s+of|قواسم|القواسم|is\s+\d|isprime|primality|هل\s+\d|\d+\s+(?:is\s+)?(?:prime|اولي|أولي))"
+)
+_ODE_DRE = r'(?:(?<![A-Za-z])|(?<=[xyzt]))d([xyzt])(?![A-Za-z0-9(])'
+_UNIT_HINT_RE = re.compile(r'\d\s*[A-Za-zΩµ]')
+
+def _is_ivp(text):
+    return bool(re.search(r"y'*\s*\(\s*0\s*\)\s*=", text)) and bool(re.search(r"y'|y''|y'''", text))
 
 _CACHE = {}
 _FAILCACHE = {}   # نفس مدخل فشل: نرجّع نفس الرسالة فوراً بدل ما نعيد نفس المحاولة
@@ -615,7 +642,7 @@ def smart(text, opts=None):
     opts = opts or {}
     raw = text.strip()
     raw = re.sub(r'(?i)\s+as\s+([A-Za-z]\s*(?:->|→))', r' \1', raw)
-    if '=' in raw and 'd' in raw: raw = ODS.canon_deriv(raw, partial=False)
+    if '=' in raw and 'd' in raw: raw = _odes().canon_deriv(raw, partial=False)
     _o, _c = raw.count('('), raw.count(')')
     if _o != _c: raise InputError("⚠ الأقواس مش متساوية: %d فتح و %d قفل" % (_o, _c))
     if re.search(r'__|[`"]|\.\s*[A-Za-z_]', raw): raise InputError("فيه رموز مش مسموحة في المدخل (مثل ' \" أو نقطة قبل حرف). اكتب المعادلة بالصيغة العادية.")
@@ -648,9 +675,9 @@ def smart(text, opts=None):
     if re.fullmatch(r'[\d\s.]*\d\s*\.\s*\.+\s*\d[\d\s.]*', raw): raise InputError("⚠ نقطتين ورا بعض")
     if re.fullmatch(r'\s*\d+,\d+\s*[+\-*/^]\s*[\d,]+(?:\s*[+\-*/^]\s*[\d,]+)*\s*', raw) and raw.count(',') == 1:
         raw = raw.replace(',', '.')
-    _ct = CTL.ctrl_parse(raw)
+    _ct = _ctrl().ctrl_parse(raw) if _CTRL_HINT_RE.match(raw) else None
     if _ct: return dict(route='ctrl', args=(_ct[0], _ct[1]))
-    _nf = A.numfacts_parse(raw)
+    _nf = _adv().numfacts_parse(raw) if _NUMFACTS_HINT_RE.match(raw) else None
     if _nf: return dict(route='numfacts', args=(_nf[0], str(_nf[1])))
     _pr = _routine_route(raw) or _partial_route(raw)
     if _pr: return _pr
@@ -788,17 +815,19 @@ def smart(text, opts=None):
             return dict(route='matrix', args=('eval', re.sub(r'(?<!MAT)' + _ML, lambda m_: 'MAT' + m_.group(0), st), ''))
         raise InputError("⚠ مصفوفة ناقصة")
     if st.startswith('[['):
-        M = A.parse_matrix(st)
+        M = _adv().parse_matrix(st)
         return dict(route='matrix', args=('det' if M.is_square else 'rref', st, ''), suggest=[dict(l=n_, k='matrix', a=n_, b=st) for n_ in ('det', 'inv', 'rank', 'rref', 'eig', 'transpose', 'lu', 'qr')])
-    st = ODS.canon_deriv(st)
-    st = ODS.fixdp(st)
-    if '=' in st and (re.search(ODS._DRE + r'|(?<![A-Za-z])d\d?[xyzt]\s*\)?\s*/', st) or re.search(r'(?<![A-Za-z])d\d?\(?([A-Za-z])\)?\s*/\s*\(?d\(?([A-Za-z])\)?(?![A-Za-z0-9(])', st)):
+    if '∂' in st or ('/' in st and 'd' in st):
+        st = _odes().canon_deriv(st)
+    if '=' in st and 'd' in st:
+        st = _odes().fixdp(st)
+    if '=' in st and (re.search(_ODE_DRE + r'|(?<![A-Za-z])d\d?[xyzt]\s*\)?\s*/', st) or re.search(r'(?<![A-Za-z])d\d?\(?([A-Za-z])\)?\s*/\s*\(?d\(?([A-Za-z])\)?(?![A-Za-z0-9(])', st)):
         raw_ = st
-        st = ODS.diffnorm(st)
-        return dict(route='ode_ivp' if TRN.is_ivp(st) else 'ode', args=(raw_,) if TRN.is_ivp(st) else (raw_, ''))
+        st = _odes().diffnorm(st)
+        return dict(route='ode_ivp' if _is_ivp(st) else 'ode', args=(raw_,) if _is_ivp(st) else (raw_, ''))
     if re.search(r"[a-z]'\s*=.*;", st):
         return dict(route='odesys', args=(st,))
-    if TRN.is_ivp(st) or re.search(r"y'|y''|y'''|y\s*\(x\)'", st) and '=' in st and not re.search(r"[a-z]'\s*=.*;", st):
+    if _is_ivp(st) or re.search(r"y'|y''|y'''|y\s*\(x\)'", st) and '=' in st and not re.search(r"[a-z]'\s*=.*;", st):
         return dict(route='ode_ivp', args=(st,))
     if re.search(r"y'|y''|y\s*\(x\)'", st) and '=' in st:
         return dict(route='ode', args=(st, ''))
@@ -809,7 +838,7 @@ def smart(text, opts=None):
         return dict(route='comb', args=(st,))
     if re.match(r'^\s*[0-9A-Fa-f]+\s*\(\s*\d+\s*\)\s*(to|->|الى|إلى)\s*\d+\s*$', st):
         return dict(route='base', args=(st,))
-    if U.looks_like_units(st) and not re.search(r'[xyz]\b', st):
+    if _UNIT_HINT_RE.search(st) and not re.search(r'[xyz]\b', st) and _units().looks_like_units(st):
         return dict(route='units', args=(st,))
     if ';' in st and not re.search(r'[A-Za-z=<>≤≥]', st): raise InputError('⚠ ; من غير معادلات')
     if re.search(r'<=|>=|<|>|≤|≥', st) or '=' in st or ';' in st:
@@ -896,7 +925,7 @@ def calc(text):
             for _e in _f.values(): _tau *= (_e + 1)
             _sec = []
             if len(_f) == 1 and list(_f.values())[0] == 1: _sec.append(dict(title="عدد أولي", value="✓"))
-            else: _sec.append(dict(title="عوامل أولية", latex=A._nf_tex(_f)))
+            else: _sec.append(dict(title="عوامل أولية", latex=_adv()._nf_tex(_f)))
             _sec.append(dict(title="عدد القواسم", value=str(_tau)))
             r['sections'] = _sec
         except Exception:
@@ -1062,7 +1091,7 @@ def preview(text):
                     lt = r'\lim_{' + (sm['args'][3] if len(sm['args']) > 3 else 'x') + r' \to ' + sp.latex(P(sm['args'][1])) + '} ' + lt
                 return dict(ok=True, latex=lt)
             if sm.get('route') in ('ode', 'ode_ivp'):
-                lt = ODS.preview_tex(sm['args'][0])
+                lt = _odes().preview_tex(sm['args'][0])
                 if lt: return dict(ok=True, latex=lt)
         except Exception:
             pass
@@ -1084,8 +1113,8 @@ def preview(text):
                     ls.append(sp.latex(P(p_)))
             return dict(ok=True, latex=r' \;;\; '.join(ls))
         if s.strip().startswith('[['):
-            return dict(ok=True, latex=sp.latex(A.parse_matrix(s)))
-        if U.looks_like_units(s):
+            return dict(ok=True, latex=sp.latex(_adv().parse_matrix(s)))
+        if _UNIT_HINT_RE.search(s) and _units().looks_like_units(s):
             return dict(ok=True, latex=r'\text{' + s.replace('_', ' ') + '}')
         if re.search(r'<=|>=|<|>', s):
             return dict(ok=True, latex=s.replace('<=', r'\le ').replace('>=', r'\ge '))
@@ -1142,7 +1171,8 @@ def _la_route(op, a, b=''):
     def lit(x):
         x = (x or '').strip()
         if 'MAT[' in x or 'MATRIX|' in x: return x
-        return 'MAT' + A.MS(A.parse_matrix(x))
+        _adv_mod = _adv()
+        return 'MAT' + _adv_mod.MS(_adv_mod.parse_matrix(x))
     if op in ('det', 'inv', 'rref', 'rank', 'eig', 'transpose', 'trace', 'lu', 'qr') and not b and 'MAT' not in a:
         return la.run(op, lit(a))
     t = lit(a) + ((',' + lit(b)) if b else '')
@@ -1186,37 +1216,38 @@ def exec_route(route, args, kind_hint=None):
         import pf; return pf.apart_steps(args[0]), 'apart', args[0]
     if route == 'together':
         import pf; return pf.together_steps(args[0]), 'together', args[0]
-    if route == 'factor': return A.factor_expand('factor', args[0]), 'factor', args[0]
-    if route == 'expand': return A.factor_expand('expand', args[0]), 'expand', args[0]
-    if route == 'solve': return A.solve_any(args[0]), 'solve', args[0]
+    if route == 'factor': return _adv().factor_expand('factor', args[0]), 'factor', args[0]
+    if route == 'expand': return _adv().factor_expand('expand', args[0]), 'expand', args[0]
+    if route == 'solve': return _adv().solve_any(args[0]), 'solve', args[0]
     if route == 'taylor':
         n = args[2] if len(args) > 2 else 5
         return E.taylor(args[0], args[1] if len(args) > 1 else '0', n), 'taylor', args[0]
     if route == 'crit': return E.critical(args[0]), 'crit', args[0]
     if route == 'analyze': return E.analyze(args[0]), 'analyze', args[0]
-    if route == 'laplace': return TRN.laplace(args[0]), 'laplace', args[0]
-    if route == 'ilaplace': return TRN.ilaplace(args[0]), 'ilaplace', args[0]
-    if route == 'ztrans': return TRN.ztransform(args[0]), 'ztrans', args[0]
-    if route == 'iztrans': return TRN.ztransform(args[0], True), 'iztrans', args[0]
-    if route == 'ftrans': return TRN.ftransform(args[0]), 'ftrans', args[0]
-    if route == 'iftrans': return TRN.ftransform(args[0], True), 'iftrans', args[0]
-    if route == 'fourier': return A.fourier(args[0]), 'fourier', args[0]
+    if route == 'laplace': return _trans().laplace(args[0]), 'laplace', args[0]
+    if route == 'ilaplace': return _trans().ilaplace(args[0]), 'ilaplace', args[0]
+    if route == 'ztrans': return _trans().ztransform(args[0]), 'ztrans', args[0]
+    if route == 'iztrans': return _trans().ztransform(args[0], True), 'iztrans', args[0]
+    if route == 'ftrans': return _trans().ftransform(args[0]), 'ftrans', args[0]
+    if route == 'iftrans': return _trans().ftransform(args[0], True), 'iftrans', args[0]
+    if route == 'fourier': return _adv().fourier(args[0]), 'fourier', args[0]
     if route == 'matrix': return _la_route(*args), 'matrix', args[1]
-    if route == 'ode_ivp': return ODS.solve_ode(args[0]), 'ode', args[0]
-    if route == 'odesolve': return ODS.solve_ode(args[0]), 'ode', args[0]
-    if route == 'conv': return TRN.convolution(args[0]), 'laplace', args[0]
-    if route == 'ode': return ODS.solve_ode(args[0] + (', ' + args[1] if len(args) > 1 and args[1] else '')), 'ode', args[0]
-    if route == 'odesys': return ODS.solve_system(args[0]), 'odesys', args[0]
-    if route == 'comb': return A.comb(args[0]), 'comb', args[0]
-    if route == 'ctrl': return CTL.run(args[0], args[1]), 'ctrl', args[1]
-    if route == 'numfacts': return A.numfacts(args[0], int(args[1])), 'numfacts', args[1]
-    if route == 'base': return A.base_conv(args[0]), 'base', args[0]
+    if route == 'ode_ivp': return _odes().solve_ode(args[0]), 'ode', args[0]
+    if route == 'odesolve': return _odes().solve_ode(args[0]), 'ode', args[0]
+    if route == 'conv': return _trans().convolution(args[0]), 'laplace', args[0]
+    if route == 'ode': return _odes().solve_ode(args[0] + (', ' + args[1] if len(args) > 1 and args[1] else '')), 'ode', args[0]
+    if route == 'odesys': return _odes().solve_system(args[0]), 'odesys', args[0]
+    if route == 'comb': return _adv().comb(args[0]), 'comb', args[0]
+    if route == 'ctrl': return _ctrl().run(args[0], args[1]), 'ctrl', args[1]
+    if route == 'numfacts': return _adv().numfacts(args[0], int(args[1])), 'numfacts', args[1]
+    if route == 'base': return _adv().base_conv(args[0]), 'base', args[0]
     if route == 'units':
+        _u = _units()
         try:
-            return U.evaluate(args[0]), 'units', args[0]
-        except U.UnitError as e:
+            return _u.evaluate(args[0]), 'units', args[0]
+        except _u.UnitError as e:
             raise InputError(str(e))
-    if route == 'stats': return A.stats(args[0]), 'stats', args[0]
+    if route == 'stats': return _adv().stats(args[0]), 'stats', args[0]
     if route == 'assign': return _assign(args[0]), 'assign', args[0]
     if route == 'calc': return calc(args[0]), 'calc', args[0]
     if route == 'overview': return overview(args[0], True), 'overview', args[0]
@@ -1328,10 +1359,12 @@ def run(kind, a="", b="", c="", d=""):
         out = _run(kind, a, b, c, d)
     except InputError as e:
         out = dict(ok=False, title="خطأ في المدخل", steps=[], result=str(e), check="", error=True)
-    except U.UnitError as e:
-        out = dict(ok=False, title="خطأ في الوحدات", steps=[], result=str(e), check="", error=True)
     except Exception as e:
-        out = dict(ok=False, title="مقدرتش أحل المسألة دي", steps=[], result="جرّب تبسّط المسألة أو راجع الكتابة. (" + type(e).__name__ + ": " + str(e)[:70] + ")", check="", error=True)
+        _umod = sys.modules.get('units')
+        if _umod is not None and isinstance(e, _umod.UnitError):
+            out = dict(ok=False, title="خطأ في الوحدات", steps=[], result=str(e), check="", error=True)
+        else:
+            out = dict(ok=False, title="مقدرتش أحل المسألة دي", steps=[], result="جرّب تبسّط المسألة أو راجع الكتابة. (" + type(e).__name__ + ": " + str(e)[:70] + ")", check="", error=True)
     _m = re.fullmatch(r'\(-(\d+(?:\.\d+)?)\)(?:\^|\*\*)\(1/(\d+)\)', a.replace(' ', '')) if kind == 'smart' else None
     if _m and int(_m.group(2)) % 2 == 1 and out.get('ok'):
         _b, _k = sp.Rational(_m.group(1)), int(_m.group(2))
@@ -1408,18 +1441,18 @@ def _run(kind, a, b, c, d):
         if isinstance(spec, dict):
             coord = spec.get('coord', 'cart')
             if coord != 'cart':
-                r, k, aa = A.multi_coords(a, spec['spec'], coord), 'multi', a
+                r, k, aa = _adv().multi_coords(a, spec['spec'], coord), 'multi', a
             else:
                 r, k, aa = E.multi_integral(a, spec['spec']), 'multi', a
         else:
             r, k, aa = E.multi_integral(a, spec), 'multi', a
-    elif kind == 'swap': r, k, aa = A.swap_order(a, json.loads(b)), 'multi', a
+    elif kind == 'swap': r, k, aa = _adv().swap_order(a, json.loads(b)), 'multi', a
     elif kind == 'plot': r, k, aa = exec_route('plot', (a, b, c, d))
     elif kind == 'plot3d': r, k, aa = plot3d(a, b), 'plot3d', a
     elif kind == 'region': r, k, aa = region(b), 'region', a
     elif kind == 'ovsec': r, k, aa = exec_route('ovsec', (a, b))
     elif kind in ('apart', 'together', 'simplify', 'factor', 'expand', 'solve', 'crit', 'analyze', 'laplace', 'ilaplace', 'ztrans', 'iztrans', 'ftrans', 'iftrans', 'ode', 'odesys', 'comb', 'base', 'units', 'stats'):
-        r, k, aa = exec_route('ode_ivp' if (kind == 'ode' and TRN.is_ivp(a)) else kind, (a, b) if (kind == 'ode' and not TRN.is_ivp(a)) else (a,))
+        r, k, aa = exec_route('ode_ivp' if (kind == 'ode' and _is_ivp(a)) else kind, (a, b) if (kind == 'ode' and not _is_ivp(a)) else (a,))
     elif kind == 'taylor': r, k, aa = exec_route('taylor', (a, b or '0', c or 5))
     elif kind == 'matrix': r, k, aa = exec_route('matrix', (b, a, c))
     elif kind == 'grad': r, k, aa = E.gradient(a, b or 'x,y'), 'grad', a
@@ -1428,18 +1461,18 @@ def _run(kind, a, b, c, d):
     elif kind == 'series': r, k, aa = E.series_sum(a, b or '1', c or 'oo', d or 'n', False), 'series', a
     elif kind == 'product': r, k, aa = E.series_sum(a, b or '1', c or 'oo', d or 'n', True), 'series', a
     elif kind == 'area': r, k, aa = E.area(a, b, c, d), 'area', a
-    elif kind == 'fourier': r, k, aa = A.fourier(a, b or 'pi', c or 3), 'fourier', a
-    elif kind == 'vec': r, k, aa = A.vec(b, a, c or 'x,y,z'), 'vec', a
-    elif kind == 'vecb': r, k, aa = A.vector_basic(b, a, c), 'vecb', a
-    elif kind == 'complex': r, k, aa = A.complex_op(a), 'complex', a
-    elif kind == 'line': r, k, aa = A.line_int(b, a, c, d.split('|')[0], d.split('|')[1], d.split('|')[2]), 'line', a
-    elif kind == 'forces': r, k, aa = A.forces(a), 'forces', a
-    elif kind == 'beam': r, k, aa = A.beam(a), 'beam', a
-    elif kind == 'suvat': r, k, aa = A.suvat(a), 'suvat', a
-    elif kind == 'proj': r, k, aa = A.projectile(a), 'proj', a
-    elif kind == 'equiv': r, k, aa = A.equiv(a, b), 'equiv', a
-    elif kind == 'practice': return finalize(A.practice(a), 'practice', a)
-    elif kind == 'check': return A.check_answer(a, b, c)
+    elif kind == 'fourier': r, k, aa = _adv().fourier(a, b or 'pi', c or 3), 'fourier', a
+    elif kind == 'vec': r, k, aa = _adv().vec(b, a, c or 'x,y,z'), 'vec', a
+    elif kind == 'vecb': r, k, aa = _adv().vector_basic(b, a, c), 'vecb', a
+    elif kind == 'complex': r, k, aa = _adv().complex_op(a), 'complex', a
+    elif kind == 'line': r, k, aa = _adv().line_int(b, a, c, d.split('|')[0], d.split('|')[1], d.split('|')[2]), 'line', a
+    elif kind == 'forces': r, k, aa = _adv().forces(a), 'forces', a
+    elif kind == 'beam': r, k, aa = _adv().beam(a), 'beam', a
+    elif kind == 'suvat': r, k, aa = _adv().suvat(a), 'suvat', a
+    elif kind == 'proj': r, k, aa = _adv().projectile(a), 'proj', a
+    elif kind == 'equiv': r, k, aa = _adv().equiv(a, b), 'equiv', a
+    elif kind == 'practice': return finalize(_adv().practice(a), 'practice', a)
+    elif kind == 'check': return _adv().check_answer(a, b, c)
     else:
         raise InputError("نوع غير معروف")
     return finalize(r, k, aa, b, c, d)
@@ -1522,18 +1555,3 @@ def cancel_all():
             except Exception: pass
     return n + E._kill_compute()
 
-
-def warmup():
-    """تسخين: استيراد وحل مسائل صغيرة وقت الشاشة الأولى عشان أول حساب للمستخدم ما يتأخرش"""
-    keep = SESSION.get('ans'); ang = SESSION.get('angle')
-    try:
-        for k, q in (('smart', 'integral x^2 dx'), ('smart', 'diff x^3'), ('smart', 'x^2-4=0'), ('matrix', 'MAT[[1,2],[3,4]]'), ('smart', "y'+y=0")):
-            try:
-                if k == 'matrix': run_limited('matrix', q, 'inv', '', '', 5)
-                else: run_limited(k, q, '', '', '', 5)
-            except Exception: pass
-    finally:
-        SESSION['ans'] = keep
-        if ang is not None: SESSION['angle'] = ang
-        try: _CACHE.clear()
-        except Exception: pass
