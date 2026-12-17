@@ -9,3 +9,5 @@ members = [
 lto = "thin"
 codegen-units = 4
 opt-level = 3
+strip = "symbols"
+panic = "unwind"
