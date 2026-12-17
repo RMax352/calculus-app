@@ -69,8 +69,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ahmed.calculus.core.export.SolutionExporter
+import com.ahmed.calculus.core.format.NumberFormatter
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.i18n.UiStrings
+import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.core.sympy.SympyStep
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
@@ -89,7 +91,8 @@ fun StepsBottomSheet(
     strings: UiStrings,
     graphableExpr: String?,
     onDismiss: () -> Unit,
-    onPlotInGraph: (String) -> Unit
+    onPlotInGraph: (String) -> Unit,
+    settings: AppSettings = AppSettings()
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
@@ -231,9 +234,10 @@ fun StepsBottomSheet(
                         )
                     }
 
-                    if (result.decimal.isNotBlank()) {
+                    val formattedDecimal = NumberFormatter.formatDecimalString(result.decimal, settings)
+                    if (formattedDecimal.isNotBlank()) {
                         Text(
-                            text = "≈ ${result.decimal}",
+                            text = "≈ $formattedDecimal",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

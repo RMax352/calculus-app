@@ -284,4 +284,27 @@ class ExprBufferTest {
         assertTrue(secondOrder.toLatex(showCursor = false).contains("y''"))
         assertNull(secondOrder.toRustExpr())
     }
+
+    @Test
+    fun ansConstEmitsAnsInToRustExprWhileInfRemainsNull() {
+        val buf = ExprBuffer()
+        buf.insertConst(ConstKind.ANS)
+        buf.insertOperator(OpKind.ADD)
+        buf.insertDigit('5')
+        assertEquals("ans+5", buf.toRustExpr())
+        assertEquals("Ans+5", buf.toSympyCmd())
+
+        val implicitMul = ExprBuffer()
+        implicitMul.insertDigit('2')
+        implicitMul.insertConst(ConstKind.ANS)
+        assertEquals("2ans", implicitMul.toRustExpr())
+
+        val parsed = ExprBuffer()
+        parsed.setExpression("sin(Ans)+1")
+        assertEquals("sin(ans)+1", parsed.toRustExpr())
+
+        val infBuf = ExprBuffer()
+        infBuf.insertConst(ConstKind.INF)
+        assertNull(infBuf.toRustExpr())
+    }
 }

@@ -506,6 +506,7 @@ fun ToolsScreen(
         StepsBottomSheet(
             result = sheetRes,
             strings = strings,
+            settings = settings,
             graphableExpr = stepsSheetPlotExpr,
             onDismiss = { stepsSheetResult = null },
             onPlotInGraph = onPlotInGraph
