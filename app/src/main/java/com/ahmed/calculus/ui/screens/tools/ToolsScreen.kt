@@ -426,8 +426,6 @@ fun ToolsScreen(
                             state = state,
                             strings = strings,
                             isPt = isPt,
-                            translator = translator,
-                            lang = lang,
                             onSelectTopic = vm::selectPracticeTopic,
                             onSelectLevel = vm::selectPracticeLevel,
                             onNewProblem = { vm.generatePracticeProblem(sympyBridge, lang) },
@@ -455,22 +453,21 @@ fun ToolsScreen(
 
                     if (toolId != ToolId.PRACTICE) {
                         state.result?.let { res ->
-                            val cleanRes = translator.translateSympyResult(res, lang)
-                            val plotExpr = resolvePlotCandidate(toolId, state, cleanRes)
-                            val calcExpr = resolveCalcCandidate(toolId, state, cleanRes)
+                            val plotExpr = resolvePlotCandidate(toolId, state, res)
+                            val calcExpr = resolveCalcCandidate(toolId, state, res)
                             RichToolResultCard(
-                                result = cleanRes,
+                                result = res,
                                 strings = strings,
                                 isPt = isPt,
                                 plotCandidate = plotExpr,
                                 calcCandidate = calcExpr,
                                 onOpenSteps = {
-                                    stepsSheetResult = cleanRes
+                                    stepsSheetResult = res
                                     stepsSheetPlotExpr = plotExpr
                                 },
                                 onExportPdf = {
                                     scope.launch {
-                                        SolutionExporter.shareSolutionPdf(context, cleanRes, isPt)
+                                        SolutionExporter.shareSolutionPdf(context, res, isPt)
                                     }
                                 },
                                 onPlotInGraph = onPlotInGraph,
@@ -2331,8 +2328,6 @@ private fun PracticeSection(
     state: ToolsUiState,
     strings: UiStrings,
     isPt: Boolean,
-    translator: Translator,
-    lang: String,
     onSelectTopic: (String) -> Unit,
     onSelectLevel: (Int) -> Unit,
     onNewProblem: () -> Unit,
@@ -2402,9 +2397,7 @@ private fun PracticeSection(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = Translator.sanitizeZeroArabic(
-                                translator.translateText(state.practiceProblemText, lang)
-                            ),
+                            text = state.practiceProblemText,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -2444,8 +2437,7 @@ private fun PracticeSection(
             }
 
             state.practiceCheckResult?.let { chk ->
-                val clean = translator.translateSympyResult(chk, lang)
-                val isOk = clean.correct
+                val isOk = chk.correct
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = if (isOk) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
@@ -2468,13 +2460,13 @@ private fun PracticeSection(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        if (clean.expected.isNotBlank()) {
-                            val expTex = remember(clean.expected) {
+                        if (chk.expected.isNotBlank()) {
+                            val expTex = remember(chk.expected) {
                                 runCatching {
                                     val buf = ExprBuffer()
-                                    buf.setExpression(clean.expected)
+                                    buf.setExpression(chk.expected)
                                     buf.toLatex(showCursor = false)
-                                }.getOrElse { clean.expected }
+                                }.getOrElse { chk.expected }
                             }
                             LatexView(
                                 tex = expTex,

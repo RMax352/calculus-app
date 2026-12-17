@@ -6,7 +6,6 @@ import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.core.sympy.SympySection
 import com.ahmed.calculus.core.sympy.SympyStep
 import com.ahmed.calculus.core.sympy.TextbookData
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.InputStream
@@ -213,180 +212,6 @@ class Translator(jsonString: String) {
         return cleanEn
     }
 
-    fun translateSympyResponse(rawJson: String, lang: String = "pt-BR"): String =
-        translateSympyJson(rawJson, lang)
-
-    fun translateSympyJson(rawJson: String, lang: String = "pt-BR"): String {
-        val obj = JSONObject(rawJson)
-        val pt = isPortuguese(lang)
-
-        fun trField(key: String) {
-            if (obj.has(key) && !obj.isNull(key)) {
-                val raw = obj.opt(key)
-                if (raw is String) {
-                    obj.put(key, translateText(raw, lang))
-                }
-            }
-        }
-
-        trField("title")
-        trField("result")
-        trField("check")
-        trField("err_raw")
-        trField("problem")
-        trField("expected")
-        if (obj.opt("error") is String) {
-            trField("error")
-        }
-
-        // Preserve pure LaTeX fields without word n-gram replacement (strip Arabic only if present).
-        if (obj.has("problemLatex") && !obj.isNull("problemLatex")) {
-            obj.put("problemLatex", sanitizeLatex(obj.optString("problemLatex", "")))
-        }
-        if (obj.has("verificationLatex") && !obj.isNull("verificationLatex")) {
-            obj.put("verificationLatex", sanitizeLatex(obj.optString("verificationLatex", "")))
-        }
-
-        val verPt = sanitizeZeroArabic(obj.optString("verificationPt", ""))
-        val verEn = sanitizeZeroArabic(obj.optString("verificationEn", ""))
-        if (obj.has("verificationPt")) obj.put("verificationPt", verPt)
-        if (obj.has("verificationEn")) obj.put("verificationEn", verEn)
-
-        val chosenVer = if (pt) verPt.ifBlank { verEn } else verEn.ifBlank { verPt }
-        val existingVerText = translateText(obj.optString("verificationText", ""), lang)
-        val trCheckNow = obj.optString("check", "")
-        val finalVerText = chosenVer.ifBlank { existingVerText.ifBlank { trCheckNow } }
-        if (finalVerText.isNotEmpty() || obj.has("verificationText")) {
-            obj.put("verificationText", finalVerText)
-        }
-
-        obj.optJSONArray("steps")?.let { stepsArr ->
-            for (i in 0 until stepsArr.length()) {
-                val item = stepsArr.opt(i)
-                if (item is JSONObject) {
-                    val rawT = item.optString("t", "")
-                    val rawAr = item.optString("ar", "")
-                    val rawEn = item.optString("en", "")
-                    val rawRule = item.optString("rule", "")
-                    val rawWhy = item.optString("why", "")
-                    val rawWhyEn = item.optString("whyEn", "")
-
-                    val trEn = translateText(rawEn, "en")
-                    val trWhyEn = translateText(rawWhyEn, "en")
-                    val trRule = translateRule(
-                        enRule = trEn.ifBlank { rawRule },
-                        arRule = rawAr.ifBlank { rawRule },
-                        lang = lang
-                    )
-                    val trWhy = translateWhy(
-                        whyEn = trWhyEn,
-                        whyAr = rawWhy,
-                        lang = lang
-                    )
-
-                    val rawFormulaLatex = item.optString("formulaLatex", "")
-                    val rawSubLatex = item.optString("substitutionLatex", "")
-                    val rawStepLatex = item.optString("stepLatex", "")
-                    val rawLaymanPt = item.optString("laymanPt", "")
-                    val rawLaymanEn = item.optString("laymanEn", "")
-                    val rawLaymanText = item.optString("laymanText", "")
-
-                    val cleanLaymanPt = sanitizeZeroArabic(rawLaymanPt)
-                    val cleanLaymanEn = sanitizeZeroArabic(rawLaymanEn)
-                    val chosenLayman = if (pt) cleanLaymanPt.ifBlank { cleanLaymanEn } else cleanLaymanEn.ifBlank { cleanLaymanPt }
-                    val finalLaymanText = chosenLayman.ifBlank {
-                        translateText(rawLaymanText, lang).ifBlank { trWhy }
-                    }
-                    val finalWhy = trWhy.ifBlank { finalLaymanText }
-
-                    item.put("t", translateText(rawT, lang))
-                    item.put("ar", translateText(rawAr, lang))
-                    item.put("en", trEn.ifBlank { translateText(rawAr, "en") })
-                    item.put("rule", trRule)
-                    item.put("why", finalWhy)
-                    item.put("whyEn", trWhyEn.ifBlank { cleanLaymanEn })
-                    if (item.has("formulaLatex")) item.put("formulaLatex", sanitizeLatex(rawFormulaLatex))
-                    if (item.has("substitutionLatex")) item.put("substitutionLatex", sanitizeLatex(rawSubLatex))
-                    if (item.has("stepLatex")) item.put("stepLatex", sanitizeLatex(rawStepLatex))
-                    if (item.has("laymanPt")) item.put("laymanPt", cleanLaymanPt)
-                    if (item.has("laymanEn")) item.put("laymanEn", cleanLaymanEn)
-                    if (finalLaymanText.isNotEmpty() || item.has("laymanText")) {
-                        item.put("laymanText", finalLaymanText)
-                    }
-
-                    val howArr = item.optJSONArray("how")
-                    val howEnArr = item.optJSONArray("howEn")
-                    if (!pt && howEnArr != null && howEnArr.length() > 0) {
-                        val cleanEnHow = JSONArray()
-                        for (j in 0 until howEnArr.length()) {
-                            cleanEnHow.put(sanitizeZeroArabic(howEnArr.optString(j, "")))
-                        }
-                        item.put("how", cleanEnHow)
-                        item.put("howEn", cleanEnHow)
-                    } else {
-                        if (howArr != null) {
-                            val trHow = JSONArray()
-                            for (j in 0 until howArr.length()) {
-                                trHow.put(translateText(howArr.optString(j, ""), lang))
-                            }
-                            item.put("how", trHow)
-                        }
-                        if (howEnArr != null) {
-                            val cleanHowEn = JSONArray()
-                            for (j in 0 until howEnArr.length()) {
-                                cleanHowEn.put(sanitizeZeroArabic(howEnArr.optString(j, "")))
-                            }
-                            item.put("howEn", cleanHowEn)
-                        }
-                    }
-
-                    item.optJSONArray("segs")?.let { segsArr ->
-                        for (j in 0 until segsArr.length()) {
-                            val seg = segsArr.optJSONObject(j) ?: continue
-                            val k = seg.optString("k", "t")
-                            val v = seg.optString("v", "")
-                            if (k != "m") {
-                                seg.put("v", translateText(v, lang))
-                            } else if (ARABIC_CHAR_REGEX.containsMatchIn(v)) {
-                                seg.put("v", sanitizeZeroArabic(v))
-                            }
-                        }
-                    }
-                } else if (item is String) {
-                    stepsArr.put(i, translateText(item, lang))
-                }
-            }
-        }
-
-        obj.optJSONArray("sections")?.let { secsArr ->
-            for (i in 0 until secsArr.length()) {
-                val sec = secsArr.optJSONObject(i) ?: continue
-                sec.put("title", translateText(sec.optString("title", ""), lang))
-                sec.put("value", translateText(sec.optString("value", ""), lang))
-            }
-        }
-
-        obj.optJSONObject("textbook")?.let { tb ->
-            tb.put("given", translateText(tb.optString("given", ""), lang))
-            tb.put("required", translateText(tb.optString("required", ""), lang))
-            tb.put("answer", translateText(tb.optString("answer", ""), lang))
-            tb.optJSONArray("solution")?.let { solArr ->
-                for (i in 0 until solArr.length()) {
-                    solArr.put(i, translateText(solArr.optString(i, ""), lang))
-                }
-            }
-        }
-
-        obj.optJSONArray("suggest")?.let { sugArr ->
-            for (i in 0 until sugArr.length()) {
-                val sg = sugArr.optJSONObject(i) ?: continue
-                sg.put("l", translateText(sg.optString("l", ""), lang))
-            }
-        }
-
-        return obj.toString()
-    }
-
     fun translateSympyResult(res: SympyResult, lang: String = "pt-BR"): SympyResult {
         val pt = isPortuguese(lang)
         val translatedSteps = res.steps.map { step ->
@@ -445,7 +270,7 @@ class Translator(jsonString: String) {
             SympySection(
                 title = translateText(sec.title, lang),
                 value = translateText(sec.value, lang),
-                latex = sanitizeZeroArabic(sec.latex)
+                latex = sanitizeLatex(sec.latex)
             )
         }
 
@@ -480,6 +305,8 @@ class Translator(jsonString: String) {
             title = translateText(res.title, lang),
             result = translateText(res.result, lang),
             check = trCheck,
+            latex = sanitizeLatex(res.latex),
+            rootsTex = sanitizeLatex(res.rootsTex),
             errRaw = translateText(res.errRaw, lang),
             errorMessage = translateText(res.errorMessage, lang),
             problem = translateText(res.problem, lang),
