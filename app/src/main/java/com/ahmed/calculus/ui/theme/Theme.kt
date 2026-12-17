@@ -71,35 +71,23 @@ fun CalculusTheme(
     }
 
     val calculusColors = remember(settings.themeMode, useDark) {
-        if (useDark) {
-            CalculusColors(
-                equalContainer = Color(0xFFFFA451),
-                onEqualContainer = Color(0xFF2B1300),
-                equalActiveContainer = Color(0xFFFFB974),
-                sympyReady = Color(0xFF4ADE80),
-                sympyLoading = Color(0xFFFBBF24),
-                subtleBorder = if (settings.themeMode == ThemeMode.TRUE_OLED) {
-                    Color(0xFF222228)
-                } else {
-                    Color(0x26FFFFFF)
-                },
-                isTrueOled = settings.themeMode == ThemeMode.TRUE_OLED
-            )
-        } else {
-            CalculusColors(
-                equalContainer = Color(0xFFB45309),
-                onEqualContainer = Color(0xFFFFFFFF),
-                equalActiveContainer = Color(0xFFD97706),
-                sympyReady = Color(0xFF16A34A),
-                sympyLoading = Color(0xFFD97706),
-                subtleBorder = Color(0x1F000000),
-                isTrueOled = false
-            )
-        }
+        buildCalculusColors(
+            useDark = useDark,
+            isTrueOled = settings.themeMode == ThemeMode.TRUE_OLED
+        )
     }
 
     val typography = remember(settings.fontScale) {
         buildCalculusTypography(settings.fontScale)
+    }
+
+    val designTokens = remember(colorScheme, calculusColors, typography, useDark) {
+        buildCalculusDesignTokens(
+            colorScheme = colorScheme,
+            calculusColors = calculusColors,
+            typography = typography,
+            useDark = useDark
+        )
     }
 
     val view = LocalView.current
@@ -112,7 +100,10 @@ fun CalculusTheme(
         }
     }
 
-    CompositionLocalProvider(LocalCalculusColors provides calculusColors) {
+    CompositionLocalProvider(
+        LocalCalculusColors provides calculusColors,
+        LocalCalculusDesignTokens provides designTokens
+    ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,
             motionScheme = MotionScheme.expressive(),

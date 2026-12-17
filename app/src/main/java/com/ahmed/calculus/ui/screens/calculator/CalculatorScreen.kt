@@ -69,6 +69,7 @@ import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
 import com.ahmed.calculus.ui.components.StepsBottomSheet
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
+import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 
 @Composable
 fun CalculatorScreen(
@@ -87,6 +88,7 @@ fun CalculatorScreen(
     val sympyReady by viewModel.isSympyReady.collectAsState()
     val strings = AppStrings.forLanguage(settings.language.code)
     val calcColors = LocalCalculusColors.current
+    val tokens = LocalCalculusDesignTokens.current
 
     LaunchedEffect(settings) {
         viewModel.onSettingsUpdated(settings)
@@ -241,8 +243,8 @@ fun CalculatorScreen(
                     )
                 },
             shape = RoundedCornerShape(26.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerLow,
-            border = BorderStroke(1.dp, calcColors.subtleBorder)
+            color = tokens.displayWellContainer,
+            border = BorderStroke(1.dp, tokens.subtleBorder)
         ) {
             Column(
                 modifier = Modifier
@@ -337,7 +339,7 @@ fun CalculatorScreen(
                             } else if (sympyRes.result.isNotBlank()) {
                                 Text(
                                     text = "= ${sympyRes.result}",
-                                    style = MaterialTheme.typography.headlineMedium,
+                                    style = tokens.liveScalarReadoutStyle,
                                     color = MaterialTheme.colorScheme.primary,
                                     textAlign = TextAlign.End,
                                     maxLines = 2,
@@ -349,7 +351,7 @@ fun CalculatorScreen(
                             if (approx.isNotBlank() && approx != sympyRes.result) {
                                 Text(
                                     text = "≈ $approx",
-                                    style = MaterialTheme.typography.titleMedium,
+                                    style = tokens.approxScalarReadoutStyle,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.End
                                 )
@@ -358,7 +360,7 @@ fun CalculatorScreen(
                     } else if (uiState.liveScalar.isNotBlank()) {
                         Text(
                             text = "= ${uiState.liveScalar}",
-                            style = MaterialTheme.typography.headlineMedium,
+                            style = tokens.liveScalarReadoutStyle,
                             color = MaterialTheme.colorScheme.primary,
                             textAlign = TextAlign.End,
                             maxLines = 1,

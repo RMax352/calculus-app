@@ -19,16 +19,34 @@ data class CalculusColors(
     val isTrueOled: Boolean
 )
 
-val LocalCalculusColors = staticCompositionLocalOf {
+fun buildCalculusColors(useDark: Boolean, isTrueOled: Boolean): CalculusColors = if (useDark) {
+    CalculusColors(
+        equalContainer = Color(0xFFFFA451),
+        onEqualContainer = Color(0xFF2B1300),
+        equalActiveContainer = Color(0xFFFFB974),
+        sympyReady = Color(0xFF4ADE80),
+        sympyLoading = Color(0xFFFBBF24),
+        subtleBorder = if (isTrueOled) {
+            Color(0xFF222228)
+        } else {
+            Color(0x26FFFFFF)
+        },
+        isTrueOled = isTrueOled
+    )
+} else {
     CalculusColors(
         equalContainer = Color(0xFFB45309),
-        onEqualContainer = Color.White,
+        onEqualContainer = Color(0xFFFFFFFF),
         equalActiveContainer = Color(0xFFD97706),
         sympyReady = Color(0xFF16A34A),
-        sympyLoading = Color(0xFFF59E0B),
+        sympyLoading = Color(0xFFD97706),
         subtleBorder = Color(0x1F000000),
         isTrueOled = false
     )
+}
+
+val LocalCalculusColors = staticCompositionLocalOf {
+    buildCalculusColors(useDark = false, isTrueOled = false)
 }
 
 // -----------------------------------------------------------------------------
@@ -122,7 +140,7 @@ val DarkEmeraldThemeScheme = darkColorScheme(
     surfaceContainer = Color(0xFF003320),
     surfaceContainerHigh = Color(0xFF09422C),
     surfaceContainerHighest = Color(0xFF135038),
-    outline = Color(0xFF6E9481),
+    outline = Color(0xFF8A938C),
     outlineVariant = Color(0xFF1C573E),
     error = Color(0xFFFFB4AB),
     onError = Color(0xFF690005)
@@ -328,7 +346,7 @@ fun seedLightScheme(palette: SeedPalette): ColorScheme = when (palette) {
 }
 
 fun seedDarkScheme(palette: SeedPalette): ColorScheme = when (palette) {
-    SeedPalette.EMERALD -> EmeraldDarkScheme
+    SeedPalette.EMERALD -> DarkEmeraldThemeScheme
     SeedPalette.COBALT -> CobaltDarkScheme
     SeedPalette.VIOLET -> VioletDarkScheme
     SeedPalette.AMBER -> AmberDarkScheme
