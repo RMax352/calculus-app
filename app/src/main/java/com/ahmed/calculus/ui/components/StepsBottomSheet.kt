@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -100,12 +101,20 @@ fun StepsBottomSheet(
     var displayMode by rememberSaveable { mutableStateOf(StepsDisplayMode.DIDACTIC) }
     var copied by remember { mutableStateOf(false) }
     var exportingPdf by remember { mutableStateOf(false) }
+    var exportError by remember { mutableStateOf<String?>(null) }
     val expandedMicroSteps = remember { mutableStateMapOf<Int, Boolean>() }
 
     LaunchedEffect(copied) {
         if (copied) {
             delay(1800)
             copied = false
+        }
+    }
+
+    LaunchedEffect(exportError) {
+        if (exportError != null) {
+            delay(4000)
+            exportError = null
         }
     }
 
@@ -369,8 +378,16 @@ fun StepsBottomSheet(
                         if (!exportingPdf) {
                             scope.launch {
                                 exportingPdf = true
+                                exportError = null
                                 try {
-                                    SolutionExporter.shareSolutionPdf(context, result, isPt)
+                                    val ok = SolutionExporter.shareSolutionPdf(context, result, isPt)
+                                    if (!ok) {
+                                        exportError = if (isPt) {
+                                            "Não foi possível exportar o PDF."
+                                        } else {
+                                            "Could not export PDF."
+                                        }
+                                    }
                                 } finally {
                                     exportingPdf = false
                                 }
@@ -400,6 +417,34 @@ fun StepsBottomSheet(
                         style = MaterialTheme.typography.labelLarge,
                         maxLines = 1
                     )
+                }
+            }
+
+            AnimatedVisibility(visible = exportError != null) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onErrorContainer,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = exportError.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                    }
                 }
             }
 
