@@ -8,8 +8,10 @@ import com.ahmed.calculus.core.rust.ControlRequest
 import com.ahmed.calculus.core.rust.CriticalPoint
 import com.ahmed.calculus.core.rust.Eval2dRequest
 import com.ahmed.calculus.core.rust.Eval3dRequest
-import com.ahmed.calculus.core.rust.RustBridge
+import com.ahmed.calculus.core.rust.GraphEvaluator
+import com.ahmed.calculus.core.rust.RustGraphEvaluator
 import com.ahmed.calculus.core.rust.Trace2dRequest
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -24,7 +26,12 @@ import java.math.BigDecimal
 import kotlin.math.abs
 import kotlin.math.floor
 
-class GraphViewModel : ViewModel() {
+class GraphViewModel(
+    private val evaluator: GraphEvaluator,
+    private val evalDispatcher: CoroutineDispatcher = Dispatchers.Default
+) : ViewModel() {
+
+    constructor() : this(RustGraphEvaluator, Dispatchers.Default)
 
     private var curveSeq = 1
     private val editBuffer = ExprBuffer()
@@ -114,8 +121,8 @@ class GraphViewModel : ViewModel() {
                     yMax = snap.viewport.yMax,
                     samples = if (snap.mode == GraphMode.IMPLICIT) 560 else 360
                 )
-                val res = withContext(Dispatchers.Default) {
-                    RustBridge.eval2d(req)
+                val res = withContext(evalDispatcher) {
+                    evaluator.eval2d(req)
                 }
                 _uiState.update { it.copy(eval2dResult = res, isEvaluating = false) }
             }
@@ -134,8 +141,8 @@ class GraphViewModel : ViewModel() {
                     yMax = 3.0,
                     grid = 32
                 )
-                val res = withContext(Dispatchers.Default) {
-                    RustBridge.eval3d(req)
+                val res = withContext(evalDispatcher) {
+                    evaluator.eval3d(req)
                 }
                 _uiState.update { it.copy(eval3dResult = res, isEvaluating = false) }
             }
@@ -163,8 +170,8 @@ class GraphViewModel : ViewModel() {
                         )
                     }
                 }
-                val res = withContext(Dispatchers.Default) {
-                    RustBridge.evalControl(req)
+                val res = withContext(evalDispatcher) {
+                    evaluator.evalControl(req)
                 }
                 _uiState.update { it.copy(controlResult = res, isEvaluating = false) }
             }
@@ -647,7 +654,7 @@ class GraphViewModel : ViewModel() {
         tableJob?.cancel()
         _uiState.update { it.copy(isTableEvaluating = true) }
         tableJob = viewModelScope.launch {
-            val rows = withContext(Dispatchers.Default) {
+            val rows = withContext(evalDispatcher) {
                 val startBd = BigDecimal.valueOf(startVal)
                 val stepBd = BigDecimal.valueOf(stepVal)
                 List(rowCount) { rowIdx ->
@@ -657,7 +664,7 @@ class GraphViewModel : ViewModel() {
                     for ((_, _, spec) in activeSpecs) {
                         when (modeSnapshot) {
                             GraphMode.TWO_D -> {
-                                val tr = RustBridge.trace2d(
+                                val tr = evaluator.trace2d(
                                     Trace2dRequest(
                                         expr = spec.expr,
                                         mode = "cart",
@@ -679,7 +686,7 @@ class GraphViewModel : ViewModel() {
                                     put("t", pVal)
                                     put("x", pVal)
                                 }
-                                val sc = RustBridge.evalScalarWithParams(
+                                val sc = evaluator.evalScalarWithParams(
                                     expr = spec.expr,
                                     params = evalParams
                                 )
@@ -692,7 +699,7 @@ class GraphViewModel : ViewModel() {
                                 )
                             }
                             GraphMode.PARAM -> {
-                                val tr = RustBridge.trace2d(
+                                val tr = evaluator.trace2d(
                                     Trace2dRequest(
                                         expr = spec.expr,
                                         mode = "param",
@@ -751,8 +758,8 @@ class GraphViewModel : ViewModel() {
 
         traceJob?.cancel()
         traceJob = viewModelScope.launch {
-            val res = withContext(Dispatchers.Default) {
-                RustBridge.trace2d(
+            val res = withContext(evalDispatcher) {
+                evaluator.trace2d(
                     Trace2dRequest(
                         expr = spec.expr,
                         mode = spec.mode,
@@ -881,8 +888,8 @@ class GraphViewModel : ViewModel() {
 
         traceJob?.cancel()
         traceJob = viewModelScope.launch {
-            val res = withContext(Dispatchers.Default) {
-                RustBridge.trace2d(
+            val res = withContext(evalDispatcher) {
+                evaluator.trace2d(
                     Trace2dRequest(
                         expr = spec.expr,
                         mode = spec.mode,

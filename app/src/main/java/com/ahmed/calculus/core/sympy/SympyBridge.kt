@@ -5,7 +5,9 @@ import com.ahmed.calculus.core.i18n.Translator
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
@@ -18,45 +20,141 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.util.concurrent.atomic.AtomicBoolean
 
-class SympyBridge(
-    private val translatorDeferred: Deferred<Translator>
-) {
-    constructor(translator: Translator) : this(CompletableDeferred(translator))
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val initStarted = AtomicBoolean(false)
-    private val readySignal = CompletableDeferred<Unit>()
-    private val callMutex = Mutex()
+interface SympyPythonGateway {
+    fun ensureStarted(context: Context?)
+    fun warmup()
+    fun runLimited(
+        kind: String,
+        a: String,
+        b: String,
+        c: String,
+        d: String,
+        timeoutSeconds: Int
+    ): String
+    fun runSettings(payloadJson: String)
+    fun cancelAll()
+    fun isStarted(): Boolean
+}
 
+class ChaquopySympyGateway : SympyPythonGateway {
     @Volatile
     private var apiModule: PyObject? = null
 
-    @Volatile
+    private fun module(): PyObject =
+        apiModule ?: Python.getInstance().getModule("api").also { apiModule = it }
+
+    override fun ensureStarted(context: Context?) {
+        if (!Python.isStarted()) {
+            val appContext = requireNotNull(context?.applicationContext ?: context) {
+                "Android Context is required to start Chaquopy Python runtime"
+            }
+            Python.start(AndroidPlatform(appContext))
+        }
+        apiModule = Python.getInstance().getModule("api")
+    }
+
+    override fun warmup() {
+        module().callAttr("warmup")
+    }
+
+    override fun runLimited(
+        kind: String,
+        a: String,
+        b: String,
+        c: String,
+        d: String,
+        timeoutSeconds: Int
+    ): String = module().callAttr("run_limited", kind, a, b, c, d, timeoutSeconds).toString()
+
+    override fun runSettings(payloadJson: String) {
+        module().callAttr("run", "settings", payloadJson, "", "", "")
+    }
+
+    override fun cancelAll() {
+        module().callAttr("cancel_all")
+    }
+
+    override fun isStarted(): Boolean = Python.isStarted()
+}
+
+class SympyBridge(
+    private val translatorDeferred: Deferred<Translator>,
+    private val gateway: SympyPythonGateway = ChaquopySympyGateway(),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher)
+) {
+    constructor(translator: Translator) : this(CompletableDeferred(translator))
+
+    private val stateLock = Any()
+    private var initStarted = false
+    private var readySignal = CompletableDeferred<Unit>()
     private var pendingAngleMode: String? = null
+    private val callMutex = Mutex()
 
     private val _isReady = MutableStateFlow(false)
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
-    fun startAsync(context: Context) {
-        if (!initStarted.compareAndSet(false, true)) return
-        val appContext = context.applicationContext
+    private fun currentReadySignal(): CompletableDeferred<Unit> =
+        synchronized(stateLock) { readySignal }
+
+    fun startAsync(context: Context? = null) {
+        val signal: CompletableDeferred<Unit> = synchronized(stateLock) {
+            if (initStarted) return
+            initStarted = true
+            readySignal
+        }
+        val appContext = context?.applicationContext ?: context
         scope.launch {
             try {
-                if (!Python.isStarted()) {
-                    Python.start(AndroidPlatform(appContext))
+                gateway.ensureStarted(appContext)
+                gateway.warmup()
+                while (true) {
+                    val modeToApply: String? = synchronized(stateLock) {
+                        val pending = pendingAngleMode
+                        if (pending == null) {
+                            _isReady.value = true
+                            null
+                        } else {
+                            pending
+                        }
+                    }
+                    if (modeToApply == null) break
+                    val payload = JSONObject().put("angle", modeToApply).toString()
+                    callMutex.withLock {
+                        gateway.runSettings(payload)
+                    }
+                    val done = synchronized(stateLock) {
+                        if (pendingAngleMode == modeToApply) {
+                            pendingAngleMode = null
+                            _isReady.value = true
+                            true
+                        } else {
+                            false
+                        }
+                    }
+                    if (done) break
                 }
-                val api = Python.getInstance().getModule("api")
-                api.callAttr("warmup")
-                pendingAngleMode?.let { mode ->
-                    val payload = JSONObject().put("angle", mode).toString()
-                    api.callAttr("run", "settings", payload, "", "", "")
+                signal.complete(Unit)
+            } catch (ce: CancellationException) {
+                synchronized(stateLock) {
+                    _isReady.value = false
+                    initStarted = false
+                    if (readySignal === signal) {
+                        readySignal = CompletableDeferred()
+                    }
                 }
-                apiModule = api
-                _isReady.value = true
-                readySignal.complete(Unit)
+                signal.completeExceptionally(ce)
+                throw ce
             } catch (t: Throwable) {
-                readySignal.completeExceptionally(t)
+                synchronized(stateLock) {
+                    _isReady.value = false
+                    initStarted = false
+                    if (readySignal === signal) {
+                        readySignal = CompletableDeferred()
+                    }
+                }
+                signal.completeExceptionally(t)
             }
         }
     }
@@ -69,16 +167,17 @@ class SympyBridge(
         d: String = "",
         lang: String = "pt-BR",
         timeoutSeconds: Int = 22
-    ): SympyResult = withContext(Dispatchers.IO) {
+    ): SympyResult = withContext(ioDispatcher) {
         try {
-            readySignal.await()
+            currentReadySignal().await()
             val rawJson = callMutex.withLock {
-                val api = apiModule ?: Python.getInstance().getModule("api").also { apiModule = it }
-                api.callAttr("run_limited", kind, a, b, c, d, timeoutSeconds).toString()
+                gateway.runLimited(kind, a, b, c, d, timeoutSeconds)
             }
             val translator = translatorDeferred.await()
             val translatedJson = translator.translateSympyJson(rawJson, lang)
             SympyResult.fromJson(translatedJson)
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (t: Throwable) {
             val msg = Translator.sanitizeZeroArabic(t.message ?: "Symbolic evaluation failed")
             val isPt = lang.trim().lowercase().startsWith("pt")
@@ -98,27 +197,37 @@ class SympyBridge(
             "grad" -> "grad"
             else -> "rad"
         }
-        pendingAngleMode = normMode
-        if (!_isReady.value) return
-        withContext(Dispatchers.IO) {
+        val shouldApplyNow = synchronized(stateLock) {
+            if (_isReady.value) {
+                pendingAngleMode = null
+                true
+            } else {
+                pendingAngleMode = normMode
+                false
+            }
+        }
+        if (!shouldApplyNow) return
+        withContext(ioDispatcher) {
             try {
-                readySignal.await()
+                currentReadySignal().await()
                 callMutex.withLock {
-                    val api = apiModule ?: Python.getInstance().getModule("api").also { apiModule = it }
                     val payload = JSONObject().put("angle", normMode).toString()
-                    api.callAttr("run", "settings", payload, "", "", "")
+                    gateway.runSettings(payload)
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Throwable) {
             }
         }
     }
 
     fun cancelAll() {
-        if (!Python.isStarted()) return
+        if (!gateway.isStarted()) return
         scope.launch {
             try {
-                val api = apiModule ?: Python.getInstance().getModule("api")
-                api.callAttr("cancel_all")
+                gateway.cancelAll()
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Throwable) {
             }
         }
@@ -126,13 +235,14 @@ class SympyBridge(
 
     suspend fun commitAns(resultText: String) {
         if (resultText.isBlank() || !_isReady.value) return
-        withContext(Dispatchers.IO) {
+        withContext(ioDispatcher) {
             try {
-                readySignal.await()
+                currentReadySignal().await()
                 callMutex.withLock {
-                    val api = apiModule ?: Python.getInstance().getModule("api").also { apiModule = it }
-                    api.callAttr("run_limited", "commit", resultText, "", "", "", 5)
+                    gateway.runLimited("commit", resultText, "", "", "", 5)
                 }
+            } catch (ce: CancellationException) {
+                throw ce
             } catch (_: Throwable) {
             }
         }

@@ -1,0 +1,199 @@
+package com.ahmed.calculus.ui.screens.calculator
+
+import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
+import com.ahmed.calculus.core.expr.MathKeyToken
+import com.ahmed.calculus.core.expr.OpKind
+import com.ahmed.calculus.core.history.HistoryRepository
+import com.ahmed.calculus.core.i18n.Translator
+import com.ahmed.calculus.core.rust.ScalarEvalResult
+import com.ahmed.calculus.core.rust.ScalarEvaluator
+import com.ahmed.calculus.core.settings.AngleMode
+import com.ahmed.calculus.core.settings.AppSettings
+import com.ahmed.calculus.core.settings.SettingsRepository
+import com.ahmed.calculus.core.sympy.SuggestItem
+import com.ahmed.calculus.core.sympy.SympyBridge
+import com.ahmed.calculus.core.sympy.SympyPythonGateway
+import com.ahmed.calculus.core.sympy.SympyResult
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import java.io.File
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class CalculatorViewModelTest {
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private class StubGateway(
+        private val responseJson: String = """{"ok":true,"title":"OK","result":"4","latex":"4","decimal":"4"}"""
+    ) : SympyPythonGateway {
+        val settingsPayloads = mutableListOf<String>()
+        val committed = mutableListOf<String>()
+        override fun ensureStarted(context: Context?) = Unit
+        override fun warmup() = Unit
+        override fun runLimited(
+            kind: String,
+            a: String,
+            b: String,
+            c: String,
+            d: String,
+            timeoutSeconds: Int
+        ): String {
+            if (kind == "commit") committed.add(a)
+            return responseJson
+        }
+        override fun runSettings(payloadJson: String) {
+            settingsPayloads.add(payloadJson)
+        }
+        override fun cancelAll() = Unit
+        override fun isStarted(): Boolean = true
+    }
+
+    private fun createDeps(
+        scope: TestScope,
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        name: String,
+        gateway: StubGateway = StubGateway(),
+        scalarEvaluator: ScalarEvaluator = ScalarEvaluator { _, _, _, _, _ ->
+            ScalarEvalResult(ok = true, value = 4.0, formatted = "4")
+        }
+    ): Triple<CalculatorViewModel, SettingsRepository, HistoryRepository> {
+        val translator = requireNotNull(Translator.fromAssetFileOrNull())
+        val bridge = SympyBridge(
+            translatorDeferred = CompletableDeferred(translator),
+            gateway = gateway,
+            ioDispatcher = dispatcher,
+            scope = scope
+        ).apply { startAsync(null) }
+
+        val settingsRepo = SettingsRepository(
+            PreferenceDataStoreFactory.create(
+                scope = scope.backgroundScope,
+                produceFile = { File(tempFolder.root, "${name}_settings.preferences_pb") }
+            )
+        )
+        val historyRepo = HistoryRepository(
+            PreferenceDataStoreFactory.create(
+                scope = scope.backgroundScope,
+                produceFile = { File(tempFolder.root, "${name}_history.preferences_pb") }
+            )
+        )
+        val vm = CalculatorViewModel(
+            sympyBridge = bridge,
+            settingsRepository = settingsRepo,
+            historyRepository = historyRepo,
+            scalarEvaluator = scalarEvaluator,
+            evalDispatcher = dispatcher
+        )
+        return Triple(vm, settingsRepo, historyRepo)
+    }
+
+    @Test
+    fun onClear_cancelsInFlightLiveEvalJobSoStaleScalarNeverAppears() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        var evalCalls = 0
+        val (vm, _, _) = createDeps(
+            scope = this,
+            dispatcher = dispatcher,
+            name = "clear_live",
+            scalarEvaluator = ScalarEvaluator { _, _, _, _, _ ->
+                evalCalls++
+                ScalarEvalResult(ok = true, value = 42.0, formatted = "42")
+            }
+        )
+        advanceUntilIdle()
+
+        // Enqueues liveEvalJob on dispatcher without running it yet
+        vm.setExpression("2+2", autoSubmit = false)
+        // Immediately clear before liveEvalJob executes
+        vm.onClear()
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.isEmpty)
+        assertEquals("", vm.uiState.value.liveScalar)
+        assertEquals(0, evalCalls)
+    }
+
+    @Test
+    fun inferGraphableExpr_usesWordBoundariesAndRejectsExpAndMax() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val (vm, _, _) = createDeps(this, dispatcher, "graphable")
+
+        assertNull(vm.inferGraphableExpr("exp(2)", null))
+        assertNull(vm.inferGraphableExpr("max(1, 3)", null))
+        assertNull(vm.inferGraphableExpr("lim x->0 sin(x)/x", SympyResult(ok = true, result = "1")))
+        assertNull(vm.inferGraphableExpr("sum n from 1 to 10 of x", null))
+
+        assertEquals("sin(x)", vm.inferGraphableExpr("sin(x)", null))
+        assertEquals("exp(x)", vm.inferGraphableExpr("exp(x)", null))
+        assertEquals("x^3", vm.inferGraphableExpr("d/dx (x^3)", null))
+        assertEquals("sin(x)", vm.inferGraphableExpr("integral from 0 to pi of sin(x) dx", null))
+        assertEquals("2*x", vm.inferGraphableExpr("2+2", SympyResult(ok = true, result = "2*x")))
+        assertNull(vm.inferGraphableExpr("2+2", SympyResult(ok = true, result = "exp(2)")))
+    }
+
+    @Test
+    fun onSubmitAndCycleAngleMode_updateStateHistoryAndSettings() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val gateway = StubGateway(
+            responseJson = """{"ok":true,"title":"Eval","result":"4","latex":"4","decimal":"4"}"""
+        )
+        val (vm, settingsRepo, historyRepo) = createDeps(this, dispatcher, "submit", gateway)
+        advanceUntilIdle()
+
+        vm.onInsertToken(MathKeyToken.Digit('2'))
+        vm.onInsertToken(MathKeyToken.Operator(OpKind.ADD))
+        vm.onInsertToken(MathKeyToken.Digit('2'))
+        vm.onSubmit()
+        advanceUntilIdle()
+        testScheduler.runCurrent()
+
+        assertFalse(vm.uiState.value.isSolving)
+        assertEquals("4", vm.uiState.value.sympyResult?.result)
+        assertTrue(gateway.committed.contains("4"))
+
+        val savedHistory = historyRepo.history.first { it.isNotEmpty() }
+        assertEquals(1, savedHistory.size)
+        assertEquals("4", savedHistory.first().result)
+
+        vm.onSettingsUpdated(AppSettings(angleMode = AngleMode.RAD))
+        vm.cycleAngleMode()
+        advanceUntilIdle()
+
+        assertEquals(AngleMode.GRAD, settingsRepo.settings.first { it.angleMode == AngleMode.GRAD }.angleMode)
+        advanceUntilIdle()
+        assertTrue(gateway.settingsPayloads.any { it.contains("grad") })
+
+        vm.runSuggestion(SuggestItem(l = "Simplify", k = "simplify", a = "x+x"))
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isSolving)
+    }
+}

@@ -1,0 +1,208 @@
+package com.ahmed.calculus.ui.screens.tools
+
+import android.content.Context
+import com.ahmed.calculus.core.i18n.Translator
+import com.ahmed.calculus.core.sympy.SympyBridge
+import com.ahmed.calculus.core.sympy.SympyPythonGateway
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ToolsViewModelTest {
+
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun createBridge(
+        scope: TestScope,
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        responseJson: String,
+        startImmediately: Boolean
+    ): SympyBridge {
+        val translator = requireNotNull(Translator.fromAssetFileOrNull())
+        val gateway = object : SympyPythonGateway {
+            override fun ensureStarted(context: Context?) = Unit
+            override fun warmup() = Unit
+            override fun runLimited(
+                kind: String,
+                a: String,
+                b: String,
+                c: String,
+                d: String,
+                timeoutSeconds: Int
+            ): String = responseJson
+            override fun runSettings(payloadJson: String) = Unit
+            override fun cancelAll() = Unit
+            override fun isStarted(): Boolean = true
+        }
+        return SympyBridge(
+            translatorDeferred = CompletableDeferred(translator),
+            gateway = gateway,
+            ioDispatcher = dispatcher,
+            scope = scope
+        ).also {
+            if (startImmediately) it.startAsync(null)
+        }
+    }
+
+    @Test
+    fun executePayload_cancelsSupersededJobAndPreventsStaleOverwrite() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val vm = ToolsViewModel()
+        vm.selectTool(ToolId.FUNC_ANALYZE)
+
+        val slowBridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"title":"Old","result":"STALE_RESULT"}""",
+            startImmediately = false
+        )
+        val fastBridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"title":"New","result":"FRESH_RESULT"}""",
+            startImmediately = false
+        )
+
+        // Start request 1 (suspends awaiting slowBridge readiness)
+        vm.computeCurrentTool(slowBridge, "en")
+        testScheduler.runCurrent()
+        assertTrue(vm.uiState.value.isLoading)
+
+        // Supersede with request 2 (cancels request 1)
+        vm.computeCurrentTool(fastBridge, "en")
+        testScheduler.runCurrent()
+        assertTrue(vm.uiState.value.isLoading)
+
+        // Even if slowBridge becomes ready first, request 1 was cancelled and must not clear isLoading or set STALE_RESULT
+        slowBridge.startAsync(null)
+        advanceUntilIdle()
+        assertTrue("Older job must not clear isLoading while newer job is active", vm.uiState.value.isLoading)
+        assertEquals(null, vm.uiState.value.result)
+
+        // Now complete request 2
+        fastBridge.startAsync(null)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isLoading)
+        assertEquals("FRESH_RESULT", vm.uiState.value.result?.result)
+    }
+
+    @Test
+    fun practiceGenerateAndCheck_cancelSupersededJobsSafely() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val vm = ToolsViewModel()
+        vm.selectTool(ToolId.PRACTICE)
+
+        val slowGen = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"problem":"Old Problem","expr":"x^2","topic":"diff","practice":true}""",
+            startImmediately = false
+        )
+        val fastGen = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"problem":"New Problem","expr":"x^3","topic":"diff","practice":true}""",
+            startImmediately = false
+        )
+
+        vm.generatePracticeProblem(slowGen, "en")
+        testScheduler.runCurrent()
+        vm.generatePracticeProblem(fastGen, "en")
+        testScheduler.runCurrent()
+
+        slowGen.startAsync(null)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isLoading)
+        assertEquals("", vm.uiState.value.practiceProblemExpr)
+
+        fastGen.startAsync(null)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isLoading)
+        assertEquals("x^3", vm.uiState.value.practiceProblemExpr)
+        assertEquals("New Problem", vm.uiState.value.practiceProblemText)
+
+        // Enter answer and trigger two overlapping checkPracticeAnswer calls
+        vm.openFieldEditor(ActiveEditorField.PracticeAnswer, "3*x^")
+        vm.onInsertToken(com.ahmed.calculus.core.expr.MathKeyToken.Digit('2'))
+
+        val slowCheck = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"correct":false,"result":"WRONG_STALE"}""",
+            startImmediately = false
+        )
+        val fastCheck = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"correct":true,"result":"CORRECT_FRESH"}""",
+            startImmediately = false
+        )
+
+        vm.checkPracticeAnswer(slowCheck, "en")
+        testScheduler.runCurrent()
+        vm.checkPracticeAnswer(fastCheck, "en")
+        testScheduler.runCurrent()
+
+        slowCheck.startAsync(null)
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.isLoading)
+
+        fastCheck.startAsync(null)
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isLoading)
+        assertTrue(vm.uiState.value.practiceCheckResult?.correct == true)
+        assertEquals("CORRECT_FRESH", vm.uiState.value.practiceCheckResult?.result)
+    }
+
+    @Test
+    fun matrixStatsUnitsAndParseMultiSpec_workAndNoArgConstructorPreserved() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        // Verify public no-arg constructor for Compose viewModel() & R8
+        val ctor = ToolsViewModel::class.java.getConstructor()
+        assertNotNull(ctor)
+        val vm = ctor.newInstance()
+
+        vm.resizeMatrix(1, 1)
+        assertEquals(3, vm.uiState.value.matrixRows)
+        assertEquals(3, vm.uiState.value.matrixCols)
+
+        vm.appendStatsDigit("4")
+        vm.appendStatsDigit("2")
+        vm.commitStatsEntry()
+        assertTrue(vm.uiState.value.statsValues.contains("42"))
+
+        // Same-unit temperature shortcut executes synchronously
+        vm.selectTool(ToolId.UNITS)
+        vm.selectUnitCategory(UnitCategory.TEMP)
+        vm.setUnitFrom("C")
+        vm.setUnitTo("C")
+        val dummyBridge = createBridge(this, dispatcher, """{"ok":true}""", startImmediately = true)
+        vm.computeCurrentTool(dummyBridge, "en")
+        assertEquals("10 C", vm.uiState.value.result?.result)
+
+        val parsed = ToolsViewModel.parseMultiSpec("y:0..x, x:0..1")
+        assertEquals(listOf(listOf("y", "0", "x"), listOf("x", "0", "1")), parsed)
+    }
+}
