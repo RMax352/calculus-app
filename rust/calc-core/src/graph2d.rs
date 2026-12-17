@@ -348,28 +348,98 @@ pub fn sample_implicit(
     }
 
     #[inline]
-    fn interp(p1: [f64; 2], p2: [f64; 2], v1: f64, v2: f64) -> [f64; 2] {
+    fn interp_t(v1: f64, v2: f64) -> f64 {
         let denom = v2 - v1;
-        let t = if denom.abs() < 1e-15 {
+        if denom.abs() < 1e-15 {
             0.5
         } else {
             (-v1 / denom).clamp(0.0, 1.0)
-        };
-        [p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])]
+        }
     }
 
-    let mut segments = Vec::new();
-    for j in 0..n {
-        let y0 = y_min + (j as f64) * dy;
-        let y1 = y0 + dy;
-        for i in 0..n {
-            let x0 = x_min + (i as f64) * dx;
-            let x1 = x0 + dx;
+    #[inline]
+    fn pack_edge(kind: u8, col: usize, row: usize) -> u32 {
+        ((kind as u32) << 20) | ((row as u32) << 10) | (col as u32)
+    }
 
-            let v0 = vals[j * stride + i];           // bottom-left (0)
-            let v1 = vals[j * stride + (i + 1)];     // bottom-right (1)
+    struct EdgeNode {
+        pt: [f64; 2],
+        nbrs: [u32; 2],
+        deg: u8,
+    }
+
+    let mut edge_map: HashMap<u32, u32> = HashMap::with_capacity(n * 4);
+    let mut nodes: Vec<EdgeNode> = Vec::with_capacity(n * 4);
+
+    #[allow(clippy::too_many_arguments)]
+    fn get_or_insert_edge(
+        kind: u8,
+        col: usize,
+        row: usize,
+        stride: usize,
+        x_min: f64,
+        y_min: f64,
+        dx: f64,
+        dy: f64,
+        vals: &[f64],
+        edge_map: &mut HashMap<u32, u32>,
+        nodes: &mut Vec<EdgeNode>,
+    ) -> u32 {
+        let key = pack_edge(kind, col, row);
+        if let Some(&id) = edge_map.get(&key) {
+            return id;
+        }
+        let pt = if kind == 0 {
+            // Horizontal edge between (col, row) and (col + 1, row)
+            let v1 = vals[row * stride + col];
+            let v2 = vals[row * stride + (col + 1)];
+            let t = interp_t(v1, v2);
+            [x_min + ((col as f64) + t) * dx, y_min + (row as f64) * dy]
+        } else {
+            // Vertical edge between (col, row) and (col, row + 1)
+            let v1 = vals[row * stride + col];
+            let v2 = vals[(row + 1) * stride + col];
+            let t = interp_t(v1, v2);
+            [x_min + (col as f64) * dx, y_min + ((row as f64) + t) * dy]
+        };
+        let id = nodes.len() as u32;
+        nodes.push(EdgeNode {
+            pt,
+            nbrs: [u32::MAX; 2],
+            deg: 0,
+        });
+        edge_map.insert(key, id);
+        id
+    }
+
+    let mut add_seg = |e_a: (u8, usize, usize), e_b: (u8, usize, usize)| {
+        let id_a = get_or_insert_edge(
+            e_a.0, e_a.1, e_a.2, stride, x_min, y_min, dx, dy, &vals, &mut edge_map, &mut nodes,
+        );
+        let id_b = get_or_insert_edge(
+            e_b.0, e_b.1, e_b.2, stride, x_min, y_min, dx, dy, &vals, &mut edge_map, &mut nodes,
+        );
+        if id_a == id_b {
+            return;
+        }
+        let na = &mut nodes[id_a as usize];
+        if (na.deg as usize) < 2 {
+            na.nbrs[na.deg as usize] = id_b;
+            na.deg += 1;
+        }
+        let nb = &mut nodes[id_b as usize];
+        if (nb.deg as usize) < 2 {
+            nb.nbrs[nb.deg as usize] = id_a;
+            nb.deg += 1;
+        }
+    };
+
+    for j in 0..n {
+        for i in 0..n {
+            let v0 = vals[j * stride + i];             // bottom-left (0)
+            let v1 = vals[j * stride + (i + 1)];       // bottom-right (1)
             let v2 = vals[(j + 1) * stride + (i + 1)]; // top-right (2)
-            let v3 = vals[(j + 1) * stride + i];     // top-left (3)
+            let v3 = vals[(j + 1) * stride + i];       // top-left (3)
 
             if !v0.is_finite() || !v1.is_finite() || !v2.is_finite() || !v3.is_finite() {
                 continue;
@@ -385,49 +455,116 @@ pub fn sample_implicit(
                 continue;
             }
 
-            let p0 = [x0, y0];
-            let p1 = [x1, y0];
-            let p2 = [x1, y1];
-            let p3 = [x0, y1];
-
-            // Edges: 0=bottom(p0-p1), 1=right(p1-p2), 2=top(p2-p3), 3=left(p3-p0)
-            let e0 = || interp(p0, p1, v0, v1);
-            let e1 = || interp(p1, p2, v1, v2);
-            let e2 = || interp(p2, p3, v2, v3);
-            let e3 = || interp(p3, p0, v3, v0);
+            // Canonical grid edges: 0=horizontal (col, row), 1=vertical (col, row)
+            // Cell edges: e0=bottom(0,i,j), e1=right(1,i+1,j), e2=top(0,i,j+1), e3=left(1,i,j)
+            let e0 = (0u8, i, j);
+            let e1 = (1u8, i + 1, j);
+            let e2 = (0u8, i, j + 1);
+            let e3 = (1u8, i, j);
 
             match idx {
-                1 | 14 => segments.push(vec![e3(), e0()]),
-                2 | 13 => segments.push(vec![e0(), e1()]),
-                3 | 12 => segments.push(vec![e3(), e1()]),
-                4 | 11 => segments.push(vec![e1(), e2()]),
+                1 | 14 => add_seg(e3, e0),
+                2 | 13 => add_seg(e0, e1),
+                3 | 12 => add_seg(e3, e1),
+                4 | 11 => add_seg(e1, e2),
                 5 => {
                     let center = 0.25 * (v0 + v1 + v2 + v3);
                     if center > 0.0 {
-                        segments.push(vec![e3(), e2()]);
-                        segments.push(vec![e0(), e1()]);
+                        add_seg(e3, e2);
+                        add_seg(e0, e1);
                     } else {
-                        segments.push(vec![e3(), e0()]);
-                        segments.push(vec![e1(), e2()]);
+                        add_seg(e3, e0);
+                        add_seg(e1, e2);
                     }
                 }
-                6 | 9 => segments.push(vec![e0(), e2()]),
-                7 | 8 => segments.push(vec![e2(), e3()]),
+                6 | 9 => add_seg(e0, e2),
+                7 | 8 => add_seg(e2, e3),
                 10 => {
                     let center = 0.25 * (v0 + v1 + v2 + v3);
                     if center > 0.0 {
-                        segments.push(vec![e0(), e3()]);
-                        segments.push(vec![e2(), e1()]);
+                        add_seg(e0, e3);
+                        add_seg(e2, e1);
                     } else {
-                        segments.push(vec![e0(), e1()]);
-                        segments.push(vec![e2(), e3()]);
+                        add_seg(e0, e1);
+                        add_seg(e2, e3);
                     }
                 }
                 _ => {}
             }
         }
     }
-    segments
+
+    let mut visited = vec![false; nodes.len()];
+    let mut polylines: Vec<Vec<[f64; 2]>> = Vec::new();
+
+    // Pass 1: trace open polylines starting from degree-1 boundary/terminal nodes.
+    for start in 0..nodes.len() {
+        if visited[start] || nodes[start].deg != 1 {
+            continue;
+        }
+        let mut poly = Vec::new();
+        let mut prev = u32::MAX;
+        let mut curr = start as u32;
+        loop {
+            visited[curr as usize] = true;
+            let node = &nodes[curr as usize];
+            poly.push(node.pt);
+            let mut next = u32::MAX;
+            for k in 0..(node.deg as usize) {
+                let cand = node.nbrs[k];
+                if cand != prev && !visited[cand as usize] {
+                    next = cand;
+                    break;
+                }
+            }
+            if next == u32::MAX {
+                break;
+            }
+            prev = curr;
+            curr = next;
+        }
+        if poly.len() >= 2 {
+            polylines.push(poly);
+        }
+    }
+
+    // Pass 2: trace closed contour loops from remaining unvisited degree-2 nodes.
+    for start in 0..nodes.len() {
+        if visited[start] || nodes[start].deg == 0 {
+            continue;
+        }
+        let mut poly = Vec::new();
+        let mut prev = u32::MAX;
+        let mut curr = start as u32;
+        loop {
+            visited[curr as usize] = true;
+            let node = &nodes[curr as usize];
+            poly.push(node.pt);
+            let mut next = u32::MAX;
+            for k in 0..(node.deg as usize) {
+                let cand = node.nbrs[k];
+                if cand != prev && !visited[cand as usize] {
+                    next = cand;
+                    break;
+                }
+            }
+            if next == u32::MAX {
+                break;
+            }
+            prev = curr;
+            curr = next;
+        }
+        let last_node = &nodes[curr as usize];
+        let closes = (0..(last_node.deg as usize)).any(|k| last_node.nbrs[k] == start as u32);
+        if closes && poly.len() >= 3 {
+            poly.push(nodes[start].pt);
+        }
+        if poly.len() >= 2 {
+            polylines.push(poly);
+        }
+    }
+
+    polylines
 }
 
 fn build_integral_poly(
