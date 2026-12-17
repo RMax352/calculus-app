@@ -8,14 +8,22 @@ on:
 
 jobs:
   rust-core:
-    name: Rust Core Tests
+    name: Rust Core Tests & Lint
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - name: Run cargo test --release
+        with:
+          components: clippy
+      - name: Run cargo test --release --workspace
         working-directory: rust
-        run: cargo test --release
+        run: cargo test --release --workspace
+      - name: Run cargo clippy --workspace --all-targets
+        working-directory: rust
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Run cargo clippy for Android JNI feature
+        working-directory: rust
+        run: cargo clippy -p calc-core --features android -- -D warnings
 
   python-engine:
     name: Python 3.10 AST & SymPy Suites

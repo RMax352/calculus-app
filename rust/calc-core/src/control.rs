@@ -83,6 +83,21 @@ fn log_space(w_min: f64, w_max: f64, n: usize) -> Vec<f64> {
         .collect()
 }
 
+const SINGULARITY_EPS_SQR: f64 = 1e-30;
+
+/// Evaluate transfer function H(s) = N(s) / D(s), returning `None` at
+/// denominator singularities where `|D(s)|^2 < 1e-30`.
+/// Callers map `None` to `Complex64::new(f64::NAN, f64::NAN)` so downstream
+/// JSON serialization represents singular points as `null` instead of `(0.0, 0.0)`.
+fn eval_transfer_function(num: &[f64], den: &[f64], s: Complex64) -> Option<Complex64> {
+    let d_val = eval_poly(den, s);
+    if d_val.norm_sqr() < SINGULARITY_EPS_SQR {
+        None
+    } else {
+        Some(eval_poly(num, s) / d_val)
+    }
+}
+
 pub fn eval_bode(num: &[f64], den: &[f64]) -> Result<BodeData, String> {
     if num.is_empty() || den.is_empty() {
         return Err("Numerator and denominator must be non-empty".to_string());
@@ -94,13 +109,8 @@ pub fn eval_bode(num: &[f64], den: &[f64]) -> Result<BodeData, String> {
     let mut prev_phase: Option<f64> = None;
     for &w in &freqs {
         let s = Complex64::new(0.0, w);
-        let n_val = eval_poly(num, s);
-        let d_val = eval_poly(den, s);
-        let h = if d_val.norm_sqr() < 1e-30 {
-            Complex64::new(f64::NAN, f64::NAN)
-        } else {
-            n_val / d_val
-        };
+        let h = eval_transfer_function(num, den, s)
+            .unwrap_or_else(|| Complex64::new(f64::NAN, f64::NAN));
         let mag = h.norm();
         let db = if mag > 1e-15 && mag.is_finite() {
             20.0 * mag.log10()
@@ -141,12 +151,8 @@ pub fn eval_nyquist(num: &[f64], den: &[f64]) -> Result<NyquistData, String> {
 
     for &w in &freqs {
         let s = Complex64::new(0.0, w);
-        let d_val = eval_poly(den, s);
-        let h = if d_val.norm_sqr() < 1e-30 {
-            Complex64::new(0.0, 0.0)
-        } else {
-            eval_poly(num, s) / d_val
-        };
+        let h = eval_transfer_function(num, den, s)
+            .unwrap_or_else(|| Complex64::new(f64::NAN, f64::NAN));
         re.push(h.re);
         im.push(h.im);
         points.push([h.re, h.im]);
@@ -290,5 +296,86 @@ pub fn eval_control(input: EvalControlInput) -> Result<EvalControlOutput, String
             })
         }
         other => Err(format!("Unknown control kind '{}'", other)),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_eval_transfer_function_singularity_detection() {
+        // Pole at s = j (w = 1) for H(s) = 1 / (s^2 + 1)
+        assert!(eval_transfer_function(&[1.0], &[1.0, 0.0, 1.0], Complex64::new(0.0, 1.0)).is_none());
+        // Away from pole: H(2j) = 1 / (-4 + 1) = -1/3
+        let h = eval_transfer_function(&[1.0], &[1.0, 0.0, 1.0], Complex64::new(0.0, 2.0)).unwrap();
+        assert!((h.re + 1.0 / 3.0).abs() < 1e-12 && h.im.abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_bode_and_nyquist_singularity_nan_contract() {
+        // Zero denominator triggers singularity at every frequency
+        let bode = eval_bode(&[1.0], &[0.0]).unwrap();
+        assert_eq!(bode.freq.len(), 200);
+        assert!(bode.mag_db.iter().all(|&db| (db + 300.0).abs() < 1e-12));
+        assert!(bode.phase_deg.iter().all(|ph| ph.is_nan()));
+
+        let nyq = eval_nyquist(&[1.0], &[0.0]).unwrap();
+        assert_eq!(nyq.freq.len(), 240);
+        assert!(nyq.re.iter().all(|v| v.is_nan()));
+        assert!(nyq.im.iter().all(|v| v.is_nan()));
+        assert!(nyq.points.iter().all(|pt| pt[0].is_nan() && pt[1].is_nan()));
+
+        // Verify serde_json serializes singular Nyquist points as [null, null] rather than [0.0, 0.0]
+        let json: serde_json::Value = serde_json::to_value(&nyq).unwrap();
+        let first_pt = json["points"][0].as_array().unwrap();
+        assert!(first_pt[0].is_null() && first_pt[1].is_null());
+    }
+
+    #[test]
+    fn test_bode_first_order_lowpass_and_errors() {
+        let bode = eval_bode(&[1.0], &[1.0, 1.0]).unwrap();
+        // Low frequency (w = 0.01): gain ~ 0 dB, phase ~ 0 deg
+        assert!(bode.mag_db[0].abs() < 0.01);
+        assert!(bode.phase_deg[0].abs() < 1.0);
+        // High frequency (w = 1000): gain ~ -60 dB, phase ~ -90 deg
+        assert!((*bode.mag_db.last().unwrap() + 60.0).abs() < 0.1);
+        assert!((*bode.phase_deg.last().unwrap() + 90.0).abs() < 0.2);
+
+        assert!(eval_bode(&[], &[1.0]).is_err());
+        assert!(eval_nyquist(&[1.0], &[]).is_err());
+    }
+
+    #[test]
+    fn test_rk4_phase_portrait_harmonic_oscillator() {
+        let phase = eval_phase("-y", "x", &HashMap::new(), -2.0, 2.0, -2.0, 2.0).unwrap();
+        assert_eq!(phase.vectors.len(), 144);
+        assert_eq!(phase.trajectories.len(), 36);
+
+        // Harmonic oscillator preserves radius r^2 = x^2 + y^2 along RK4 trajectories
+        for traj in &phase.trajectories {
+            let r0 = (traj[0][0].powi(2) + traj[0][1].powi(2)).sqrt();
+            let r_end = (traj.last().unwrap()[0].powi(2) + traj.last().unwrap()[1].powi(2)).sqrt();
+            assert!((r_end - r0).abs() < 1e-3, "RK4 radius drifted: {} -> {}", r0, r_end);
+        }
+
+        assert!(eval_phase("invalid(", "x", &HashMap::new(), -1.0, 1.0, -1.0, 1.0).is_err());
+    }
+
+    #[test]
+    fn test_eval_control_rejects_unknown_kind() {
+        let err = eval_control(EvalControlInput {
+            kind: "root_locus".to_string(),
+            num: vec![],
+            den: vec![],
+            dx: String::new(),
+            dy: String::new(),
+            x_min: -5.0,
+            x_max: 5.0,
+            y_min: -5.0,
+            y_max: 5.0,
+            params: HashMap::new(),
+        });
+        assert!(err.is_err());
     }
 }
