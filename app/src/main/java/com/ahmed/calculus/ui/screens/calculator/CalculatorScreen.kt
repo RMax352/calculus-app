@@ -69,6 +69,7 @@ import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
 import com.ahmed.calculus.ui.components.StepsBottomSheet
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
+import kotlinx.coroutines.flow.StateFlow
 
 @Composable
 fun CalculatorScreen(
@@ -83,8 +84,6 @@ fun CalculatorScreen(
     onOpenTools: () -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsState()
-    val history by viewModel.history.collectAsState(initial = emptyList())
-    val sympyReady by viewModel.isSympyReady.collectAsState()
     val strings = AppStrings.forLanguage(settings.language.code)
     val calcColors = LocalCalculusColors.current
 
@@ -149,29 +148,11 @@ fun CalculatorScreen(
                 }
 
                 // Subtle SymPy readiness indicator dot (never blocks input)
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .padding(start = 4.dp)
-                        .semantics {
-                            contentDescription = if (sympyReady) strings.sympyReady else strings.sympyLoading
-                        }
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(8.dp)
-                            .clip(CircleShape)
-                            .background(if (sympyReady) calcColors.sympyReady else calcColors.sympyLoading)
-                    )
-                    if (!sympyReady) {
-                        Text(
-                            text = "SymPy",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                SympyReadinessBadge(
+                    isSympyReadyFlow = viewModel.isSympyReady,
+                    readyContentDescription = strings.sympyReady,
+                    loadingContentDescription = strings.sympyLoading
+                )
             }
 
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -284,6 +265,7 @@ fun CalculatorScreen(
                         enter = expandVertically() + fadeIn(),
                         exit = shrinkVertically() + fadeOut()
                     ) {
+                        val history by viewModel.history.collectAsState(initial = emptyList())
                         InlineHistoryPanel(
                             items = history.take(12),
                             emptyText = strings.historyEmpty,
@@ -471,6 +453,39 @@ fun CalculatorScreen(
             onDismiss = { viewModel.setShowStepsSheet(false) },
             onPlotInGraph = onPlotInGraph
         )
+    }
+}
+
+@Composable
+private fun SympyReadinessBadge(
+    isSympyReadyFlow: StateFlow<Boolean>,
+    readyContentDescription: String,
+    loadingContentDescription: String
+) {
+    val sympyReady by isSympyReadyFlow.collectAsState()
+    val calcColors = LocalCalculusColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        modifier = Modifier
+            .padding(start = 4.dp)
+            .semantics {
+                contentDescription = if (sympyReady) readyContentDescription else loadingContentDescription
+            }
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(if (sympyReady) calcColors.sympyReady else calcColors.sympyLoading)
+        )
+        if (!sympyReady) {
+            Text(
+                text = "SymPy",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
     }
 }
 

@@ -15,6 +15,7 @@ import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,6 +77,7 @@ class CalculatorViewModel(
     }
 
     fun onClear() {
+        liveEvalJob?.cancel()
         solveJob?.cancel()
         exprBuffer.clear()
         _uiState.value = CalculatorUiState(
@@ -130,6 +132,7 @@ class CalculatorViewModel(
         val rustExpr = exprBuffer.toRustExpr()
         val settingsSnap = currentSettings
 
+        liveEvalJob?.cancel()
         solveJob?.cancel()
         solveJob = viewModelScope.launch {
             // Immediate Rust evaluation first when scalar-compatible
@@ -248,12 +251,17 @@ class CalculatorViewModel(
         val rustExpr = exprBuffer.toRustExpr()
         if (rustExpr == null) {
             liveEvalJob?.cancel()
-            _uiState.update { it.copy(liveScalar = "") }
+            if (_uiState.value.liveScalar.isNotEmpty()) {
+                _uiState.update { state ->
+                    if (state.liveScalar.isEmpty()) state else state.copy(liveScalar = "")
+                }
+            }
             return
         }
         val settingsSnap = currentSettings
         liveEvalJob?.cancel()
         liveEvalJob = viewModelScope.launch {
+            delay(LIVE_EVAL_DEBOUNCE_MS)
             val res = withContext(Dispatchers.Default) {
                 RustBridge.evalScalar(
                     expr = rustExpr,
@@ -263,8 +271,11 @@ class CalculatorViewModel(
                     decimalSeparator = settingsSnap.decimalSeparator
                 )
             }
-            _uiState.update { state ->
-                state.copy(liveScalar = if (res.ok) res.formatted else "")
+            val nextScalar = if (res.ok) res.formatted else ""
+            if (_uiState.value.liveScalar != nextScalar) {
+                _uiState.update { state ->
+                    if (state.liveScalar == nextScalar) state else state.copy(liveScalar = nextScalar)
+                }
             }
         }
     }
@@ -273,11 +284,10 @@ class CalculatorViewModel(
         val trimmed = cmd.trim()
         if (trimmed.isEmpty()) return null
         // Extract inner integrand/body if calculus wrapper, or direct expression with x
-        val derivMatch = Regex("""^\s*d\s*/\s*d[a-zA-Z]\s*\((.+)\)\s*$""").matchEntire(trimmed)
+        val derivMatch = DERIVATIVE_EXPR_REGEX.matchEntire(trimmed)
         if (derivMatch != null) return derivMatch.groupValues[1].trim()
 
-        val intMatch = Regex("""^\s*integral\s+(?:from\s+.+?\s+to\s+.+?\s+(?:of\s+)?)?(.+?)\s*dx\s*$""", RegexOption.IGNORE_CASE)
-            .matchEntire(trimmed)
+        val intMatch = INTEGRAL_EXPR_REGEX.matchEntire(trimmed)
         if (intMatch != null) return intMatch.groupValues[1].trim()
 
         if (trimmed.contains("x") && !trimmed.startsWith("lim ", ignoreCase = true) && !trimmed.startsWith("sum ", ignoreCase = true)) {
@@ -299,5 +309,14 @@ class CalculatorViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return CalculatorViewModel(sympyBridge, settingsRepository, historyRepository) as T
         }
+    }
+
+    companion object {
+        private const val LIVE_EVAL_DEBOUNCE_MS = 60L
+        private val DERIVATIVE_EXPR_REGEX = Regex("""^\s*d\s*/\s*d[a-zA-Z]\s*\((.+)\)\s*$""")
+        private val INTEGRAL_EXPR_REGEX = Regex(
+            """^\s*integral\s+(?:from\s+.+?\s+to\s+.+?\s+(?:of\s+)?)?(.+?)\s*dx\s*$""",
+            RegexOption.IGNORE_CASE
+        )
     }
 }
