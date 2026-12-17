@@ -21,12 +21,14 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CenterFocusStrong
@@ -41,10 +43,13 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.TableChart
 import androidx.compose.material.icons.rounded.TrackChanges
+import androidx.compose.material.icons.rounded.Tune
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
@@ -66,7 +71,10 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -95,7 +103,6 @@ import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -114,6 +121,7 @@ fun GraphScreen(
     val context = LocalContext.current
     val exportScope = rememberCoroutineScope()
     val graphicsLayer = rememberGraphicsLayer()
+    var editingBoundsParam by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(Unit) {
         keyboardController?.hide()
@@ -385,57 +393,26 @@ fun GraphScreen(
                         }
                     }
 
+                    // Pinned compact parameter slider bar (stays visible when expression panel collapses)
+                    if (state.params.isNotEmpty()) {
+                        PinnedParamSliderBar(
+                            params = state.params,
+                            paramConfigs = state.paramConfigs,
+                            playingParam = state.playingParam,
+                            strings = strings,
+                            showBottomDivider = state.panelExpanded,
+                            onTogglePlay = vm::togglePlayParam,
+                            onUpdateParam = { name, value -> vm.updateParam(name, value) },
+                            onOpenBounds = { name -> editingBoundsParam = name }
+                        )
+                    }
+
                     AnimatedVisibility(visible = state.panelExpanded) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 12.dp)
                         ) {
-                            // Parameter sliders (60fps)
-                            if (state.params.isNotEmpty()) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(bottom = 6.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                                ) {
-                                    state.params.forEach { (name, value) ->
-                                        val isPlaying = state.playingParam == name
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            IconButton(
-                                                onClick = { vm.togglePlayParam(name) },
-                                                modifier = Modifier.size(34.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = if (isPlaying) {
-                                                        Icons.Rounded.Pause
-                                                    } else {
-                                                        Icons.Rounded.PlayArrow
-                                                    },
-                                                    contentDescription = name,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                            }
-                                            Text(
-                                                text = "$name = ${String.format(Locale.US, "%.2f", value)}",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                modifier = Modifier.width(68.dp)
-                                            )
-                                            Slider(
-                                                value = value.toFloat(),
-                                                onValueChange = { vm.updateParam(name, it.toDouble()) },
-                                                valueRange = -5f..5f,
-                                                modifier = Modifier.weight(1f)
-                                            )
-                                        }
-                                    }
-                                }
-                                HorizontalDivider(modifier = Modifier.padding(bottom = 6.dp))
-                            }
-
                             // Mode-specific expression list
                             if (state.mode == GraphMode.IMPLICIT) {
                                 ImplicitPresetsStrip(
@@ -528,7 +505,7 @@ fun GraphScreen(
                                 }
                             }
 
-                            // Quick parameter & equation tokens strip (a, b, k, =, z, etc.)
+                            // Quick parameter & equation tokens strip (a, b, k, c, m, =, etc.)
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -536,7 +513,7 @@ fun GraphScreen(
                                     .padding(horizontal = 10.dp, vertical = 2.dp),
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                listOf("a", "b", "k", "c", "z").forEach { vName ->
+                                GraphExprHelper.QUICK_PARAM_TOKENS.forEach { vName ->
                                     FilterChip(
                                         selected = false,
                                         onClick = { vm.onInsertToken(MathKeyToken.Variable(vName)) },
@@ -588,6 +565,277 @@ fun GraphScreen(
             onSelectRow = vm::jumpTraceToParam
         )
     }
+
+    editingBoundsParam?.let { paramName ->
+        val config = state.paramConfigs[paramName]
+        if (config == null) {
+            editingBoundsParam = null
+        } else {
+            ParamBoundsDialog(
+                paramName = paramName,
+                config = config,
+                strings = strings,
+                onDismiss = { editingBoundsParam = null },
+                onApply = { validated ->
+                    if (vm.updateParamConfig(
+                            name = paramName,
+                            min = validated.min,
+                            max = validated.max,
+                            step = validated.step,
+                            value = validated.value
+                        )
+                    ) {
+                        editingBoundsParam = null
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PinnedParamSliderBar(
+    params: Map<String, Double>,
+    paramConfigs: Map<String, ParamConfig>,
+    playingParam: String?,
+    strings: com.ahmed.calculus.core.i18n.UiStrings,
+    showBottomDivider: Boolean,
+    onTogglePlay: (String) -> Unit,
+    onUpdateParam: (String, Double) -> Unit,
+    onOpenBounds: (String) -> Unit
+) {
+    val tabularLabelStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 104.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = if (showBottomDivider) 6.dp else 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            params.forEach { (name, rawValue) ->
+                val cfg = paramConfigs[name] ?: ParamConfig(value = rawValue)
+                val isPlaying = playingParam == name
+                val minF = cfg.min.toFloat()
+                val maxF = cfg.max.toFloat()
+                val safeRange = if (minF.isFinite() && maxF.isFinite() && maxF > minF) {
+                    minF..maxF
+                } else {
+                    ParamConfig.DEFAULT_MIN.toFloat()..ParamConfig.DEFAULT_MAX.toFloat()
+                }
+                val safeSliderValue = cfg.value.toFloat().coerceIn(safeRange.start, safeRange.endInclusive)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = { onTogglePlay(name) },
+                        modifier = Modifier.size(34.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isPlaying) {
+                                Icons.Rounded.Pause
+                            } else {
+                                Icons.Rounded.PlayArrow
+                            },
+                            contentDescription = name,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    Surface(
+                        onClick = { onOpenBounds(name) },
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh
+                    ) {
+                        Text(
+                            text = "$name = ${GraphExprHelper.formatParamValue(cfg.value)}",
+                            style = tabularLabelStyle,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .widthIn(min = 68.dp, max = 112.dp)
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                    Slider(
+                        value = safeSliderValue,
+                        onValueChange = { onUpdateParam(name, it.toDouble()) },
+                        valueRange = safeRange,
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(horizontal = 4.dp)
+                    )
+                    IconButton(
+                        onClick = { onOpenBounds(name) },
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Tune,
+                            contentDescription = strings.paramBounds,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+        if (showBottomDivider) {
+            HorizontalDivider(modifier = Modifier.padding(bottom = 6.dp))
+        }
+    }
+}
+
+@Composable
+private fun ParamBoundsDialog(
+    paramName: String,
+    config: ParamConfig,
+    strings: com.ahmed.calculus.core.i18n.UiStrings,
+    onDismiss: () -> Unit,
+    onApply: (ParamConfig) -> Unit
+) {
+    var minText by remember(paramName) { mutableStateOf(GraphExprHelper.formatParamInput(config.min)) }
+    var maxText by remember(paramName) { mutableStateOf(GraphExprHelper.formatParamInput(config.max)) }
+    var stepText by remember(paramName) { mutableStateOf(GraphExprHelper.formatParamInput(config.step)) }
+    var valueText by remember(paramName) { mutableStateOf(GraphExprHelper.formatParamInput(config.value)) }
+
+    val validation = ParamConfig.parseAndValidate(
+        minText = minText,
+        maxText = maxText,
+        stepText = stepText,
+        valueText = valueText
+    )
+    val errorText = when (validation) {
+        is ParamBoundsValidation.Valid -> null
+        is ParamBoundsValidation.Invalid -> when (validation.error) {
+            ParamBoundsError.MIN_GE_MAX -> strings.paramBoundsErrorRange
+            ParamBoundsError.NEGATIVE_STEP -> strings.paramBoundsErrorStep
+            ParamBoundsError.INVALID_NUMBER -> strings.paramBoundsErrorNumber
+        }
+    }
+    val tabularInputStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(20.dp),
+        title = {
+            Text(
+                text = "${strings.paramBounds}: $paramName",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = minText,
+                        onValueChange = { minText = it },
+                        label = { Text(strings.paramMin) },
+                        singleLine = true,
+                        isError = validation is ParamBoundsValidation.Invalid &&
+                            (validation.error == ParamBoundsError.MIN_GE_MAX ||
+                                GraphExprHelper.parseBoundScalar(minText.replace(',', '.')) == null),
+                        textStyle = tabularInputStyle,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Next
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = maxText,
+                        onValueChange = { maxText = it },
+                        label = { Text(strings.paramMax) },
+                        singleLine = true,
+                        isError = validation is ParamBoundsValidation.Invalid &&
+                            (validation.error == ParamBoundsError.MIN_GE_MAX ||
+                                GraphExprHelper.parseBoundScalar(maxText.replace(',', '.')) == null),
+                        textStyle = tabularInputStyle,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Next
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = stepText,
+                        onValueChange = { stepText = it },
+                        label = { Text(strings.paramStep) },
+                        singleLine = true,
+                        isError = validation is ParamBoundsValidation.Invalid &&
+                            (validation.error == ParamBoundsError.NEGATIVE_STEP ||
+                                (stepText.isNotBlank() &&
+                                    GraphExprHelper.parseBoundScalar(stepText.replace(',', '.')) == null)),
+                        textStyle = tabularInputStyle,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Next
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = valueText,
+                        onValueChange = { valueText = it },
+                        label = { Text(strings.paramValue) },
+                        singleLine = true,
+                        isError = validation is ParamBoundsValidation.Invalid &&
+                            GraphExprHelper.parseBoundScalar(valueText.replace(',', '.')) == null,
+                        textStyle = tabularInputStyle,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Done
+                        ),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                if (errorText != null) {
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(strings.cancel)
+            }
+        },
+        confirmButton = {
+            Button(
+                enabled = validation is ParamBoundsValidation.Valid,
+                onClick = {
+                    if (validation is ParamBoundsValidation.Valid) {
+                        onApply(validation.config)
+                    }
+                }
+            ) {
+                Text(strings.apply)
+            }
+        }
+    )
 }
 
 @Composable
