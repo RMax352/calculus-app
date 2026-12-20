@@ -138,20 +138,6 @@ fun GraphScreen(
         }
     }
 
-    LaunchedEffect(
-        state.curves,
-        state.params,
-        state.viewport,
-        state.mode,
-        state.controlSubMode,
-        state.bodeNum,
-        state.bodeDen,
-        state.phaseDx,
-        state.phaseDy
-    ) {
-        vm.requestEvaluate()
-    }
-
     LaunchedEffect(state.curves, state.params) {
         if (state.showTableSheet) {
             vm.evaluateTable()

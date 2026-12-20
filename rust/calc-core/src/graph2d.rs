@@ -1,5 +1,6 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::f64::consts::TAU;
+use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::numeric::{self, CriticalPoint, CurveRef, Intersection, PlotBounds};
@@ -46,6 +47,8 @@ pub struct Eval2dInput {
     pub y_max: f64,
     #[serde(default = "default_samples")]
     pub samples: usize,
+    #[serde(default)]
+    pub interactive: bool,
 }
 
 fn default_samples() -> usize {
@@ -111,6 +114,34 @@ pub struct Trace2dOutput {
     pub y: f64,
     pub dy: Option<f64>,
     pub snapped: Option<CriticalPoint>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableCurveSpec {
+    #[serde(default)]
+    pub id: String,
+    pub expr: String,
+    #[serde(default = "default_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub expr_y: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalTableInput {
+    pub exprs: Vec<TableCurveSpec>,
+    #[serde(default)]
+    pub params: HashMap<String, f64>,
+    pub values: Vec<f64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalTableOutput {
+    pub ok: bool,
+    pub rows: Vec<Vec<String>>,
 }
 
 fn first_slot(expr: &CompiledExpr, candidates: &[&str]) -> Option<usize> {
@@ -597,12 +628,13 @@ fn build_integral_poly(
 }
 
 pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
+    type CompiledCartCurve = (String, Arc<CompiledExpr>, Vec<f64>, Option<usize>);
     let mut curves = Vec::with_capacity(input.exprs.len());
-    let mut compiled_carts: Vec<(String, CompiledExpr, Vec<f64>, Option<usize>)> = Vec::new();
+    let mut compiled_carts: Vec<CompiledCartCurve> = Vec::new();
 
     for spec in &input.exprs {
         match spec.mode.as_str() {
-            "cart" => match CompiledExpr::compile(&spec.expr) {
+            "cart" => match CompiledExpr::compile_cached(&spec.expr) {
                 Ok(compiled) => {
                     let mut env = compiled.prepare_env(&input.params);
                     let x_slot = compiled.slot("x");
@@ -633,17 +665,23 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                         build_integral_poly(&compiled, &mut env, x_slot, rng.a, rng.b)
                     });
 
-                    let critical_points = numeric::find_critical_points(
-                        &compiled,
-                        &mut env,
-                        x_slot,
-                        input.x_min,
-                        input.x_max,
-                        input.y_min,
-                        input.y_max,
-                    );
+                    let critical_points = if input.interactive {
+                        Vec::new()
+                    } else {
+                        numeric::find_critical_points(
+                            &compiled,
+                            &mut env,
+                            x_slot,
+                            input.x_min,
+                            input.x_max,
+                            input.y_min,
+                            input.y_max,
+                        )
+                    };
 
-                    compiled_carts.push((spec.id.clone(), compiled, env, x_slot));
+                    if !input.interactive {
+                        compiled_carts.push((spec.id.clone(), compiled, env, x_slot));
+                    }
                     curves.push(CurveOutput {
                         id: spec.id.clone(),
                         segments,
@@ -657,7 +695,7 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                     curves.push(CurveOutput::error(spec.id.clone(), e));
                 }
             },
-            "polar" => match CompiledExpr::compile(&spec.expr) {
+            "polar" => match CompiledExpr::compile_cached(&spec.expr) {
                 Ok(compiled) => {
                     let mut env = compiled.prepare_env(&input.params);
                     let theta_slot = first_slot(&compiled, &["theta", "t", "x"]);
@@ -678,8 +716,8 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                 }
             },
             "param" => {
-                let res_x = CompiledExpr::compile(&spec.expr);
-                let res_y = CompiledExpr::compile(&spec.expr_y);
+                let res_x = CompiledExpr::compile_cached(&spec.expr);
+                let res_y = CompiledExpr::compile_cached(&spec.expr_y);
                 match (res_x, res_y) {
                     (Ok(cx), Ok(cy)) => {
                         let mut env_x = cx.prepare_env(&input.params);
@@ -707,7 +745,7 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                     }
                 }
             }
-            "implicit" => match CompiledExpr::compile(&spec.expr) {
+            "implicit" => match CompiledExpr::compile_cached(&spec.expr) {
                 Ok(compiled) => {
                     let grid_n = (input.samples / 4).clamp(48, 160);
                     let segments = sample_implicit(
@@ -748,18 +786,20 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
         y_max: input.y_max,
     };
     let mut intersections = Vec::new();
-    for i in 0..compiled_carts.len() {
-        for j in (i + 1)..compiled_carts.len() {
-            let (id_a, expr_a, env_a, slot_a) = &compiled_carts[i];
-            let (id_b, expr_b, env_b, slot_b) = &compiled_carts[j];
-            let mut ea = env_a.clone();
-            let mut eb = env_b.clone();
-            let mut found = numeric::find_intersections(
-                CurveRef { id: id_a, expr: expr_a, env: &mut ea, slot: *slot_a },
-                CurveRef { id: id_b, expr: expr_b, env: &mut eb, slot: *slot_b },
-                bounds,
-            );
-            intersections.append(&mut found);
+    if !input.interactive {
+        for i in 0..compiled_carts.len() {
+            for j in (i + 1)..compiled_carts.len() {
+                let (id_a, expr_a, env_a, slot_a) = &compiled_carts[i];
+                let (id_b, expr_b, env_b, slot_b) = &compiled_carts[j];
+                let mut ea = env_a.clone();
+                let mut eb = env_b.clone();
+                let mut found = numeric::find_intersections(
+                    CurveRef { id: id_a, expr: expr_a, env: &mut ea, slot: *slot_a },
+                    CurveRef { id: id_b, expr: expr_b, env: &mut eb, slot: *slot_b },
+                    bounds,
+                );
+                intersections.append(&mut found);
+            }
         }
     }
 
@@ -776,7 +816,7 @@ pub fn trace_2d(input: Trace2dInput) -> Result<Trace2dOutput, String> {
 
     match input.mode.as_str() {
         "cart" => {
-            let expr = CompiledExpr::compile(&input.expr)?;
+            let expr = CompiledExpr::compile_cached(&input.expr)?;
             let mut env = expr.prepare_env(&input.params);
             let x_slot = expr.slot("x");
             let y = snapped
@@ -794,7 +834,7 @@ pub fn trace_2d(input: Trace2dInput) -> Result<Trace2dOutput, String> {
             })
         }
         "polar" => {
-            let expr = CompiledExpr::compile(&input.expr)?;
+            let expr = CompiledExpr::compile_cached(&input.expr)?;
             let mut env = expr.prepare_env(&input.params);
             let th_slot = first_slot(&expr, &["theta", "t", "x"]);
             let r = numeric::eval_at(&expr, &mut env, th_slot, eval_x);
@@ -809,8 +849,8 @@ pub fn trace_2d(input: Trace2dInput) -> Result<Trace2dOutput, String> {
             })
         }
         "param" => {
-            let cx = CompiledExpr::compile(&input.expr)?;
-            let cy = CompiledExpr::compile(&input.expr_y)?;
+            let cx = CompiledExpr::compile_cached(&input.expr)?;
+            let cy = CompiledExpr::compile_cached(&input.expr_y)?;
             let mut env_x = cx.prepare_env(&input.params);
             let mut env_y = cy.prepare_env(&input.params);
             let sx = first_slot(&cx, &["t", "x"]);
@@ -835,6 +875,154 @@ pub fn trace_2d(input: Trace2dInput) -> Result<Trace2dOutput, String> {
         }
         other => Err(format!("Unsupported trace mode '{}'", other)),
     }
+}
+
+fn format_table_value(v: f64) -> String {
+    if !v.is_finite() {
+        return "\u{2014}".to_string();
+    }
+    if v.abs() < 1e-11 {
+        return "0".to_string();
+    }
+    let av = v.abs();
+    if av >= 1e6 || av < 1e-4 {
+        format!("{:.4e}", v)
+    } else if (v - v.round()).abs() < 1e-9 && av < 1e9 {
+        format!("{}", v.round() as i64)
+    } else {
+        let s = format!("{:.4}", v);
+        let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+        if trimmed == "-0" || trimmed.is_empty() {
+            "0".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+}
+
+enum CompiledTableCurve {
+    Cart {
+        expr: Arc<CompiledExpr>,
+        env: Vec<f64>,
+        x_slot: Option<usize>,
+    },
+    Polar {
+        expr: Arc<CompiledExpr>,
+        env: Vec<f64>,
+        slots: [Option<usize>; 3],
+    },
+    Param {
+        cx: Arc<CompiledExpr>,
+        env_x: Vec<f64>,
+        sx: Option<usize>,
+        cy: Arc<CompiledExpr>,
+        env_y: Vec<f64>,
+        sy: Option<usize>,
+    },
+    Invalid {
+        cols: usize,
+    },
+}
+
+pub fn eval_table(input: EvalTableInput) -> EvalTableOutput {
+    let n_rows = input.values.len().min(200);
+    let mut compiled_curves = Vec::with_capacity(input.exprs.len());
+    let mut total_cols = 0usize;
+
+    for spec in &input.exprs {
+        match spec.mode.as_str() {
+            "cart" => {
+                total_cols += 1;
+                match CompiledExpr::compile_cached(&spec.expr) {
+                    Ok(expr) => {
+                        let env = expr.prepare_env(&input.params);
+                        let x_slot = expr.slot("x");
+                        compiled_curves.push(CompiledTableCurve::Cart { expr, env, x_slot });
+                    }
+                    Err(_) => compiled_curves.push(CompiledTableCurve::Invalid { cols: 1 }),
+                }
+            }
+            "polar" => {
+                total_cols += 1;
+                match CompiledExpr::compile_cached(&spec.expr) {
+                    Ok(expr) => {
+                        let env = expr.prepare_env(&input.params);
+                        let slots = [expr.slot("theta"), expr.slot("t"), expr.slot("x")];
+                        compiled_curves.push(CompiledTableCurve::Polar { expr, env, slots });
+                    }
+                    Err(_) => compiled_curves.push(CompiledTableCurve::Invalid { cols: 1 }),
+                }
+            }
+            "param" => {
+                total_cols += 2;
+                match (
+                    CompiledExpr::compile_cached(&spec.expr),
+                    CompiledExpr::compile_cached(&spec.expr_y),
+                ) {
+                    (Ok(cx), Ok(cy)) => {
+                        let env_x = cx.prepare_env(&input.params);
+                        let env_y = cy.prepare_env(&input.params);
+                        let sx = first_slot(&cx, &["t", "x"]);
+                        let sy = first_slot(&cy, &["t", "x"]);
+                        compiled_curves.push(CompiledTableCurve::Param {
+                            cx,
+                            env_x,
+                            sx,
+                            cy,
+                            env_y,
+                            sy,
+                        });
+                    }
+                    _ => compiled_curves.push(CompiledTableCurve::Invalid { cols: 2 }),
+                }
+            }
+            _ => {
+                total_cols += 1;
+                compiled_curves.push(CompiledTableCurve::Invalid { cols: 1 });
+            }
+        }
+    }
+
+    let mut rows = Vec::with_capacity(n_rows);
+    for &p_val in &input.values[..n_rows] {
+        let mut cells = Vec::with_capacity(total_cols);
+        for curve in &mut compiled_curves {
+            match curve {
+                CompiledTableCurve::Cart { expr, env, x_slot } => {
+                    let y = numeric::eval_at(expr, env, *x_slot, p_val);
+                    cells.push(format_table_value(y));
+                }
+                CompiledTableCurve::Polar { expr, env, slots } => {
+                    for slot in slots.iter().flatten() {
+                        env[*slot] = p_val;
+                    }
+                    let r = expr.eval_f64(env);
+                    cells.push(format_table_value(r));
+                }
+                CompiledTableCurve::Param {
+                    cx,
+                    env_x,
+                    sx,
+                    cy,
+                    env_y,
+                    sy,
+                } => {
+                    let x = numeric::eval_at(cx, env_x, *sx, p_val);
+                    let y = numeric::eval_at(cy, env_y, *sy, p_val);
+                    cells.push(format_table_value(x));
+                    cells.push(format_table_value(y));
+                }
+                CompiledTableCurve::Invalid { cols } => {
+                    for _ in 0..*cols {
+                        cells.push("\u{2014}".to_string());
+                    }
+                }
+            }
+        }
+        rows.push(cells);
+    }
+
+    EvalTableOutput { ok: true, rows }
 }
 
 #[cfg(test)]
@@ -868,6 +1056,7 @@ mod tests {
             y_min: -5.0,
             y_max: 5.0,
             samples: 300,
+            interactive: false,
         });
         assert!(out.ok);
         assert!(out.curves[0].segments.len() >= 3);
@@ -888,6 +1077,7 @@ mod tests {
             y_min: -3.0,
             y_max: 3.0,
             samples: 120,
+            interactive: false,
         });
         assert!(out.ok);
         assert_eq!(out.curves[0].segments.len(), 1);
@@ -906,18 +1096,18 @@ mod tests {
     fn test_marching_squares_circle_and_hyperbola() {
         let circle = CompiledExpr::compile("x^2 + y^2 - 1").unwrap();
         let segs = sample_implicit(&circle, &HashMap::new(), -2.0, 2.0, -2.0, 2.0, 64);
-        assert!(segs.len() > 20);
-        for seg in &segs {
-            assert_eq!(seg.len(), 2);
-            for pt in seg {
-                let r = (pt[0] * pt[0] + pt[1] * pt[1]).sqrt();
-                assert!((r - 1.0).abs() < 0.08);
-            }
+        assert_eq!(segs.len(), 1);
+        assert!(segs[0].len() > 20);
+        for pt in &segs[0] {
+            let r = (pt[0] * pt[0] + pt[1] * pt[1]).sqrt();
+            assert!((r - 1.0).abs() < 0.08);
         }
 
         let hyperbola = CompiledExpr::compile("x*y - 0.25").unwrap();
         let hsegs = sample_implicit(&hyperbola, &HashMap::new(), -2.0, 2.0, -2.0, 2.0, 64);
-        assert!(hsegs.len() > 20);
+        assert_eq!(hsegs.len(), 2);
+        let total_pts: usize = hsegs.iter().map(Vec::len).sum();
+        assert!(total_pts > 20);
     }
 
     #[test]
@@ -939,6 +1129,7 @@ mod tests {
             y_min: -2.0,
             y_max: 2.0,
             samples: 100,
+            interactive: false,
         });
         assert!(out.ok);
         for curve in &out.curves {

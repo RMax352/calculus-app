@@ -11,6 +11,8 @@ import com.ahmed.calculus.core.rust.Eval2dRequest
 import com.ahmed.calculus.core.rust.Eval2dResult
 import com.ahmed.calculus.core.rust.Eval3dRequest
 import com.ahmed.calculus.core.rust.Eval3dResult
+import com.ahmed.calculus.core.rust.EvalTableRequest
+import com.ahmed.calculus.core.rust.EvalTableResult
 import com.ahmed.calculus.core.rust.GraphEvaluator
 import com.ahmed.calculus.core.rust.Point2D
 import com.ahmed.calculus.core.rust.Point3D
@@ -47,6 +49,7 @@ class GraphViewModelTest {
         val eval3dRequests = mutableListOf<Eval3dRequest>()
         val controlRequests = mutableListOf<ControlRequest>()
         val traceRequests = mutableListOf<Trace2dRequest>()
+        val evalTableRequests = mutableListOf<EvalTableRequest>()
 
         override fun eval2d(request: Eval2dRequest): Eval2dResult {
             eval2dRequests.add(request)
@@ -64,6 +67,23 @@ class GraphViewModelTest {
         override fun trace2d(request: Trace2dRequest): Trace2dResult {
             traceRequests.add(request)
             return Trace2dResult(ok = true, x = request.x, y = request.x * request.x, dy = 2.0 * request.x)
+        }
+
+        override fun evalTable(request: EvalTableRequest): EvalTableResult {
+            evalTableRequests.add(request)
+            val rows = request.values.take(200).map { v ->
+                request.exprs.flatMap { spec ->
+                    if (spec.mode == "param") {
+                        listOf(
+                            GraphExprHelper.formatTableValue(v),
+                            GraphExprHelper.formatTableValue(v * v)
+                        )
+                    } else {
+                        listOf(GraphExprHelper.formatTableValue(v * v))
+                    }
+                }
+            }
+            return EvalTableResult(ok = true, rows = rows)
         }
 
         override fun eval3d(request: Eval3dRequest): Eval3dResult {
