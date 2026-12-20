@@ -8,11 +8,18 @@ import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.history.HistoryItem
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.rust.RustBridge
+import com.ahmed.calculus.core.rust.ScalarEvalResult
+import com.ahmed.calculus.core.rust.ScalarEvaluator
+import com.ahmed.calculus.core.settings.AngleMode
 import com.ahmed.calculus.core.settings.AppSettings
+import com.ahmed.calculus.core.settings.DecimalSeparator
+import com.ahmed.calculus.core.settings.OutputNotation
 import com.ahmed.calculus.core.settings.SettingsRepository
 import com.ahmed.calculus.core.sympy.SuggestItem
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -35,16 +42,63 @@ data class CalculatorUiState(
     val graphableExpr: String? = null
 )
 
-class CalculatorViewModel(
+internal typealias ParamScalarEvaluator = (
+    expr: String,
+    params: Map<String, Double>,
+    angleMode: AngleMode,
+    notation: OutputNotation,
+    precision: Int,
+    decimalSeparator: DecimalSeparator
+) -> ScalarEvalResult
+
+class CalculatorViewModel internal constructor(
     private val sympyBridge: SympyBridge,
     private val settingsRepository: SettingsRepository,
-    private val historyRepository: HistoryRepository
+    private val historyRepository: HistoryRepository,
+    private val scalarEvaluator: ParamScalarEvaluator,
+    private val scopeOverride: CoroutineScope?,
+    private val evalDispatcher: CoroutineDispatcher
 ) : ViewModel() {
+
+    internal constructor(
+        sympyBridge: SympyBridge,
+        settingsRepository: SettingsRepository,
+        historyRepository: HistoryRepository,
+        scalarEvaluator: ScalarEvaluator = ScalarEvaluator(RustBridge::evalScalar),
+        evalDispatcher: CoroutineDispatcher = Dispatchers.Default
+    ) : this(
+        sympyBridge = sympyBridge,
+        settingsRepository = settingsRepository,
+        historyRepository = historyRepository,
+        scalarEvaluator = { expr, _, angleMode, notation, precision, decimalSeparator ->
+            scalarEvaluator.evalScalar(expr, angleMode, notation, precision, decimalSeparator)
+        },
+        scopeOverride = null,
+        evalDispatcher = evalDispatcher
+    )
+
+    constructor(
+        sympyBridge: SympyBridge,
+        settingsRepository: SettingsRepository,
+        historyRepository: HistoryRepository
+    ) : this(
+        sympyBridge = sympyBridge,
+        settingsRepository = settingsRepository,
+        historyRepository = historyRepository,
+        scalarEvaluator = defaultScalarEvaluator,
+        scopeOverride = null,
+        evalDispatcher = Dispatchers.Default
+    )
+
+    private val coroutineScope: CoroutineScope
+        get() = scopeOverride ?: viewModelScope
 
     private val exprBuffer = ExprBuffer()
     private var currentSettings = AppSettings()
+    private var lastAnsValue: Double? = null
     private var liveEvalJob: Job? = null
     private var solveJob: Job? = null
+    private var overviewJob: Job? = null
 
     private val _uiState = MutableStateFlow(
         CalculatorUiState(
@@ -58,7 +112,8 @@ class CalculatorViewModel(
     val isSympyReady = sympyBridge.isReady
 
     fun onSettingsUpdated(settings: AppSettings) {
-        val calcSettingsChanged = settings.angleMode != currentSettings.angleMode ||
+        val angleChanged = settings.angleMode != currentSettings.angleMode
+        val calcSettingsChanged = angleChanged ||
             settings.outputNotation != currentSettings.outputNotation ||
             settings.precision != currentSettings.precision ||
             settings.decimalSeparator != currentSettings.decimalSeparator
@@ -67,6 +122,16 @@ class CalculatorViewModel(
         if (languageChanged) {
             val isPt = settings.language.code.trim().lowercase().startsWith("pt")
             _uiState.update { it.copy(exprSpoken = exprBuffer.toSpokenText(isPt)) }
+        }
+        if (angleChanged) {
+            solveJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    sympyResult = null,
+                    isSolving = false,
+                    showStepsSheet = false
+                )
+            }
         }
         if (calcSettingsChanged) {
             triggerLiveScalarEval()
@@ -87,7 +152,9 @@ class CalculatorViewModel(
     }
 
     fun onClear() {
+        liveEvalJob?.cancel()
         solveJob?.cancel()
+        overviewJob?.cancel()
         exprBuffer.clear()
         val isPt = currentSettings.language.code.trim().lowercase().startsWith("pt")
         _uiState.value = CalculatorUiState(
@@ -130,7 +197,9 @@ class CalculatorViewModel(
 
     fun cycleAngleMode() {
         val next = currentSettings.angleMode.next()
-        viewModelScope.launch {
+        sympyBridge.enqueueAngle(next.wireValue)
+        onSettingsUpdated(currentSettings.copy(angleMode = next))
+        coroutineScope.launch {
             settingsRepository.setAngleMode(next)
             sympyBridge.setAngle(next.wireValue)
         }
@@ -142,23 +211,17 @@ class CalculatorViewModel(
         val plainLatex = exprBuffer.toLatex(showCursor = false)
         val rustExpr = exprBuffer.toRustExpr()
         val settingsSnap = currentSettings
+        val ansSnap = lastAnsValue
 
         solveJob?.cancel()
-        solveJob = viewModelScope.launch {
+        overviewJob?.cancel()
+        solveJob = coroutineScope.launch {
             // Immediate Rust evaluation first when scalar-compatible
-            val immediateScalar = if (rustExpr != null) {
-                withContext(Dispatchers.Default) {
-                    RustBridge.evalScalar(
-                        expr = rustExpr,
-                        angleMode = settingsSnap.angleMode,
-                        notation = settingsSnap.outputNotation,
-                        precision = settingsSnap.precision,
-                        decimalSeparator = settingsSnap.decimalSeparator
-                    )
-                }
-            } else {
-                null
-            }
+            val immediateScalar = evaluateRustScalarOrNull(
+                rustExpr = rustExpr,
+                ansValue = ansSnap,
+                settings = settingsSnap
+            )
 
             if (immediateScalar != null && immediateScalar.ok) {
                 _uiState.update {
@@ -191,7 +254,18 @@ class CalculatorViewModel(
                 )
             }
 
+            if (res.ok && !res.error && res.pendingOv) {
+                fetchOverviewSections(
+                    ovArg = res.ovArg.ifBlank { cmd },
+                    ovN = res.ovN,
+                    lang = settingsSnap.language.code
+                )
+            }
+
             if (res.ok && !res.error && displayResult.isNotBlank()) {
+                lastAnsValue = parseFiniteDouble(res.decimal)
+                    ?: parseFiniteDouble(res.result)
+                    ?: immediateScalar?.takeIf { it.ok }?.value?.takeIf { it.isFinite() }
                 val commitVal = res.decimal.ifBlank { res.result }
                 launch { sympyBridge.commitAns(commitVal) }
                 launch {
@@ -204,6 +278,7 @@ class CalculatorViewModel(
                     )
                 }
             } else if (immediateScalar?.ok == true) {
+                immediateScalar.value?.takeIf { it.isFinite() }?.let { lastAnsValue = it }
                 launch {
                     historyRepository.addEntry(
                         expression = cmd,
@@ -221,7 +296,8 @@ class CalculatorViewModel(
         if (item.k.isBlank()) return
         val settingsSnap = currentSettings
         solveJob?.cancel()
-        solveJob = viewModelScope.launch {
+        overviewJob?.cancel()
+        solveJob = coroutineScope.launch {
             _uiState.update { it.copy(isSolving = true) }
             val res = sympyBridge.run(
                 kind = item.k,
@@ -238,10 +314,60 @@ class CalculatorViewModel(
                     graphableExpr = graphExpr
                 )
             }
+            if (res.ok && !res.error && res.pendingOv) {
+                fetchOverviewSections(
+                    ovArg = res.ovArg.ifBlank { item.a.ifBlank { _uiState.value.exprRaw } },
+                    ovN = res.ovN,
+                    lang = settingsSnap.language.code
+                )
+            }
+        }
+    }
+
+    private fun fetchOverviewSections(ovArg: String, ovN: Int, lang: String) {
+        if (ovArg.isBlank()) return
+        overviewJob?.cancel()
+        overviewJob = viewModelScope.launch {
+            val indices = if (ovN > 0) (0 until ovN).map { it.toString() } else listOf("")
+            for (idx in indices) {
+                val secRes = sympyBridge.run(
+                    kind = "ovsec",
+                    a = ovArg,
+                    b = idx,
+                    lang = lang,
+                    timeoutSeconds = 10
+                )
+                if (secRes.ok && !secRes.error && secRes.sections.isNotEmpty()) {
+                    _uiState.update { state ->
+                        val current = state.sympyResult ?: return@update state
+                        val activeArg = current.ovArg.ifBlank { current.input }
+                        if (activeArg.isNotBlank() && activeArg != ovArg) return@update state
+                        val existingTitles = current.sections.map { it.title }.toSet()
+                        val newSections = secRes.sections.filter { it.title !in existingTitles }
+                        if (newSections.isEmpty()) {
+                            state
+                        } else {
+                            state.copy(sympyResult = current.copy(sections = current.sections + newSections))
+                        }
+                    }
+                }
+            }
+            _uiState.update { state ->
+                val current = state.sympyResult ?: return@update state
+                val activeArg = current.ovArg.ifBlank { current.input }
+                if (current.pendingOv && (activeArg.isBlank() || activeArg == ovArg)) {
+                    state.copy(sympyResult = current.copy(pendingOv = false))
+                } else {
+                    state
+                }
+            }
         }
     }
 
     private fun syncBufferState(clearSympyResult: Boolean, closeHistory: Boolean = false) {
+        if (clearSympyResult) {
+            overviewJob?.cancel()
+        }
         val raw = exprBuffer.toSympyCmd()
         val latex = exprBuffer.toLatex(showCursor = true)
         val isPt = currentSettings.language.code.trim().lowercase().startsWith("pt")
@@ -267,25 +393,51 @@ class CalculatorViewModel(
             _uiState.update { it.copy(liveScalar = "") }
             return
         }
+        val ansSnap = lastAnsValue
+        if (referencesAns(rustExpr) && ansSnap == null) {
+            liveEvalJob?.cancel()
+            _uiState.update { it.copy(liveScalar = "") }
+            return
+        }
         val settingsSnap = currentSettings
         liveEvalJob?.cancel()
-        liveEvalJob = viewModelScope.launch {
-            val res = withContext(Dispatchers.Default) {
-                RustBridge.evalScalar(
-                    expr = rustExpr,
-                    angleMode = settingsSnap.angleMode,
-                    notation = settingsSnap.outputNotation,
-                    precision = settingsSnap.precision,
-                    decimalSeparator = settingsSnap.decimalSeparator
-                )
-            }
+        liveEvalJob = coroutineScope.launch {
+            val res = evaluateRustScalarOrNull(
+                rustExpr = rustExpr,
+                ansValue = ansSnap,
+                settings = settingsSnap
+            )
             _uiState.update { state ->
-                state.copy(liveScalar = if (res.ok) res.formatted else "")
+                state.copy(liveScalar = if (res != null && res.ok) res.formatted else "")
             }
         }
     }
 
-    private fun inferGraphableExpr(cmd: String, res: SympyResult?): String? {
+    private suspend fun evaluateRustScalarOrNull(
+        rustExpr: String?,
+        ansValue: Double?,
+        settings: AppSettings
+    ): ScalarEvalResult? {
+        if (rustExpr == null) return null
+        val params = if (referencesAns(rustExpr)) {
+            val numericAns = ansValue ?: return null
+            mapOf("ans" to numericAns)
+        } else {
+            emptyMap()
+        }
+        return withContext(evalDispatcher) {
+            scalarEvaluator(
+                rustExpr,
+                params,
+                settings.angleMode,
+                settings.outputNotation,
+                settings.precision,
+                settings.decimalSeparator
+            )
+        }
+    }
+
+    internal fun inferGraphableExpr(cmd: String, res: SympyResult?): String? {
         val trimmed = cmd.trim()
         if (trimmed.isEmpty()) return null
         // Extract inner integrand/body if calculus wrapper, or direct expression with x
@@ -296,11 +448,11 @@ class CalculatorViewModel(
             .matchEntire(trimmed)
         if (intMatch != null) return intMatch.groupValues[1].trim()
 
-        if (trimmed.contains("x") && !trimmed.startsWith("lim ", ignoreCase = true) && !trimmed.startsWith("sum ", ignoreCase = true)) {
+        if (STANDALONE_X_REGEX.containsMatchIn(trimmed) && !trimmed.startsWith("lim ", ignoreCase = true) && !trimmed.startsWith("sum ", ignoreCase = true)) {
             return trimmed
         }
         val r = res?.result?.trim().orEmpty()
-        if (r.contains("x") && !r.contains("=") && r.length < 80) {
+        if (STANDALONE_X_REGEX.containsMatchIn(r) && !r.contains("=") && r.length < 80) {
             return r
         }
         return null
@@ -315,5 +467,40 @@ class CalculatorViewModel(
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             return CalculatorViewModel(sympyBridge, settingsRepository, historyRepository) as T
         }
+    }
+
+    companion object {
+        private val STANDALONE_X_REGEX = Regex("""\bx\b""")
+        private val ANS_REF_REGEX = Regex("""(?<![a-zA-Z_])ans(?![a-zA-Z0-9_])""")
+
+        internal fun referencesAns(rustExpr: String): Boolean = ANS_REF_REGEX.containsMatchIn(rustExpr)
+
+        internal fun parseFiniteDouble(raw: String): Double? {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return null
+            return trimmed.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
+        }
+
+        private val defaultScalarEvaluator: ParamScalarEvaluator =
+            { expr, params, angleMode, notation, precision, decimalSeparator ->
+                if (params.isEmpty()) {
+                    RustBridge.evalScalar(
+                        expr = expr,
+                        angleMode = angleMode,
+                        notation = notation,
+                        precision = precision,
+                        decimalSeparator = decimalSeparator
+                    )
+                } else {
+                    RustBridge.evalScalarWithParams(
+                        expr = expr,
+                        params = params,
+                        angleMode = angleMode,
+                        notation = notation,
+                        precision = precision,
+                        decimalSeparator = decimalSeparator
+                    )
+                }
+            }
     }
 }

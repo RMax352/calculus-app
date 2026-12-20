@@ -139,6 +139,19 @@ class MathSpeechFormatterTest {
     }
 
     @Test
+    fun exprBufferToSpokenText_handlesCommandsAndBrackets() {
+        val cmdBuf = ExprBuffer()
+        cmdBuf.setExpression("solve x^2 - 4 = 0")
+        assertEquals("resolver x ao quadrado menos 4 igual a 0", cmdBuf.toSpokenText(isPortuguese = true))
+        assertEquals("solve x squared minus 4 equals 0", cmdBuf.toSpokenText(isPortuguese = false))
+
+        val bracketBuf = ExprBuffer()
+        bracketBuf.setExpression("[1, 2]")
+        assertEquals("abre colchetes 1, 2 fecha colchetes", bracketBuf.toSpokenText(isPortuguese = true))
+        assertEquals("open bracket 1, 2 close bracket", bracketBuf.toSpokenText(isPortuguese = false))
+    }
+
+    @Test
     fun uiStringsAccessibilityKeys_areBilingualAndComplete() {
         val pt = AppStrings.PtBr
         val en = AppStrings.En

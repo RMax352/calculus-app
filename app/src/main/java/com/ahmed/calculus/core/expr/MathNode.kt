@@ -34,6 +34,8 @@ sealed class MathNode {
     data class Const(val symbol: ConstKind) : MathNode()
     data class Op(val kind: OpKind) : MathNode()
     data class Paren(val open: Boolean) : MathNode()
+    data class Bracket(val open: Boolean) : MathNode()
+    data class Command(val name: String, val body: Slot) : MathNode()
     data class Func(val name: String, val arg: Slot) : MathNode()
     data class Frac(val num: Slot, val den: Slot) : MathNode()
     data class Pow(val base: Slot, val exp: Slot) : MathNode()
@@ -60,7 +62,8 @@ sealed class MathNode {
     ) : MathNode()
 
     fun childSlots(): List<Slot> = when (this) {
-        is Digit, is Var, is Const, is Op, is Paren -> emptyList()
+        is Digit, is Var, is Const, is Op, is Paren, is Bracket -> emptyList()
+        is Command -> listOf(body)
         is Func -> listOf(arg)
         is Frac -> listOf(num, den)
         is Pow -> listOf(base, exp)

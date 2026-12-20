@@ -101,6 +101,16 @@ object MathSpeechFormatter {
         } else {
             if (isPt) "fecha parênteses" else "close parenthesis"
         }
+        is MathNode.Bracket -> if (node.open) {
+            if (isPt) "abre colchetes" else "open bracket"
+        } else {
+            if (isPt) "fecha colchetes" else "close bracket"
+        }
+        is MathNode.Command -> {
+            val body = fromSlot(node.body, isPt, isRoot = false)
+            val cmd = speakCommandName(node.name, isPt)
+            if (body.isBlank()) cmd else "$cmd $body"
+        }
         is MathNode.Func -> {
             val arg = fromSlot(node.arg, isPt, isRoot = false)
             speakFunc(node.name, arg, isPt)
@@ -173,6 +183,23 @@ object MathSpeechFormatter {
         "tau" -> "tau"
         "delta" -> "delta"
         "epsilon" -> if (isPt) "épsilon" else "epsilon"
+        else -> name
+    }
+
+    private fun speakCommandName(name: String, isPt: Boolean): String = when (name.lowercase()) {
+        "solve" -> if (isPt) "resolver" else "solve"
+        "factor" -> if (isPt) "fatorar" else "factor"
+        "expand" -> if (isPt) "expandir" else "expand"
+        "simplify" -> if (isPt) "simplificar" else "simplify"
+        "diff" -> if (isPt) "derivar" else "differentiate"
+        "integrate" -> if (isPt) "integrar" else "integrate"
+        "limit" -> if (isPt) "limite" else "limit"
+        "series" -> if (isPt) "série" else "series"
+        "ode" -> if (isPt) "equação diferencial" else "differential equation"
+        "laplace" -> if (isPt) "transformada de Laplace" else "Laplace transform"
+        "ilaplace" -> if (isPt) "transformada inversa de Laplace" else "inverse Laplace transform"
+        "det" -> if (isPt) "determinante" else "determinant"
+        "inv" -> if (isPt) "inversa" else "inverse"
         else -> name
     }
 
