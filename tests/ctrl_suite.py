@@ -114,3 +114,5 @@ for q in ['1/(s+1)^10', '(s+2)/(s^2+2s+5)/(s+3)', '1/(s^3+2s^2+2s+1)', '100/(s^2
         n += 1; t0 = time.time(); r = run(kind + ' ' + q)
         if not r.get('ok') or time.time() - t0 > 3: bad('hard', kind, q, r.get('err_raw'), round(time.time() - t0, 1))
 print('ctrl cases', n, 'fails', fails)
+import sys
+sys.exit(1 if fails else 0)

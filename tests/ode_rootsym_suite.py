@@ -17,3 +17,4 @@ for dep, ind, par, form in itertools.product("SQPN", "rmpqs", "kab", ["d{D}/d{I}
     if rt == ind or rt == par:
         bad += 1; print('CLASH', q, 'root symbol', rt)
 print('cases', n, 'bad', bad)
+sys.exit(1 if bad else 0)

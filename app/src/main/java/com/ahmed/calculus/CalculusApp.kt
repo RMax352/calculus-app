@@ -62,6 +62,7 @@ import com.ahmed.calculus.ui.screens.settings.SettingsScreen
 import com.ahmed.calculus.ui.screens.tools.ToolsScreen
 import com.ahmed.calculus.ui.theme.CalculusTheme
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.launch
 
 private object Routes {
@@ -84,7 +85,7 @@ fun CalculusApp(
     settingsRepository: SettingsRepository,
     historyRepository: HistoryRepository,
     sympyBridge: SympyBridge,
-    translator: Translator
+    translatorDeferred: Deferred<Translator>
 ) {
     CalculusTheme(settings = settings) {
         val navController = rememberNavController()
@@ -255,7 +256,7 @@ fun CalculusApp(
                     ToolsScreen(
                         settings = settings,
                         sympyBridge = sympyBridge,
-                        translator = translator,
+                        translatorDeferred = translatorDeferred,
                         onOpenDrawer = openDrawer,
                         onOpenSettings = openSettings,
                         onPlotInGraph = { expr ->

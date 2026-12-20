@@ -1,0 +1,64 @@
+# Startup Profile for d/dx (com.ahmed.calculus)
+# Used by R8 DEX layout optimization (dexLayoutOptimization = true) to pack
+# cold-start classes into primary classes.dex.
+# Regenerate on an API 28+ device or emulator with:
+#   gradle :app:generateReleaseBaselineProfile
+
+Lcom/ahmed/calculus/MainActivity;
+Lcom/ahmed/calculus/MainActivity$Companion;
+Lcom/ahmed/calculus/AppRuntime;
+Lcom/ahmed/calculus/CalculusAppKt;
+Lcom/ahmed/calculus/Routes;
+Lcom/ahmed/calculus/DrawerEntry;
+Lcom/ahmed/calculus/RustCore;
+Lcom/ahmed/calculus/core/settings/AppSettings;
+Lcom/ahmed/calculus/core/settings/AppSettings$Companion;
+Lcom/ahmed/calculus/core/settings/AngleMode;
+Lcom/ahmed/calculus/core/settings/AppLanguage;
+Lcom/ahmed/calculus/core/settings/DecimalSeparator;
+Lcom/ahmed/calculus/core/settings/KeyShapeStyle;
+Lcom/ahmed/calculus/core/settings/OutputNotation;
+Lcom/ahmed/calculus/core/settings/SeedPalette;
+Lcom/ahmed/calculus/core/settings/ThemeMode;
+Lcom/ahmed/calculus/core/settings/SettingsRepository;
+Lcom/ahmed/calculus/core/settings/SettingsRepository$Keys;
+Lcom/ahmed/calculus/core/settings/SettingsRepositoryKt;
+Lcom/ahmed/calculus/core/i18n/AppStrings;
+Lcom/ahmed/calculus/core/i18n/UiStrings;
+Lcom/ahmed/calculus/core/i18n/Translator;
+Lcom/ahmed/calculus/core/i18n/Translator$Companion;
+Lcom/ahmed/calculus/core/history/HistoryRepository;
+Lcom/ahmed/calculus/core/history/HistoryRepository$Companion;
+Lcom/ahmed/calculus/core/history/HistoryRepository$Keys;
+Lcom/ahmed/calculus/core/history/HistoryRepositoryKt;
+Lcom/ahmed/calculus/core/history/HistoryItem;
+Lcom/ahmed/calculus/core/expr/ExprBuffer;
+Lcom/ahmed/calculus/core/expr/ExprBuffer$Companion;
+Lcom/ahmed/calculus/core/expr/Cursor;
+Lcom/ahmed/calculus/core/expr/Slot;
+Lcom/ahmed/calculus/core/expr/MathNode;
+Lcom/ahmed/calculus/core/expr/MathKeyToken;
+Lcom/ahmed/calculus/core/expr/OpKind;
+Lcom/ahmed/calculus/core/expr/ConstKind;
+Lcom/ahmed/calculus/core/sympy/SympyBridge;
+Lcom/ahmed/calculus/core/rust/RustBridge;
+Lcom/ahmed/calculus/ui/theme/CalculusColors;
+Lcom/ahmed/calculus/ui/theme/ColorKt;
+Lcom/ahmed/calculus/ui/theme/ThemeKt;
+Lcom/ahmed/calculus/ui/theme/TypeKt;
+Lcom/ahmed/calculus/ui/screens/calculator/CalculatorScreenKt;
+Lcom/ahmed/calculus/ui/screens/calculator/CalculatorUiState;
+Lcom/ahmed/calculus/ui/screens/calculator/CalculatorViewModel;
+Lcom/ahmed/calculus/ui/screens/calculator/CalculatorViewModel$Factory;
+Lcom/ahmed/calculus/ui/screens/calculator/ComposableSingletons$CalculatorScreenKt;
+Lcom/ahmed/calculus/ui/components/MathKeypadKt;
+Lcom/ahmed/calculus/ui/components/CalcDrawerTab;
+Lcom/ahmed/calculus/ui/components/DrawerKeySpec;
+Lcom/ahmed/calculus/ui/components/DrawerKeySpec$Action;
+Lcom/ahmed/calculus/ui/components/DrawerKeySpec$Toggle;
+Lcom/ahmed/calculus/ui/components/KeyRole;
+Lcom/ahmed/calculus/ui/components/KeyVariant;
+Lcom/ahmed/calculus/ui/components/LatexViewKt;
+Lcom/ahmed/calculus/ui/components/LatexBitmapCache;
+Lcom/ahmed/calculus/ui/components/LatexCacheKey;
+Lcom/ahmed/calculus/ui/components/JLatexMathInitializer;

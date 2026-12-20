@@ -170,4 +170,33 @@ class ToolsTranslationOptimizationTest {
         assertEquals("en", vm.uiState.value.resultLang)
         assertEquals("Temperature conversion", vm.uiState.value.result?.title)
     }
+
+    @Test
+    fun resolveLocalizedHelpers_nullTranslator_fallsBackSafelyWithZeroArabic() {
+        val result = SympyResult(
+            ok = true,
+            title = "Derivada de x^2",
+            result = "2*x",
+            check = "Verificado"
+        )
+        val fallbackResult = resolveLocalizedSympyResult(
+            result = result,
+            resultLang = "pt-BR",
+            targetLang = "en",
+            translator = null
+        )
+        assertSame(
+            "Null translator should return original SympyResult until deferred translator loads",
+            result,
+            fallbackResult
+        )
+
+        val fallbackPrompt = resolveLocalizedPracticePrompt(
+            problemText = "اشتق: x^2",
+            problemLang = null,
+            targetLang = "pt-BR",
+            translator = null
+        )
+        assertZeroArabic("fallbackPrompt", fallbackPrompt)
+    }
 }

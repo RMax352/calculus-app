@@ -96,14 +96,16 @@ import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
 import com.ahmed.calculus.ui.components.StepsBottomSheet
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalCoroutinesApi::class)
 @Composable
 fun ToolsScreen(
     settings: AppSettings,
     sympyBridge: SympyBridge,
-    translator: Translator,
+    translatorDeferred: Deferred<Translator>,
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
     onPlotInGraph: (String) -> Unit,
@@ -118,6 +120,24 @@ fun ToolsScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    var translator by remember(translatorDeferred) {
+        mutableStateOf(
+            if (translatorDeferred.isCompleted && !translatorDeferred.isCancelled) {
+                runCatching { translatorDeferred.getCompleted() }.getOrNull()
+            } else {
+                null
+            }
+        )
+    }
+
+    LaunchedEffect(sympyBridge, translatorDeferred) {
+        sympyBridge.ensureStarted()
+        translatorDeferred.start()
+        if (translator == null) {
+            translator = runCatching { translatorDeferred.await() }.getOrNull()
+        }
+    }
 
     var stepsSheetResult by remember { mutableStateOf<SympyResult?>(null) }
     var stepsSheetPlotExpr by remember { mutableStateOf<String?>(null) }
@@ -455,7 +475,7 @@ fun ToolsScreen(
 
                     if (toolId != ToolId.PRACTICE) {
                         state.result?.let { res ->
-                            val cleanRes = remember(res, state.resultLang, lang) {
+                            val cleanRes = remember(res, state.resultLang, lang, translator) {
                                 resolveLocalizedSympyResult(res, state.resultLang, lang, translator)
                             }
                             val plotExpr = resolvePlotCandidate(toolId, state, cleanRes)
@@ -2333,7 +2353,7 @@ private fun PracticeSection(
     state: ToolsUiState,
     strings: UiStrings,
     isPt: Boolean,
-    translator: Translator,
+    translator: Translator?,
     lang: String,
     onSelectTopic: (String) -> Unit,
     onSelectLevel: (Int) -> Unit,
@@ -2406,7 +2426,8 @@ private fun PracticeSection(
                         val localizedPrompt = remember(
                             state.practiceProblemText,
                             state.practiceProblemLang,
-                            lang
+                            lang,
+                            translator
                         ) {
                             resolveLocalizedPracticePrompt(
                                 problemText = state.practiceProblemText,
@@ -2456,7 +2477,7 @@ private fun PracticeSection(
             }
 
             state.practiceCheckResult?.let { chk ->
-                val clean = remember(chk, state.practiceCheckLang, lang) {
+                val clean = remember(chk, state.practiceCheckLang, lang, translator) {
                     resolveLocalizedSympyResult(chk, state.practiceCheckLang, lang, translator)
                 }
                 val isOk = clean.correct
@@ -3013,12 +3034,12 @@ internal fun resolveLocalizedSympyResult(
     result: SympyResult,
     resultLang: String?,
     targetLang: String,
-    translator: Translator
+    translator: Translator?
 ): SympyResult {
     return if (resultLang == targetLang) {
         result
     } else {
-        translator.translateSympyResult(result, targetLang)
+        translator?.translateSympyResult(result, targetLang) ?: result
     }
 }
 
@@ -3026,12 +3047,14 @@ internal fun resolveLocalizedPracticePrompt(
     problemText: String,
     problemLang: String?,
     targetLang: String,
-    translator: Translator
+    translator: Translator?
 ): String {
     return if (problemLang == targetLang) {
         problemText
     } else {
-        Translator.sanitizeZeroArabic(translator.translateText(problemText, targetLang))
+        Translator.sanitizeZeroArabic(
+            translator?.translateText(problemText, targetLang) ?: problemText
+        )
     }
 }
 
