@@ -60,3 +60,4 @@ for I, D in PAIRS:
                         if max(vals) > 1e-6: ok = False; break
                     if not ok: bad += 1; print('WRONG', q, '=>', r['result'])
 print('diffform_suite cases', n, 'fails', bad)
+sys.exit(1 if bad else 0)
