@@ -508,21 +508,81 @@ class GraphViewModel(
         }
         val names = GraphExprHelper.extractParameters(activeExprs)
         val nextParams = LinkedHashMap<String, Double>()
+        val nextConfigs = LinkedHashMap<String, ParamConfig>()
         for (name in names) {
-            nextParams[name] = state.params[name] ?: 1.0
+            val config = state.paramConfigs[name] ?: ParamConfig(
+                value = state.params[name] ?: ParamConfig.DEFAULT_VALUE
+            )
+            nextConfigs[name] = config
+            nextParams[name] = config.value
         }
         val nextPlaying = if (state.playingParam in nextParams) state.playingParam else null
-        _uiState.update { it.copy(params = nextParams, playingParam = nextPlaying) }
+        _uiState.update {
+            it.copy(
+                params = nextParams,
+                paramConfigs = nextConfigs,
+                playingParam = nextPlaying
+            )
+        }
     }
 
-    fun updateParam(name: String, value: Double, interactive: Boolean = true) {
-        val clamped = value.coerceIn(-5.0, 5.0)
+    fun updateParam(
+        name: String,
+        value: Double,
+        snapToStep: Boolean = true,
+        interactive: Boolean = true
+    ) {
         _uiState.update { state ->
-            val updated = state.params.toMutableMap()
-            updated[name] = clamped
-            state.copy(params = updated, inspectedPoint = null)
+            val currentCfg = state.paramConfigs[name] ?: ParamConfig(
+                value = state.params[name] ?: ParamConfig.DEFAULT_VALUE
+            )
+            val nextVal = if (snapToStep) {
+                currentCfg.snapAndClamp(value)
+            } else {
+                currentCfg.clamp(value)
+            }
+            val updatedCfg = currentCfg.copy(value = nextVal)
+            val updatedParams = LinkedHashMap(state.params).apply { put(name, nextVal) }
+            val updatedConfigs = LinkedHashMap(state.paramConfigs).apply { put(name, updatedCfg) }
+            state.copy(
+                params = updatedParams,
+                paramConfigs = updatedConfigs,
+                inspectedPoint = null
+            )
         }
         requestEvaluate(interactive = interactive)
+    }
+
+    fun updateParamConfig(
+        name: String,
+        min: Double,
+        max: Double,
+        step: Double,
+        value: Double? = null
+    ): Boolean {
+        val snap = _uiState.value
+        val currentCfg = snap.paramConfigs[name] ?: ParamConfig(
+            value = snap.params[name] ?: ParamConfig.DEFAULT_VALUE
+        )
+        val validation = ParamConfig.validate(
+            min = min,
+            max = max,
+            step = step,
+            value = value ?: currentCfg.value
+        )
+        if (validation !is ParamBoundsValidation.Valid) return false
+        val nextCfg = validation.config
+        _uiState.update { state ->
+            val updatedParams = LinkedHashMap(state.params).apply { put(name, nextCfg.value) }
+            val updatedConfigs = LinkedHashMap(state.paramConfigs).apply { put(name, nextCfg) }
+            state.copy(
+                params = updatedParams,
+                paramConfigs = updatedConfigs,
+                inspectedPoint = null
+            )
+        }
+        requestEvaluate()
+        return true
     }
 
     fun togglePlayParam(name: String) {
@@ -539,25 +599,21 @@ class GraphViewModel(
     }
 
     fun stepParamAnimation(frameTimeNanos: Long) {
-        val name = _uiState.value.playingParam ?: return
+        val snap = _uiState.value
+        val name = snap.playingParam ?: return
         if (lastAnimNanos == 0L) {
             lastAnimNanos = frameTimeNanos
             return
         }
         val dt = ((frameTimeNanos - lastAnimNanos) / 1_000_000_000.0).coerceIn(0.0, 0.05)
         lastAnimNanos = frameTimeNanos
-        val curVal = _uiState.value.params[name] ?: 1.0
-        var dir = paramDirection[name] ?: 1.0
-        var nextVal = curVal + dir * 2.2 * dt
-        if (nextVal >= 5.0) {
-            nextVal = 5.0
-            dir = -1.0
-        } else if (nextVal <= -5.0) {
-            nextVal = -5.0
-            dir = 1.0
-        }
-        paramDirection[name] = dir
-        updateParam(name, nextVal, interactive = true)
+        val cfg = snap.paramConfigs[name] ?: ParamConfig(
+            value = snap.params[name] ?: ParamConfig.DEFAULT_VALUE
+        )
+        val curDir = paramDirection[name] ?: 1.0
+        val (nextVal, nextDir) = cfg.stepBounce(curDir, dt)
+        paramDirection[name] = nextDir
+        updateParam(name, nextVal, snapToStep = false, interactive = true)
     }
 
     fun applyImplicitPreset(expr: String) {
