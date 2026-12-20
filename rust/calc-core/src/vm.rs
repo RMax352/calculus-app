@@ -574,6 +574,7 @@ fn clean_cos(rad: f64) -> f64 {
 }
 
 fn gamma_lanczos(z: f64) -> f64 {
+    #[allow(clippy::excessive_precision)]
     const P: [f64; 9] = [
         0.99999999999980993,
         676.5203681218851,

@@ -310,6 +310,7 @@ fn sample_polar(
     segments
 }
 
+#[allow(clippy::too_many_arguments)]
 fn sample_param(
     expr_x: &CompiledExpr,
     env_x: &mut [f64],
@@ -473,9 +474,11 @@ pub fn sample_implicit(
         )
     };
 
-    let mut segs: Vec<([f64; 2], [f64; 2], (i64, i64), (i64, i64))> =
-        Vec::with_capacity(raw_segs.len());
-    let mut adj: HashMap<(i64, i64), Vec<usize>> = HashMap::with_capacity(raw_segs.len() * 2);
+    type QuantizedKey = (i64, i64);
+    type QuantizedSeg = ([f64; 2], [f64; 2], QuantizedKey, QuantizedKey);
+
+    let mut segs: Vec<QuantizedSeg> = Vec::with_capacity(raw_segs.len());
+    let mut adj: HashMap<QuantizedKey, Vec<usize>> = HashMap::with_capacity(raw_segs.len() * 2);
 
     for (a, b) in raw_segs {
         let ka = quantize(a);
@@ -494,8 +497,8 @@ pub fn sample_implicit(
 
     let trace_polyline = |start_idx: usize,
                           start_from_a: bool,
-                          segs: &[([f64; 2], [f64; 2], (i64, i64), (i64, i64))],
-                          adj: &HashMap<(i64, i64), Vec<usize>>,
+                          segs: &[QuantizedSeg],
+                          adj: &HashMap<QuantizedKey, Vec<usize>>,
                           used: &mut [bool]|
      -> Vec<[f64; 2]> {
         used[start_idx] = true;
@@ -610,8 +613,9 @@ fn build_integral_poly(
 }
 
 pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
+    type CompiledCartCurve = (String, Arc<CompiledExpr>, Vec<f64>, Option<usize>);
     let mut curves = Vec::with_capacity(input.exprs.len());
-    let mut compiled_carts: Vec<(String, Arc<CompiledExpr>, Vec<f64>, Option<usize>)> = Vec::new();
+    let mut compiled_carts: Vec<CompiledCartCurve> = Vec::new();
 
     for spec in &input.exprs {
         match spec.mode.as_str() {
