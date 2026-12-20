@@ -264,7 +264,7 @@ data class ExprPreset(
 object ToolsPayloadBuilder {
 
     fun buildAnalyze(expr: String): SympyPayload =
-        SympyPayload(kind = "analyze", a = expr.trim().ifEmpty { "x^3 - 3*x" })
+        SympyPayload(kind = "analyze", a = expr.trim())
 
     fun buildSeries(
         mode: SeriesMode,
@@ -274,14 +274,14 @@ object ToolsPayloadBuilder {
     ): SympyPayload = when (mode) {
         SeriesMode.TAYLOR -> SympyPayload(
             kind = "taylor",
-            a = expr.trim().ifEmpty { "sin(x)" },
-            b = centerOrHalfPeriod.trim().ifEmpty { "0" },
+            a = expr.trim(),
+            b = centerOrHalfPeriod.trim(),
             c = orderOrTerms.coerceIn(1, 12).toString()
         )
         SeriesMode.FOURIER -> SympyPayload(
             kind = "fourier",
-            a = expr.trim().ifEmpty { "x" },
-            b = centerOrHalfPeriod.trim().ifEmpty { "pi" },
+            a = expr.trim(),
+            b = centerOrHalfPeriod.trim(),
             c = orderOrTerms.coerceIn(1, 8).toString()
         )
     }
@@ -296,13 +296,13 @@ object ToolsPayloadBuilder {
     ): SympyPayload = when (mode) {
         TangentAreaMode.TANGENT -> SympyPayload(
             kind = "tangent",
-            a = fExpr.trim().ifEmpty { "x^2 + 1" },
-            b = x0OrGExpr.trim().ifEmpty { "2" }
+            a = fExpr.trim(),
+            b = x0OrGExpr.trim()
         )
         TangentAreaMode.AREA -> SympyPayload(
             kind = "area",
-            a = fExpr.trim().ifEmpty { "x" },
-            b = x0OrGExpr.trim().ifEmpty { "x^2" },
+            a = fExpr.trim(),
+            b = x0OrGExpr.trim(),
             c = if (autoIntersection) "" else xMin.trim(),
             d = if (autoIntersection) "" else xMax.trim()
         )
@@ -313,9 +313,9 @@ object ToolsPayloadBuilder {
         for (b in bounds) {
             arr.put(
                 JSONArray().apply {
-                    put(b.variable.trim().ifEmpty { "x" })
-                    put(b.lo.trim().ifEmpty { "0" })
-                    put(b.hi.trim().ifEmpty { "1" })
+                    put(b.variable.trim())
+                    put(b.lo.trim())
+                    put(b.hi.trim())
                 }
             )
         }
@@ -333,7 +333,7 @@ object ToolsPayloadBuilder {
             .toString()
         return SympyPayload(
             kind = "multi",
-            a = integrand.trim().ifEmpty { "1" },
+            a = integrand.trim(),
             b = payloadJson
         )
     }
@@ -343,7 +343,7 @@ object ToolsPayloadBuilder {
         bounds: List<MultiBound>
     ): SympyPayload = SympyPayload(
         kind = "swap",
-        a = integrand.trim().ifEmpty { "1" },
+        a = integrand.trim(),
         b = buildMultiSpecJsonArray(bounds).toString()
     )
 
@@ -359,20 +359,20 @@ object ToolsPayloadBuilder {
         return when (op) {
             VectorCalcOp.GRAD -> SympyPayload(
                 kind = "grad",
-                a = scalarExpr.trim().ifEmpty { "x^2*y + y*z^2" },
+                a = scalarExpr.trim(),
                 b = vars
             )
             VectorCalcOp.LAP -> SympyPayload(
                 kind = "vec",
-                a = scalarExpr.trim().ifEmpty { "x^2 + y^2 + z^2" },
+                a = scalarExpr.trim(),
                 b = "lap",
                 c = vars
             )
             VectorCalcOp.DIV -> {
                 val comps = if (use3d) {
-                    "${fx.trim().ifEmpty { "0" }}, ${fy.trim().ifEmpty { "0" }}, ${fz.trim().ifEmpty { "0" }}"
+                    "${fx.trim()}, ${fy.trim()}, ${fz.trim()}"
                 } else {
-                    "${fx.trim().ifEmpty { "0" }}, ${fy.trim().ifEmpty { "0" }}"
+                    "${fx.trim()}, ${fy.trim()}"
                 }
                 SympyPayload(
                     kind = "vec",
@@ -382,7 +382,7 @@ object ToolsPayloadBuilder {
                 )
             }
             VectorCalcOp.CURL -> {
-                val comps = "${fx.trim().ifEmpty { "0" }}, ${fy.trim().ifEmpty { "0" }}, ${fz.trim().ifEmpty { "0" }}"
+                val comps = "${fx.trim()}, ${fy.trim()}, ${fz.trim()}"
                 SympyPayload(
                     kind = "vec",
                     a = comps,
@@ -402,12 +402,12 @@ object ToolsPayloadBuilder {
         vy: String,
         vz: String
     ): SympyPayload {
-        val u1 = ux.trim().ifEmpty { "0" }
-        val u2 = uy.trim().ifEmpty { "0" }
-        val u3 = uz.trim().ifEmpty { "0" }
-        val v1 = vx.trim().ifEmpty { "0" }
-        val v2 = vy.trim().ifEmpty { "0" }
-        val v3 = vz.trim().ifEmpty { "0" }
+        val u1 = ux.trim()
+        val u2 = uy.trim()
+        val u3 = uz.trim()
+        val v1 = vx.trim()
+        val v2 = vy.trim()
+        val v3 = vz.trim()
 
         return when (op) {
             Vector3dOp.DOT, Vector3dOp.CROSS -> SympyPayload(
@@ -442,13 +442,13 @@ object ToolsPayloadBuilder {
     ): SympyPayload {
         val serializedA = grid.joinToString(prefix = "[", postfix = "]", separator = ",") { row ->
             row.joinToString(prefix = "[", postfix = "]", separator = ",") { cell ->
-                cell.trim().ifEmpty { "0" }
+                cell.trim()
             }
         }
         val serializedB = if (op == "solve") {
             val rows = grid.size
             (0 until rows).joinToString(prefix = "[", postfix = "]", separator = ",") { r ->
-                val cell = rhsVector.getOrNull(r)?.trim()?.ifEmpty { "0" } ?: "0"
+                val cell = rhsVector.getOrNull(r)?.trim() ?: ""
                 "[$cell]"
             }
         } else {
@@ -463,14 +463,14 @@ object ToolsPayloadBuilder {
     }
 
     fun serializeBeamSpec(spanL: String, loads: List<BeamLoad>): String {
-        val parts = mutableListOf("L=${spanL.trim().ifEmpty { "6" }}")
+        val parts = mutableListOf("L=${spanL.trim()}")
         for (ld in loads) {
-            val mag = ld.magnitude.trim().ifEmpty { "0" }
-            val start = ld.posOrStart.trim().ifEmpty { "0" }
+            val mag = ld.magnitude.trim()
+            val start = ld.posOrStart.trim()
             when (ld.kind) {
                 BeamLoadKind.POINT -> parts.add("P=$mag@$start")
                 BeamLoadKind.DISTRIBUTED -> {
-                    val end = ld.endPos.trim().ifEmpty { spanL.trim().ifEmpty { "6" } }
+                    val end = ld.endPos.trim()
                     parts.add("w=$mag@$start-$end")
                 }
             }
@@ -482,10 +482,9 @@ object ToolsPayloadBuilder {
         SympyPayload(kind = "beam", a = serializeBeamSpec(spanL, loads))
 
     fun serializeForcesSpec(rows: List<ForceRow>): String =
-        rows.ifEmpty { listOf(ForceRow("100", "0")) }
-            .joinToString("; ") { row ->
-                "${row.magnitude.trim().ifEmpty { "0" }} ${row.angleDeg.trim().ifEmpty { "0" }}"
-            }
+        rows.joinToString("; ") { row ->
+            "${row.magnitude.trim()} ${row.angleDeg.trim()}"
+        }
 
     fun buildForces(rows: List<ForceRow>): SympyPayload =
         SympyPayload(kind = "forces", a = serializeForcesSpec(rows))
@@ -514,10 +513,10 @@ object ToolsPayloadBuilder {
         }
         KinematicsMode.PROJECTILE -> {
             val spec = buildList {
-                add("v0=${projV0.trim().ifEmpty { "20" }}")
-                add("angle=${projAngle.trim().ifEmpty { "30" }}")
-                add("h0=${projH0.trim().ifEmpty { "0" }}")
-                add("g=${projG.trim().ifEmpty { "9.81" }}")
+                add("v0=${projV0.trim()}")
+                add("angle=${projAngle.trim()}")
+                add("h0=${projH0.trim()}")
+                add("g=${projG.trim()}")
             }.joinToString("; ")
             SympyPayload(kind = "proj", a = spec)
         }
@@ -526,19 +525,19 @@ object ToolsPayloadBuilder {
     fun buildOdeOrTransform(op: String, expr: String): SympyPayload =
         SympyPayload(
             kind = op.trim().ifEmpty { "ode" },
-            a = expr.trim().ifEmpty { "y' + 2*y = e^(-x)" }
+            a = expr.trim()
         )
 
     fun buildComplex(expr: String): SympyPayload =
         SympyPayload(
             kind = "complex",
-            a = expr.trim().ifEmpty { "(3 + 4*i)/(1 - 2*i)" }
+            a = expr.trim()
         )
 
     fun buildStats(dataset: String): SympyPayload =
         SympyPayload(
             kind = "stats",
-            a = dataset.trim().ifEmpty { "12, 15, 18, 22, 22, 25, 30" }
+            a = dataset.trim()
         )
 
     fun buildUnits(
@@ -551,7 +550,7 @@ object ToolsPayloadBuilder {
         if (customExpression.isNotBlank()) {
             return SympyPayload(kind = "units", a = customExpression.trim())
         }
-        val cleanVal = value.trim().ifEmpty { "1" }
+        val cleanVal = value.trim().replace(',', '.').ifEmpty { "0" }
         val from = fromUnit.trim().ifEmpty { category.units.first() }
         val to = toUnit.trim().ifEmpty { category.units.last() }
         return if (category == UnitCategory.TEMP) {

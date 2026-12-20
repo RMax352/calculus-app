@@ -11,3 +11,4 @@ print('result', str(r.get('result'))[:100], 'secs', round(dt, 1))
 C = mpf(2); y = lambda x: lambertw(C - exp(-3 * x - 1) / 3 - exp(-x - 1)).real + 1
 res = [abs(exp(x) * y(x) * diff(y, x) - (exp(-y(x)) + exp(-2 * x - y(x)))) for x in (mpf('0.3'), mpf('1.1'), mpf('-0.2'))]
 print('residual max', max(res), 'PASS' if ok and max(res) < 1e-30 else 'FAIL')
+sys.exit(0 if (ok and max(res) < 1e-30) else 1)
