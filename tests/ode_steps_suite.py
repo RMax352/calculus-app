@@ -77,5 +77,4 @@ for k, (q, titles, needs) in enumerate(CASES):
     json.dump(log, open('/tmp/steps_log/case%d.json' % k, 'w'), ensure_ascii=False)
     if not ok: bad += 1; print('FAIL', q, why)
 print(len(CASES), 'cases, bad', bad)
-if bad > 0:
-    sys.exit(1)
+sys.exit(1 if bad else 0)

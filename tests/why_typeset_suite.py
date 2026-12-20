@@ -9,3 +9,4 @@ for k, (ar, en) in api.WHY.items():
         if re.search(r"[\^*²√∞∫·]|\binf\b|\bint\b|\bsqrt\b|[A-Za-z]'|\b\d+/\d+", plain): bad += 1; print('PLAIN', k, plain)
         if t.count('$') % 2: bad += 1; print('ODD $', k)
 print('why texts', n, 'plain-math fails', bad)
+sys.exit(1 if bad else 0)
