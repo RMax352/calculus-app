@@ -98,8 +98,8 @@ class SympyBridge(
                 api.callAttr("run_limited", kind, a, b, c, d, timeoutSeconds).toString()
             }
             val translator = translatorDeferred.await()
-            val translatedJson = translator.translateSympyJson(rawJson, lang)
-            SympyResult.fromJson(translatedJson)
+            val parsed = SympyResult.fromJson(rawJson)
+            translator.translateSympyResult(parsed, lang)
         } catch (t: Throwable) {
             val msg = Translator.sanitizeZeroArabic(t.message ?: "Symbolic evaluation failed")
             val isPt = lang.trim().lowercase().startsWith("pt")
