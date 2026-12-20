@@ -27,17 +27,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.Backspace
-import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
-import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Menu
-import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Search
@@ -52,7 +48,6 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.InputChip
@@ -97,6 +92,7 @@ import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
 import com.ahmed.calculus.ui.components.StepsBottomSheet
+import com.ahmed.calculus.ui.components.SymbolicResultCard
 import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -143,6 +139,8 @@ fun ToolsScreen(
 
     var stepsSheetResult by remember { mutableStateOf<SympyResult?>(null) }
     var stepsSheetPlotExpr by remember { mutableStateOf<String?>(null) }
+    var exportingPdf by remember { mutableStateOf(false) }
+    var pdfExportError by remember(state.selectedTool, state.result) { mutableStateOf(false) }
 
     LaunchedEffect(state.keypadVisible) {
         if (state.keypadVisible) keyboardController?.hide()
@@ -484,19 +482,33 @@ fun ToolsScreen(
                             }
                             val plotExpr = resolvePlotCandidate(toolId, state, cleanRes)
                             val calcExpr = resolveCalcCandidate(toolId, state, cleanRes)
-                            RichToolResultCard(
+                            SymbolicResultCard(
                                 result = cleanRes,
                                 strings = strings,
                                 isPt = isPt,
                                 plotCandidate = plotExpr,
                                 calcCandidate = calcExpr,
+                                isExportingPdf = exportingPdf,
+                                pdfExportError = pdfExportError,
+                                onDismissPdfError = { pdfExportError = false },
                                 onOpenSteps = {
                                     stepsSheetResult = res
                                     stepsSheetPlotExpr = plotExpr
                                 },
                                 onExportPdf = {
-                                    scope.launch {
-                                        SolutionExporter.shareSolutionPdf(context, res, isPt)
+                                    if (!exportingPdf) {
+                                        scope.launch {
+                                            exportingPdf = true
+                                            pdfExportError = false
+                                            try {
+                                                val exported = SolutionExporter.shareSolutionPdf(context, res, isPt)
+                                                if (!exported) {
+                                                    pdfExportError = true
+                                                }
+                                            } finally {
+                                                exportingPdf = false
+                                            }
+                                        }
                                     }
                                 },
                                 onPlotInGraph = onPlotInGraph,
@@ -789,6 +801,7 @@ private fun FuncAnalyzeSection(
             ClickableLatexField(
                 rawExpr = state.analyzeExpr,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.AnalyzeExpr,
+                activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditExpr
             )
             Button(
@@ -846,6 +859,7 @@ private fun TaylorFourierSection(
             ClickableLatexField(
                 rawExpr = state.seriesExpr,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.SeriesExpr,
+                activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditExpr
             )
 
@@ -865,6 +879,7 @@ private fun TaylorFourierSection(
                     ClickableLatexField(
                         rawExpr = state.seriesParam,
                         isActive = state.keypadVisible && state.activeField == ActiveEditorField.SeriesParam,
+                        activeEditorLatex = state.activeEditorLatex,
                         onClick = onEditParam
                     )
                 }
@@ -943,6 +958,7 @@ private fun TangentAreaSection(
             ClickableLatexField(
                 rawExpr = state.tanAreaF,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaF,
+                activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditF
             )
 
@@ -956,6 +972,7 @@ private fun TangentAreaSection(
             ClickableLatexField(
                 rawExpr = state.tanAreaSecond,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaSecond,
+                activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditSecond
             )
 
@@ -980,6 +997,7 @@ private fun TangentAreaSection(
                             ClickableLatexField(
                                 rawExpr = state.tanAreaXMin,
                                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaXMin,
+                                activeEditorLatex = state.activeEditorLatex,
                                 onClick = onEditXMin
                             )
                         }
@@ -988,6 +1006,7 @@ private fun TangentAreaSection(
                             ClickableLatexField(
                                 rawExpr = state.tanAreaXMax,
                                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaXMax,
+                                activeEditorLatex = state.activeEditorLatex,
                                 onClick = onEditXMax
                             )
                         }
@@ -1057,6 +1076,7 @@ private fun MultiIntegralSection(
             ClickableLatexField(
                 rawExpr = state.multiIntegrand,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.MultiIntegrand,
+                activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditIntegrand
             )
 
@@ -1082,6 +1102,7 @@ private fun MultiIntegralSection(
                             rawExpr = bound.lo,
                             isActive = state.keypadVisible &&
                                 state.activeField == ActiveEditorField.MultiBoundField(idx, false),
+                            activeEditorLatex = state.activeEditorLatex,
                             onClick = { onEditBound(idx, false) }
                         )
                     }
@@ -1091,6 +1112,7 @@ private fun MultiIntegralSection(
                             rawExpr = bound.hi,
                             isActive = state.keypadVisible &&
                                 state.activeField == ActiveEditorField.MultiBoundField(idx, true),
+                            activeEditorLatex = state.activeEditorLatex,
                             onClick = { onEditBound(idx, true) }
                         )
                     }
@@ -1234,14 +1256,15 @@ private fun VectorCalcSection(
                 ClickableLatexField(
                     rawExpr = state.vecScalarExpr,
                     isActive = state.keypadVisible && state.activeField == ActiveEditorField.VecScalar,
+                    activeEditorLatex = state.activeEditorLatex,
                     onClick = onEditScalar
                 )
             } else {
                 FieldLabel(if (isPt) "Componentes do campo vetorial F = (Fx, Fy, Fz)" else "Vector field components F = (Fx, Fy, Fz)")
-                LabeledLatexRow("Fx", state.vecFx, state.keypadVisible && state.activeField == ActiveEditorField.VecFx, onEditFx)
-                LabeledLatexRow("Fy", state.vecFy, state.keypadVisible && state.activeField == ActiveEditorField.VecFy, onEditFy)
+                LabeledLatexRow("Fx", state.vecFx, state.keypadVisible && state.activeField == ActiveEditorField.VecFx, state.activeEditorLatex, onEditFx)
+                LabeledLatexRow("Fy", state.vecFy, state.keypadVisible && state.activeField == ActiveEditorField.VecFy, state.activeEditorLatex, onEditFy)
                 if (state.vectorCalc3d || state.vectorCalcOp == VectorCalcOp.CURL) {
-                    LabeledLatexRow("Fz", state.vecFz, state.keypadVisible && state.activeField == ActiveEditorField.VecFz, onEditFz)
+                    LabeledLatexRow("Fz", state.vecFz, state.keypadVisible && state.activeField == ActiveEditorField.VecFz, state.activeEditorLatex, onEditFz)
                 }
             }
 
@@ -1326,6 +1349,7 @@ private fun Vectors3dSection(
                         ClickableLatexField(
                             rawExpr = v,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.Vec3dComp(false, idx),
+                            activeEditorLatex = state.activeEditorLatex,
                             onClick = { onEditComp(false, idx) }
                         )
                     }
@@ -1344,6 +1368,7 @@ private fun Vectors3dSection(
                             ClickableLatexField(
                                 rawExpr = v,
                                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.Vec3dComp(true, idx),
+                                activeEditorLatex = state.activeEditorLatex,
                                 onClick = { onEditComp(true, idx) }
                             )
                         }
@@ -1602,6 +1627,7 @@ private fun BeamSection(
                 label = if (isPt) "Vão L (m)" else "Span L (m)",
                 value = state.beamSpanL,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.BeamSpan,
+                activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditSpan
             )
 
@@ -1658,6 +1684,7 @@ private fun BeamSection(
                                 ClickableLatexField(
                                     rawExpr = load.magnitude,
                                     isActive = state.keypadVisible && state.activeField == ActiveEditorField.BeamLoadField(idx, 0),
+                                    activeEditorLatex = state.activeEditorLatex,
                                     onClick = { onEditLoad(idx, 0) }
                                 )
                             }
@@ -1670,6 +1697,7 @@ private fun BeamSection(
                                 ClickableLatexField(
                                     rawExpr = load.posOrStart,
                                     isActive = state.keypadVisible && state.activeField == ActiveEditorField.BeamLoadField(idx, 1),
+                                    activeEditorLatex = state.activeEditorLatex,
                                     onClick = { onEditLoad(idx, 1) }
                                 )
                             }
@@ -1683,6 +1711,7 @@ private fun BeamSection(
                                     ClickableLatexField(
                                         rawExpr = load.endPos,
                                         isActive = state.keypadVisible && state.activeField == ActiveEditorField.BeamLoadField(idx, 2),
+                                        activeEditorLatex = state.activeEditorLatex,
                                         onClick = { onEditLoad(idx, 2) }
                                     )
                                 }
@@ -1792,6 +1821,7 @@ private fun ForcesSection(
                         ClickableLatexField(
                             rawExpr = row.magnitude,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ForceField(idx, false),
+                            activeEditorLatex = state.activeEditorLatex,
                             onClick = { onEditForce(idx, false) }
                         )
                     }
@@ -1800,6 +1830,7 @@ private fun ForcesSection(
                         ClickableLatexField(
                             rawExpr = row.angleDeg,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ForceField(idx, true),
+                            activeEditorLatex = state.activeEditorLatex,
                             onClick = { onEditForce(idx, true) }
                         )
                     }
@@ -1919,6 +1950,7 @@ private fun KinematicsSection(
                             ClickableLatexField(
                                 rawExpr = value,
                                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.SuvatField(sym),
+                                activeEditorLatex = state.activeEditorLatex,
                                 onClick = { onEditSuvat(sym) }
                             )
                         }
@@ -1956,6 +1988,7 @@ private fun KinematicsSection(
                         ClickableLatexField(
                             rawExpr = state.projV0,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("v0"),
+                            activeEditorLatex = state.activeEditorLatex,
                             onClick = { onEditProj("v0") }
                         )
                     }
@@ -1964,6 +1997,7 @@ private fun KinematicsSection(
                         ClickableLatexField(
                             rawExpr = state.projAngle,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("angle"),
+                            activeEditorLatex = state.activeEditorLatex,
                             onClick = { onEditProj("angle") }
                         )
                     }
@@ -1974,6 +2008,7 @@ private fun KinematicsSection(
                         ClickableLatexField(
                             rawExpr = state.projH0,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("h0"),
+                            activeEditorLatex = state.activeEditorLatex,
                             onClick = { onEditProj("h0") }
                         )
                     }
@@ -1982,6 +2017,7 @@ private fun KinematicsSection(
                         ClickableLatexField(
                             rawExpr = state.projG,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("g"),
+                            activeEditorLatex = state.activeEditorLatex,
                             onClick = { onEditProj("g") }
                         )
                     }
@@ -2067,6 +2103,7 @@ private fun OdeTransformSection(
             ClickableLatexField(
                 rawExpr = state.odeExpr,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.OdeExpr,
+                activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditExpr
             )
 
@@ -2108,6 +2145,7 @@ private fun ComplexPhasorSection(
             ClickableLatexField(
                 rawExpr = state.complexExpr,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.ComplexExpr,
+                activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditExpr
             )
             Button(
@@ -2521,6 +2559,7 @@ private fun PracticeSection(
                 ClickableLatexField(
                     rawExpr = state.practiceUserAnswer,
                     isActive = state.keypadVisible && state.activeField == ActiveEditorField.PracticeAnswer,
+                    activeEditorLatex = state.activeEditorLatex,
                     onClick = onEditAnswer
                 )
 
@@ -2573,214 +2612,6 @@ private fun PracticeSection(
                                 textSizeSp = 18f,
                                 color = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
                             )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-// =============================================================================
-// Shared Rich Result Card (LaTeX + Sections + StepsBottomSheet + Export PDF)
-// =============================================================================
-
-@Composable
-private fun RichToolResultCard(
-    result: SympyResult,
-    strings: UiStrings,
-    isPt: Boolean,
-    plotCandidate: String?,
-    calcCandidate: String?,
-    onOpenSteps: () -> Unit,
-    onExportPdf: () -> Unit,
-    onPlotInGraph: (String) -> Unit,
-    onOpenInCalculator: (String) -> Unit
-) {
-    val isError = result.error || !result.ok
-
-    ElevatedCard(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = result.title.ifBlank { if (isPt) "Resultado" else "Result" },
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
-                )
-                val verif = result.verificationText.ifBlank {
-                    if (isPt) result.verificationPt else result.verificationEn
-                }.ifBlank { result.check }
-                if (verif.isNotBlank() && !isError) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = verif,
-                        tint = LocalCalculusDesignTokens.current.verificationAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-
-            if (result.latex.isNotBlank()) {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp)
-                            .horizontalScroll(rememberScrollState())
-                    ) {
-                        LatexView(
-                            tex = result.latex,
-                            textSizeSp = 21f,
-                            displayMode = true,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
-            }
-
-            if (result.result.isNotBlank()) {
-                Text(
-                    text = result.result,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                )
-            }
-
-            if (result.decimal.isNotBlank()) {
-                Text(
-                    text = "≈ ${result.decimal}",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-
-            if (result.sections.isNotEmpty()) {
-                HorizontalDivider()
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    result.sections.forEach { sec ->
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainerLow,
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(10.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
-                            ) {
-                                if (sec.title.isNotBlank()) {
-                                    Text(
-                                        text = sec.title,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                if (sec.latex.isNotBlank()) {
-                                    Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                        LatexView(
-                                            tex = sec.latex,
-                                            textSizeSp = 16f,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                } else if (sec.value.isNotBlank()) {
-                                    Text(
-                                        text = sec.value,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (!isError) {
-                HorizontalDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (result.steps.isNotEmpty()) {
-                        FilledTonalButton(
-                            onClick = onOpenSteps,
-                            modifier = Modifier.weight(1f),
-                            shape = RoundedCornerShape(14.dp)
-                        ) {
-                            Icon(
-                                Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = if (isPt) "Ver passo a passo" else "Step-by-step",
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = onExportPdf,
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp)
-                    ) {
-                        Icon(
-                            Icons.Rounded.PictureAsPdf,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            text = if (isPt) "Exportar PDF" else "Export PDF",
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                if (plotCandidate != null || calcCandidate != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        if (plotCandidate != null) {
-                            FilledTonalButton(
-                                onClick = { onPlotInGraph(plotCandidate) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Icon(Icons.AutoMirrored.Rounded.ShowChart, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(strings.plotInGraph, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                        }
-                        if (calcCandidate != null) {
-                            OutlinedButton(
-                                onClick = { onOpenInCalculator(calcCandidate) },
-                                modifier = Modifier.weight(1f),
-                                shape = RoundedCornerShape(14.dp)
-                            ) {
-                                Icon(Icons.Rounded.Calculate, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(strings.openInCalculator, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
                         }
                     }
                 }
@@ -2880,8 +2711,6 @@ private fun ToolMathKeypadDock(
                     label = { Text(",") }
                 )
             }
-            FilterChip(selected = false, onClick = { onInsertToken(MathKeyToken.MoveLeft) }, label = { Text("◀") })
-            FilterChip(selected = false, onClick = { onInsertToken(MathKeyToken.MoveRight) }, label = { Text("▶") })
         }
 
         MathKeypad(
@@ -2933,6 +2762,7 @@ private fun LabeledLatexRow(
     label: String,
     value: String,
     isActive: Boolean,
+    activeEditorLatex: String = "",
     onClick: () -> Unit
 ) {
     Row(
@@ -2952,7 +2782,12 @@ private fun LabeledLatexRow(
             )
         }
         Box(modifier = Modifier.weight(1f)) {
-            ClickableLatexField(rawExpr = value, isActive = isActive, onClick = onClick)
+            ClickableLatexField(
+                rawExpr = value,
+                isActive = isActive,
+                activeEditorLatex = activeEditorLatex,
+                onClick = onClick
+            )
         }
     }
 }
@@ -3042,10 +2877,13 @@ private fun InlineNumericPad(
 private fun ClickableLatexField(
     rawExpr: String,
     isActive: Boolean,
+    activeEditorLatex: String = "",
     onClick: () -> Unit
 ) {
-    val tex = remember(rawExpr) {
-        if (rawExpr.isBlank()) {
+    val tex = remember(rawExpr, isActive, activeEditorLatex) {
+        if (isActive) {
+            activeEditorLatex.ifBlank { "\\fgcolor{#FFA451}{\\vert}" }
+        } else if (rawExpr.isBlank()) {
             "\\square"
         } else {
             runCatching {

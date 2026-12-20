@@ -291,7 +291,7 @@ fun CalculatorScreen(
                     ) {
                         LatexView(
                             tex = uiState.exprLatex,
-                            textSizeSp = 28f * settings.fontScale,
+                            textSizeSp = 28f,
                             color = MaterialTheme.colorScheme.onSurface,
                             displayMode = true,
                             keepPreviousWhileLoading = true,
@@ -330,7 +330,7 @@ fun CalculatorScreen(
                                 ) {
                                     LatexView(
                                         tex = sympyRes.latex,
-                                        textSizeSp = 22f * settings.fontScale,
+                                        textSizeSp = 22f,
                                         color = MaterialTheme.colorScheme.primary,
                                         displayMode = false
                                     )
@@ -380,6 +380,16 @@ fun CalculatorScreen(
                                 modifier = Modifier.fillMaxWidth()
                             )
                         }
+                    } else if (uiState.liveScalar.isNotBlank()) {
+                        Text(
+                            text = "= ${uiState.liveScalar}",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            textAlign = TextAlign.End,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     }
 
                     // Action pills: Ver passos (N), Plotar no gráfico, and SymPy suggestions
@@ -387,7 +397,7 @@ fun CalculatorScreen(
                     val hasSections = sympyRes?.sections?.isNotEmpty() == true
                     val hasDetails = hasSteps || hasSections
                     val hasSuggest = sympyRes?.suggest?.isNotEmpty() == true
-                    val canPlot = !uiState.graphableExpr.isNullOrBlank() && (sympyRes != null || !uiState.isEmpty)
+                    val canPlot = !uiState.graphableExpr.isNullOrBlank() && sympyRes != null
 
                     if (hasDetails || hasSuggest || canPlot) {
                         Row(

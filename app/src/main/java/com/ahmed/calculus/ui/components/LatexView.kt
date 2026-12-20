@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ahmed.calculus.ui.theme.LocalMathFontScale
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -223,8 +224,9 @@ fun LatexView(
     keepPreviousWhileLoading: Boolean = false,
     cacheable: Boolean = true
 ) {
+    val scaledTextSizeSp = textSizeSp * LocalMathFontScale.current
     if (tex.isBlank()) {
-        Spacer(modifier = modifier.height((textSizeSp * 1.2f).dp))
+        Spacer(modifier = modifier.height((scaledTextSizeSp * 1.2f).dp))
         return
     }
 
@@ -241,7 +243,7 @@ fun LatexView(
     }
 
     val density = LocalDensity.current
-    val textSizePx = with(density) { textSizeSp.sp.toPx() }
+    val textSizePx = with(density) { scaledTextSizeSp.sp.toPx() }
     val sizePxInt = textSizePx.roundToInt().coerceIn(8, 240)
     val colorArgb = color.toArgb()
     val renderKey = remember(tex, sizePxInt, colorArgb, displayMode) {
@@ -336,7 +338,7 @@ fun LatexView(
             text = fallback,
             modifier = modifier,
             color = color,
-            fontSize = textSizeSp.sp,
+            fontSize = scaledTextSizeSp.sp,
             fontFamily = FontFamily.Monospace,
             maxLines = 3,
             overflow = TextOverflow.Ellipsis
@@ -358,7 +360,8 @@ fun MixedLatexText(
     textStyle: TextStyle? = null
 ) {
     if (text.isBlank()) return
-    val resolvedStyle = textStyle ?: LocalTextStyle.current.copy(fontSize = textSizeSp.sp)
+    val scaledTextSizeSp = textSizeSp * LocalMathFontScale.current
+    val resolvedStyle = (textStyle ?: LocalTextStyle.current).copy(fontSize = scaledTextSizeSp.sp)
     val parts = remember(text) { splitInlineLatex(text) }
     if (parts.size == 1 && !parts[0].second) {
         Text(

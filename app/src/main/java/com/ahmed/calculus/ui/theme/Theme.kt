@@ -12,6 +12,7 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -19,6 +20,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.core.settings.ThemeMode
+
+val LocalMathFontScale = compositionLocalOf { 1.0f }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
@@ -41,9 +44,12 @@ fun CalculusTheme(
         settings.useDynamicColor,
         systemDark
     ) {
+        val useDynamic = settings.useDynamicColor &&
+            dynamicSupported &&
+            settings.themeMode.supportsDynamicColor
         when (settings.themeMode) {
             ThemeMode.TRUE_OLED -> {
-                val base = if (settings.useDynamicColor && dynamicSupported) {
+                val base = if (useDynamic) {
                     dynamicDarkColorScheme(context)
                 } else {
                     seedDarkScheme(settings.seedPalette)
@@ -54,14 +60,14 @@ fun CalculusTheme(
                 DarkEmeraldThemeScheme
             }
             ThemeMode.LIGHT -> {
-                if (settings.useDynamicColor && dynamicSupported) {
+                if (useDynamic) {
                     dynamicLightColorScheme(context)
                 } else {
                     seedLightScheme(settings.seedPalette)
                 }
             }
             ThemeMode.SYSTEM -> {
-                if (settings.useDynamicColor && dynamicSupported) {
+                if (useDynamic) {
                     if (systemDark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
                 } else {
                     if (systemDark) seedDarkScheme(settings.seedPalette) else seedLightScheme(settings.seedPalette)
@@ -100,9 +106,15 @@ fun CalculusTheme(
         }
     }
 
+    val mathFontScale = settings.fontScale.coerceIn(
+        AppSettings.MIN_FONT_SCALE,
+        AppSettings.MAX_FONT_SCALE
+    )
+
     CompositionLocalProvider(
         LocalCalculusColors provides calculusColors,
-        LocalCalculusDesignTokens provides designTokens
+        LocalCalculusDesignTokens provides designTokens,
+        LocalMathFontScale provides mathFontScale
     ) {
         MaterialExpressiveTheme(
             colorScheme = colorScheme,

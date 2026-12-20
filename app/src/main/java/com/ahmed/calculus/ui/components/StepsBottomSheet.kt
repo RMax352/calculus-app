@@ -104,6 +104,7 @@ fun StepsBottomSheet(
     var displayMode by rememberSaveable { mutableStateOf(StepsDisplayMode.DIDACTIC) }
     var copied by remember { mutableStateOf(false) }
     var exportingPdf by remember { mutableStateOf(false) }
+    var pdfExportError by remember(result) { mutableStateOf(false) }
     val expandedMicroSteps = remember { mutableStateMapOf<Int, Boolean>() }
 
     LaunchedEffect(copied) {
@@ -388,8 +389,12 @@ fun StepsBottomSheet(
                         if (!exportingPdf) {
                             scope.launch {
                                 exportingPdf = true
+                                pdfExportError = false
                                 try {
-                                    SolutionExporter.shareSolutionPdf(context, result, isPt)
+                                    val exported = SolutionExporter.shareSolutionPdf(context, result, isPt)
+                                    if (!exported) {
+                                        pdfExportError = true
+                                    }
                                 } finally {
                                     exportingPdf = false
                                 }
@@ -420,6 +425,15 @@ fun StepsBottomSheet(
                         maxLines = 1
                     )
                 }
+            }
+
+            if (pdfExportError) {
+                Spacer(modifier = Modifier.height(8.dp))
+                PdfExportErrorBanner(
+                    message = strings.pdfExportError,
+                    closeDescription = strings.close,
+                    onDismiss = { pdfExportError = false }
+                )
             }
 
             Spacer(modifier = Modifier.height(12.dp))
@@ -455,43 +469,15 @@ fun StepsBottomSheet(
 
                 if (result.sections.isNotEmpty()) {
                     itemsIndexed(result.sections) { _, sec ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surfaceContainer,
-                            border = BorderStroke(1.dp, LocalCalculusColors.current.subtleBorder)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (sec.title.isNotBlank()) {
-                                    Text(
-                                        text = sec.title,
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = MaterialTheme.colorScheme.primary
-                                    )
-                                }
-                                if (sec.latex.isNotBlank()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState())
-                                    ) {
-                                        LatexView(
-                                            tex = sec.latex,
-                                            textSizeSp = 17f,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                } else if (sec.value.isNotBlank()) {
-                                    MixedLatexText(
-                                        text = sec.value,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                            }
-                        }
+                        SymbolicSectionCard(
+                            section = sec,
+                            containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                            cornerRadius = 16.dp,
+                            contentPadding = 12.dp,
+                            latexSizeSp = 17f,
+                            titleStyle = MaterialTheme.typography.titleSmall,
+                            showBorder = true
+                        )
                     }
                 }
 
@@ -649,7 +635,10 @@ private fun DidacticStepCard(
             }
 
             // Main equation transformation inside highlighted horizontally-scrollable box
-            val hasEquationContent = step.stepLatex.isNotBlank() || step.segs.isNotEmpty() || step.t.isNotBlank()
+            val hasEquationContent = step.stepLatex.isNotBlank() ||
+                step.segs.isNotEmpty() ||
+                step.t.isNotBlank() ||
+                step.en.isNotBlank()
             if (hasEquationContent) {
                 Surface(
                     modifier = Modifier.fillMaxWidth(),
@@ -681,6 +670,7 @@ private fun DidacticStepCard(
                         } else {
                             StepFallbackContent(
                                 step = step,
+                                isPt = isPt,
                                 mathSizeSp = 17f,
                                 textSizeSp = 14f
                             )
@@ -796,6 +786,7 @@ private fun SummaryStepCard(
             } else {
                 StepFallbackContent(
                     step = step,
+                    isPt = isPt,
                     mathSizeSp = 17f,
                     textSizeSp = 13.5f
                 )
@@ -808,6 +799,7 @@ private fun SummaryStepCard(
 @Composable
 private fun StepFallbackContent(
     step: SympyStep,
+    isPt: Boolean,
     mathSizeSp: Float,
     textSizeSp: Float
 ) {
@@ -839,12 +831,15 @@ private fun StepFallbackContent(
                 }
             }
         }
-    } else if (step.t.isNotBlank()) {
-        MixedLatexText(
-            text = step.t,
-            color = MaterialTheme.colorScheme.onSurface,
-            textSizeSp = textSizeSp,
-            mathSizeSp = mathSizeSp
-        )
+    } else {
+        val fallbackText = if (isPt) step.t else step.en.ifBlank { step.t }
+        if (fallbackText.isNotBlank()) {
+            MixedLatexText(
+                text = fallbackText,
+                color = MaterialTheme.colorScheme.onSurface,
+                textSizeSp = textSizeSp,
+                mathSizeSp = mathSizeSp
+            )
+        }
     }
 }
