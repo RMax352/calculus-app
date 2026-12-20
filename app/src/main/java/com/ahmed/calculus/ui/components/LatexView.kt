@@ -15,9 +15,12 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -32,17 +35,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ahmed.calculus.core.latex.JLatexMathSanitizer
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import ru.noties.jlatexmath.JLatexMathAndroid
 import ru.noties.jlatexmath.JLatexMathDrawable
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal val LatexRenderDispatcher: CoroutineDispatcher =
+    Dispatchers.Default.limitedParallelism(1)
 
 object JLatexMathInitializer {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -68,36 +79,83 @@ object JLatexMathInitializer {
     }
 }
 
-private data class LatexCacheKey(
+internal data class LatexCacheKey(
     val tex: String,
     val textSizePx: Int,
     val colorArgb: Int,
     val displayMode: Boolean
 )
 
-private object LatexBitmapCache {
-    private const val MAX_ENTRIES = 128
+private data class CachedBitmap(
+    val imageBitmap: ImageBitmap,
+    val byteCount: Int
+)
+
+private sealed interface LatexRenderState {
+    data object Loading : LatexRenderState
+    data class Ready(val bitmap: ImageBitmap) : LatexRenderState
+    data object Failed : LatexRenderState
+}
+
+private class PreviousBitmapHolder(var value: ImageBitmap? = null)
+
+internal object LatexBitmapCache {
+    private const val MIN_CACHE_BYTES = 2 * 1024 * 1024
+    private const val MAX_CACHE_BYTES = 12 * 1024 * 1024
     private const val MAX_BITMAP_WIDTH = 4096
     private const val MAX_BITMAP_HEIGHT = 2048
 
-    private val lru = LruCache<LatexCacheKey, ImageBitmap>(MAX_ENTRIES)
+    internal fun computeCacheBudgetBytes(
+        maxHeapBytes: Long = Runtime.getRuntime().maxMemory()
+    ): Int {
+        val heapFraction = (maxHeapBytes / 16L).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        return heapFraction.coerceIn(MIN_CACHE_BYTES, MAX_CACHE_BYTES)
+    }
 
-    fun renderOrNull(
+    private val lru = object : LruCache<LatexCacheKey, CachedBitmap>(computeCacheBudgetBytes()) {
+        override fun sizeOf(key: LatexCacheKey, value: CachedBitmap): Int {
+            return value.byteCount.coerceAtLeast(1)
+        }
+    }
+
+    internal fun buildKey(
+        tex: String,
+        textSizePx: Float,
+        colorArgb: Int,
+        displayMode: Boolean
+    ): LatexCacheKey? {
+        val trimmed = tex.trim()
+        if (trimmed.isEmpty()) return null
+        val sizePxInt = textSizePx.roundToInt().coerceIn(8, 240)
+        return LatexCacheKey(trimmed, sizePxInt, colorArgb, displayMode)
+    }
+
+    fun getCached(
         tex: String,
         textSizePx: Float,
         colorArgb: Int,
         displayMode: Boolean
     ): ImageBitmap? {
-        val trimmed = tex.trim()
-        if (trimmed.isEmpty()) return null
-        val sizePxInt = textSizePx.roundToInt().coerceIn(8, 240)
-        val key = LatexCacheKey(trimmed, sizePxInt, colorArgb, displayMode)
-        synchronized(lru) { lru.get(key) }?.let { return it }
+        val key = buildKey(tex, textSizePx, colorArgb, displayMode) ?: return null
+        return synchronized(lru) { lru.get(key) }?.imageBitmap
+    }
 
-        val preparedTex = JLatexMathSanitizer.sanitizeForJLatexMath(trimmed, displayMode)
+    fun renderOrNull(
+        tex: String,
+        textSizePx: Float,
+        colorArgb: Int,
+        displayMode: Boolean,
+        cacheable: Boolean = true
+    ): ImageBitmap? {
+        val key = buildKey(tex, textSizePx, colorArgb, displayMode) ?: return null
+        if (cacheable) {
+            synchronized(lru) { lru.get(key) }?.let { return it.imageBitmap }
+        }
+
+        val preparedTex = JLatexMathSanitizer.sanitizeForJLatexMath(key.tex, displayMode)
         return try {
             val drawable = JLatexMathDrawable.builder(preparedTex)
-                .textSize(sizePxInt.toFloat())
+                .textSize(key.textSizePx.toFloat())
                 .color(colorArgb)
                 .padding(4)
                 .build()
@@ -113,13 +171,22 @@ private object LatexBitmapCache {
             drawable.setBounds(0, 0, width, height)
             drawable.draw(canvas)
 
+            val byteCount = bitmap.allocationByteCount.coerceAtLeast(1)
             val imageBitmap = bitmap.asImageBitmap()
-            synchronized(lru) { lru.put(key, imageBitmap) }
+            if (cacheable && byteCount <= lru.maxSize()) {
+                synchronized(lru) { lru.put(key, CachedBitmap(imageBitmap, byteCount)) }
+            }
             imageBitmap
         } catch (_: Throwable) {
             null
         }
     }
+
+    internal fun sanitizeForJLatexMath(raw: String, displayMode: Boolean): String =
+        JLatexMathSanitizer.sanitizeForJLatexMath(raw, displayMode)
+
+    fun fallbackPlainText(raw: String): String =
+        JLatexMathSanitizer.fallbackPlainText(raw)
 }
 
 @Composable
@@ -128,7 +195,9 @@ fun LatexView(
     modifier: Modifier = Modifier,
     textSizeSp: Float = 20f,
     color: Color = LocalContentColor.current,
-    displayMode: Boolean = false
+    displayMode: Boolean = false,
+    keepPreviousWhileLoading: Boolean = false,
+    cacheable: Boolean = true
 ) {
     if (tex.isBlank()) {
         Spacer(modifier = modifier.height((textSizeSp * 1.2f).dp))
@@ -140,30 +209,99 @@ fun LatexView(
     val appContext = context.applicationContext ?: context
     LaunchedEffect(appContext) {
         if (!isReady) {
-            JLatexMathInitializer.initAsync(appContext)
+            withFrameNanos { }
+            if (!JLatexMathInitializer.isReady.value) {
+                JLatexMathInitializer.initAsync(appContext)
+            }
         }
     }
 
     val density = LocalDensity.current
     val textSizePx = with(density) { textSizeSp.sp.toPx() }
+    val sizePxInt = textSizePx.roundToInt().coerceIn(8, 240)
     val colorArgb = color.toArgb()
+    val renderKey = remember(tex, sizePxInt, colorArgb, displayMode) {
+        LatexCacheKey(tex.trim(), sizePxInt, colorArgb, displayMode)
+    }
 
-    val rendered = if (isReady) {
-        remember(tex, textSizePx.roundToInt(), colorArgb, displayMode) {
-            LatexBitmapCache.renderOrNull(
+    val cachedBitmap = remember(isReady, renderKey, cacheable) {
+        if (isReady && cacheable) {
+            LatexBitmapCache.getCached(
                 tex = tex,
                 textSizePx = textSizePx,
                 colorArgb = colorArgb,
                 displayMode = displayMode
             )
+        } else {
+            null
         }
-    } else {
-        null
     }
 
-    if (rendered != null) {
+    val previousBitmapHolder = remember(keepPreviousWhileLoading, colorArgb) {
+        PreviousBitmapHolder()
+    }
+
+    val renderResult by produceState<Pair<LatexCacheKey, LatexRenderState>>(
+        initialValue = if (cachedBitmap != null) {
+            renderKey to LatexRenderState.Ready(cachedBitmap)
+        } else {
+            renderKey to LatexRenderState.Loading
+        },
+        isReady,
+        renderKey,
+        cacheable
+    ) {
+        if (cachedBitmap != null) {
+            value = renderKey to LatexRenderState.Ready(cachedBitmap)
+            return@produceState
+        }
+        if (!isReady) {
+            value = renderKey to LatexRenderState.Loading
+            return@produceState
+        }
+        value = renderKey to LatexRenderState.Loading
+        val rendered = withContext(LatexRenderDispatcher) {
+            ensureActive()
+            LatexBitmapCache.renderOrNull(
+                tex = tex,
+                textSizePx = textSizePx,
+                colorArgb = colorArgb,
+                displayMode = displayMode,
+                cacheable = cacheable
+            )
+        }
+        value = if (rendered != null) {
+            renderKey to LatexRenderState.Ready(rendered)
+        } else {
+            renderKey to LatexRenderState.Failed
+        }
+    }
+
+    val currentState: LatexRenderState = when {
+        cachedBitmap != null -> LatexRenderState.Ready(cachedBitmap)
+        renderResult.first == renderKey -> renderResult.second
+        else -> LatexRenderState.Loading
+    }
+
+    val displayBitmap: ImageBitmap? = when (currentState) {
+        is LatexRenderState.Ready -> currentState.bitmap
+        LatexRenderState.Loading -> if (keepPreviousWhileLoading) previousBitmapHolder.value else null
+        LatexRenderState.Failed -> null
+    }
+
+    SideEffect {
+        if (keepPreviousWhileLoading) {
+            when (currentState) {
+                is LatexRenderState.Ready -> previousBitmapHolder.value = currentState.bitmap
+                LatexRenderState.Failed -> previousBitmapHolder.value = null
+                LatexRenderState.Loading -> Unit
+            }
+        }
+    }
+
+    if (displayBitmap != null) {
         Image(
-            bitmap = rendered,
+            bitmap = displayBitmap,
             contentDescription = tex,
             contentScale = ContentScale.Inside,
             modifier = modifier

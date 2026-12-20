@@ -47,6 +47,7 @@ def badraw(r,st,lvl=0):
     if type(r).__name__=='RewriteRule': r.rewritten=r.rewritten*3
 E._rule_ar_raw=badraw
 E.STEP_STATS['dropped']=0
+api._CACHE.clear()
 r,st=steps_of('integral sin(x)^2 dx')
 E._rule_ar_raw=orig_raw
 if E.STEP_STATS['dropped']<1: f+=1;print('INT-FAULT-NOT-DROPPED',st)
