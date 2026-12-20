@@ -21,3 +21,4 @@ for f,a,b in cases:
     except Exception as e: ok=False
     if not ok: bad+=1;print('BAD',f,a,b,res,len(r.get('steps',[])))
 print('tricks2 total',len(cases),'bad',bad)
+sys.exit(1 if bad else 0)
