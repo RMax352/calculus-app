@@ -154,7 +154,6 @@ fun GraphCanvas(
     var calloutSize by remember { mutableStateOf(IntSize.Zero) }
     val inertiaJobHolder = remember { object { var job: Job? = null } }
     val buffers3d = remember { Graph3dScratchBuffers() }
-    val density = LocalDensity.current
 
     Box(
         modifier = modifier

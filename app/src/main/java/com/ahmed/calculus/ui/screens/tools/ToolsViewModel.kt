@@ -590,8 +590,8 @@ class ToolsViewModel : ViewModel() {
 
         val validationError = validateToolInputs(state, tool, lang)
         if (validationError != null) {
-            toolResults[tool] = validationError
-            _uiState.update { it.copy(isLoading = false, result = validationError) }
+            toolResults[tool] = CachedToolResult(validationError, lang)
+            _uiState.update { it.copy(isLoading = false, result = validationError, resultLang = lang) }
             return
         }
 
@@ -915,8 +915,8 @@ class ToolsViewModel : ViewModel() {
         if (state.multiBounds.size != 2 || state.multiCoord != MultiCoord.CART) return
         val validationError = validateToolInputs(state, ToolId.MULTI_INTEGRAL, lang)
         if (validationError != null) {
-            toolResults[ToolId.MULTI_INTEGRAL] = validationError
-            _uiState.update { it.copy(isLoading = false, result = validationError) }
+            toolResults[ToolId.MULTI_INTEGRAL] = CachedToolResult(validationError, lang)
+            _uiState.update { it.copy(isLoading = false, result = validationError, resultLang = lang) }
             return
         }
         val payload = ToolsPayloadBuilder.buildMultiSwap(state.multiIntegrand, state.multiBounds)
