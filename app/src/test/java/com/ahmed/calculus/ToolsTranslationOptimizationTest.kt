@@ -76,7 +76,7 @@ class ToolsTranslationOptimizationTest {
         }
         """.trimIndent()
 
-        val ptResult = SympyResult.fromJson(translator.translateSympyJson(rawJson, "pt-BR"))
+        val ptResult = translator.translateSympyResult(SympyResult.fromJson(rawJson), "pt-BR")
         val switchedToEn = resolveLocalizedSympyResult(
             result = ptResult,
             resultLang = "pt-BR",
