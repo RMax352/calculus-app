@@ -23,7 +23,6 @@ import org.json.JSONObject
 
 interface SympyPythonGateway {
     fun ensureStarted(context: Context?)
-    fun warmup()
     fun runLimited(
         kind: String,
         a: String,
@@ -54,10 +53,6 @@ class ChaquopySympyGateway : SympyPythonGateway {
         apiModule = Python.getInstance().getModule("api")
     }
 
-    override fun warmup() {
-        module().callAttr("warmup")
-    }
-
     override fun runLimited(
         kind: String,
         a: String,
@@ -80,11 +75,15 @@ class ChaquopySympyGateway : SympyPythonGateway {
 
 class SympyBridge(
     private val translatorDeferred: Deferred<Translator>,
+    appContext: Context? = null,
     private val gateway: SympyPythonGateway = ChaquopySympyGateway(),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + ioDispatcher)
 ) {
-    constructor(translator: Translator) : this(CompletableDeferred(translator))
+    constructor(translator: Translator) : this(CompletableDeferred(translator), null)
+
+    @Volatile
+    private var appContext: Context? = appContext?.applicationContext ?: appContext
 
     private val stateLock = Any()
     private var initStarted = false
@@ -99,16 +98,26 @@ class SympyBridge(
         synchronized(stateLock) { readySignal }
 
     fun startAsync(context: Context? = null) {
+        if (context != null) {
+            appContext = context.applicationContext ?: context
+        }
+        launchStartup(context?.applicationContext ?: context ?: appContext)
+    }
+
+    fun ensureStarted() {
+        val ctx = appContext ?: return
+        launchStartup(ctx)
+    }
+
+    private fun launchStartup(context: Context?) {
         val signal: CompletableDeferred<Unit> = synchronized(stateLock) {
             if (initStarted) return
             initStarted = true
             readySignal
         }
-        val appContext = context?.applicationContext ?: context
         scope.launch {
             try {
-                gateway.ensureStarted(appContext)
-                gateway.warmup()
+                gateway.ensureStarted(context)
                 while (true) {
                     val modeToApply: String? = synchronized(stateLock) {
                         val pending = pendingAngleMode
@@ -169,6 +178,8 @@ class SympyBridge(
         timeoutSeconds: Int = 22
     ): SympyResult = withContext(ioDispatcher) {
         try {
+            ensureStarted()
+            translatorDeferred.start()
             currentReadySignal().await()
             val rawJson = callMutex.withLock {
                 gateway.runLimited(kind, a, b, c, d, timeoutSeconds)

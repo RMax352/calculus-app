@@ -32,13 +32,11 @@ class SympyBridgeTest {
     private class FakeSympyPythonGateway : SympyPythonGateway {
         var started = false
         var startAttempts = 0
-        var warmupCalls = 0
         var cancelAllCalls = 0
         val settingsPayloads = mutableListOf<String>()
         val runCalls = mutableListOf<List<String>>()
 
         var onStart: (Int) -> Unit = {}
-        var onWarmup: () -> Unit = {}
         var onRunLimited: (String, String, String, String, String, Int) -> String = { _, _, _, _, _, _ ->
             """{"ok":true,"title":"Result","result":"2*x","latex":"2x"}"""
         }
@@ -47,11 +45,6 @@ class SympyBridgeTest {
             startAttempts++
             onStart(startAttempts)
             started = true
-        }
-
-        override fun warmup() {
-            warmupCalls++
-            onWarmup()
         }
 
         override fun runLimited(
@@ -139,7 +132,6 @@ class SympyBridgeTest {
 
         assertTrue(bridge.isReady.value)
         assertEquals(2, gateway.startAttempts)
-        assertEquals(1, gateway.warmupCalls)
 
         val secondRes = bridge.run(kind = "smart", a = "x^2", lang = "en")
         assertTrue(secondRes.ok)
@@ -161,8 +153,8 @@ class SympyBridgeTest {
         bridge.setAngle("deg")
         assertTrue(gateway.settingsPayloads.isEmpty())
 
-        // Simulate another setAngle arriving during warmup before _isReady flips
-        gateway.onWarmup = {
+        // Simulate another setAngle arriving during startup before _isReady flips
+        gateway.onStart = {
             launch(dispatcher) {
                 bridge.setAngle("grad")
             }

@@ -37,7 +37,6 @@ class ToolsViewModelTest {
         val translator = requireNotNull(Translator.fromAssetFileOrNull())
         val gateway = object : SympyPythonGateway {
             override fun ensureStarted(context: Context?) = Unit
-            override fun warmup() = Unit
             override fun runLimited(
                 kind: String,
                 a: String,

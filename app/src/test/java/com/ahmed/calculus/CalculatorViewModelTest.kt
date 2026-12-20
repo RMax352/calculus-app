@@ -52,7 +52,6 @@ class CalculatorViewModelTest {
         val settingsPayloads = mutableListOf<String>()
         val committed = mutableListOf<String>()
         override fun ensureStarted(context: Context?) = Unit
-        override fun warmup() = Unit
         override fun runLimited(
             kind: String,
             a: String,
