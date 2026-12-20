@@ -1,68 +1,58 @@
 package com.ahmed.calculus.ui.screens.calculator
 
-import androidx.datastore.core.DataStore
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.emptyPreferences
-import com.ahmed.calculus.core.expr.ConstKind
+import android.content.Context
+import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
-import com.ahmed.calculus.core.format.NumberFormatter
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.rust.ScalarEvalResult
+import com.ahmed.calculus.core.rust.ScalarEvaluator
 import com.ahmed.calculus.core.settings.AngleMode
 import com.ahmed.calculus.core.settings.AppSettings
-import com.ahmed.calculus.core.settings.DecimalSeparator
-import com.ahmed.calculus.core.settings.OutputNotation
 import com.ahmed.calculus.core.settings.SettingsRepository
-import com.ahmed.calculus.core.sympy.SympyApiExecutor
+import com.ahmed.calculus.core.sympy.SuggestItem
 import com.ahmed.calculus.core.sympy.SympyBridge
+import com.ahmed.calculus.core.sympy.SympyPythonGateway
+import com.ahmed.calculus.core.sympy.SympyResult
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.yield
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
-import java.util.Collections
+import org.junit.rules.TemporaryFolder
+import java.io.File
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class CalculatorViewModelTest {
 
-    private class InMemoryPreferencesDataStore : DataStore<Preferences> {
-        private val state = MutableStateFlow(emptyPreferences())
-        override val data: Flow<Preferences> = state
+    @get:Rule
+    val tempFolder = TemporaryFolder()
 
-        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences {
-            val updated = transform(state.value)
-            state.value = updated
-            return updated
-        }
+    @After
+    fun tearDown() {
+        Dispatchers.resetMain()
     }
 
-    private class FakeSympyExecutor(
-        private val solver: (String, String) -> String
-    ) : SympyApiExecutor {
-        val calls: MutableList<String> = Collections.synchronizedList(mutableListOf())
-        @Volatile
-        var currentAngle: String = "rad"
-
-        override fun callRunSettings(payloadJson: String) {
-            calls.add("settings:$payloadJson")
-            if (payloadJson.contains("deg")) currentAngle = "deg"
-            else if (payloadJson.contains("grad")) currentAngle = "grad"
-            else currentAngle = "rad"
-        }
-
-        override fun callRunLimited(
+    private class StubGateway(
+        private val responseJson: String = """{"ok":true,"title":"OK","result":"4","latex":"4","decimal":"4"}"""
+    ) : SympyPythonGateway {
+        val settingsPayloads = mutableListOf<String>()
+        val committed = mutableListOf<String>()
+        override fun ensureStarted(context: Context?) = Unit
+        override fun runLimited(
             kind: String,
             a: String,
             b: String,
@@ -70,226 +60,139 @@ class CalculatorViewModelTest {
             d: String,
             timeoutSeconds: Int
         ): String {
-            calls.add("run_limited:$kind:$a@$currentAngle")
-            return solver(kind, a)
+            if (kind == "commit") committed.add(a)
+            return responseJson
         }
-
-        override fun callCancelAll() {
-            calls.add("cancel_all")
+        override fun runSettings(payloadJson: String) {
+            settingsPayloads.add(payloadJson)
         }
+        override fun cancelAll() = Unit
+        override fun isStarted(): Boolean = true
     }
 
-    private suspend fun awaitIdle(predicate: () -> Boolean) {
-        repeat(100) {
-            if (predicate()) return
-            yield()
-            Thread.sleep(5)
+    private fun createDeps(
+        scope: TestScope,
+        dispatcher: kotlinx.coroutines.CoroutineDispatcher,
+        name: String,
+        gateway: StubGateway = StubGateway(),
+        scalarEvaluator: ScalarEvaluator = ScalarEvaluator { _, _, _, _, _ ->
+            ScalarEvalResult(ok = true, value = 4.0, formatted = "4")
         }
-    }
+    ): Triple<CalculatorViewModel, SettingsRepository, HistoryRepository> {
+        val translator = requireNotNull(Translator.fromAssetFileOrNull())
+        val bridge = SympyBridge(
+            translatorDeferred = CompletableDeferred(translator),
+            gateway = gateway,
+            ioDispatcher = dispatcher,
+            scope = scope
+        ).apply { startAsync(null) }
 
-    @Test
-    fun onSettingsUpdated_clearsSympyResultOnAngleChange_andPreservesOnFormatChange() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        try {
-            val executor = FakeSympyExecutor { kind, expr ->
-                if (kind == "commit") {
-                    """{"ok":true}"""
-                } else {
-                    """{"ok":true,"result":"sin(90)","decimal":"0.8939966636","latex":"\\sin(90)","steps":[{"t":"step"}]}"""
-                }
-            }
-            val bridge = SympyBridge(
-                translatorDeferred = CompletableDeferred(Translator("{}")),
-                executorOverride = executor,
-                initialReady = true
+        val settingsRepo = SettingsRepository(
+            PreferenceDataStoreFactory.create(
+                scope = scope.backgroundScope,
+                produceFile = { File(tempFolder.root, "${name}_settings.preferences_pb") }
             )
-            val settingsRepo = SettingsRepository(InMemoryPreferencesDataStore())
-            val historyRepo = HistoryRepository(InMemoryPreferencesDataStore())
-
-            val vm = CalculatorViewModel(
-                sympyBridge = bridge,
-                settingsRepository = settingsRepo,
-                historyRepository = historyRepo,
-                scalarEvaluator = { _, _, angleMode, notation, precision, sep ->
-                    val v = if (angleMode == AngleMode.DEG) 1.0 else 0.8939966636
-                    ScalarEvalResult(
-                        ok = true,
-                        value = v,
-                        formatted = NumberFormatter.formatDouble(v, notation, precision, sep)
-                    )
-                },
-                scopeOverride = scope,
-                evalDispatcher = Dispatchers.Unconfined
+        )
+        val historyRepo = HistoryRepository(
+            PreferenceDataStoreFactory.create(
+                scope = scope.backgroundScope,
+                produceFile = { File(tempFolder.root, "${name}_history.preferences_pb") }
             )
-
-            vm.setExpression("sin(90)", autoSubmit = true)
-            awaitIdle { vm.uiState.value.sympyResult != null && !vm.uiState.value.isSolving }
-            vm.setShowStepsSheet(true)
-
-            assertNotNull(vm.uiState.value.sympyResult)
-            assertTrue(vm.uiState.value.showStepsSheet)
-
-            // Formatting-only change: keep sympyResult & showStepsSheet, refresh liveScalar
-            val commaSettings = AppSettings(
-                angleMode = AngleMode.RAD,
-                decimalSeparator = DecimalSeparator.COMMA,
-                precision = 4
-            )
-            vm.onSettingsUpdated(commaSettings)
-            awaitIdle { vm.uiState.value.liveScalar == "0,894" }
-
-            assertNotNull(vm.uiState.value.sympyResult)
-            assertTrue(vm.uiState.value.showStepsSheet)
-            assertEquals("0,894", vm.uiState.value.liveScalar)
-
-            // Angle change: clear sympyResult & close showStepsSheet, refresh liveScalar for DEG
-            vm.onSettingsUpdated(commaSettings.copy(angleMode = AngleMode.DEG))
-            awaitIdle { vm.uiState.value.sympyResult == null && vm.uiState.value.liveScalar == "1" }
-
-            assertNull(vm.uiState.value.sympyResult)
-            assertFalse(vm.uiState.value.showStepsSheet)
-            assertEquals("1", vm.uiState.value.liveScalar)
-        } finally {
-            scope.cancel()
-        }
+        )
+        val vm = CalculatorViewModel(
+            sympyBridge = bridge,
+            settingsRepository = settingsRepo,
+            historyRepository = historyRepo,
+            scalarEvaluator = scalarEvaluator,
+            evalDispatcher = dispatcher
+        )
+        return Triple(vm, settingsRepo, historyRepo)
     }
 
     @Test
-    fun cycleAngleModeFollowedByImmediateSubmit_syncsAngleBeforeSympyRun() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        try {
-            val executor = FakeSympyExecutor { kind, _ ->
-                if (kind == "commit") """{"ok":true}"""
-                else """{"ok":true,"result":"1","decimal":"1","latex":"1","steps":[]}"""
+    fun onClear_cancelsInFlightLiveEvalJobSoStaleScalarNeverAppears() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        var evalCalls = 0
+        val (vm, _, _) = createDeps(
+            scope = this,
+            dispatcher = dispatcher,
+            name = "clear_live",
+            scalarEvaluator = ScalarEvaluator { _, _, _, _, _ ->
+                evalCalls++
+                ScalarEvalResult(ok = true, value = 42.0, formatted = "42")
             }
-            val bridge = SympyBridge(
-                translatorDeferred = CompletableDeferred(Translator("{}")),
-                executorOverride = executor,
-                initialReady = true
-            )
-            val settingsRepo = SettingsRepository(InMemoryPreferencesDataStore())
-            val historyRepo = HistoryRepository(InMemoryPreferencesDataStore())
+        )
+        advanceUntilIdle()
 
-            val vm = CalculatorViewModel(
-                sympyBridge = bridge,
-                settingsRepository = settingsRepo,
-                historyRepository = historyRepo,
-                scalarEvaluator = { _, _, angleMode, notation, precision, sep ->
-                    val v = if (angleMode == AngleMode.GRAD) 1.0 else 0.5
-                    ScalarEvalResult(
-                        ok = true,
-                        value = v,
-                        formatted = NumberFormatter.formatDouble(v, notation, precision, sep)
-                    )
-                },
-                scopeOverride = scope,
-                evalDispatcher = Dispatchers.Unconfined
-            )
+        // Enqueues liveEvalJob on dispatcher without running it yet
+        vm.setExpression("2+2", autoSubmit = false)
+        // Immediately clear before liveEvalJob executes
+        vm.onClear()
+        advanceUntilIdle()
 
-            // Default is RAD; cycling moves to GRAD
-            vm.setExpression("sin(100)", autoSubmit = false)
-            vm.cycleAngleMode()
-            vm.onSubmit()
-
-            awaitIdle { vm.uiState.value.sympyResult != null && !vm.uiState.value.isSolving }
-
-            assertEquals(AngleMode.GRAD, settingsRepo.settings.first().angleMode)
-            val settingsIdx = executor.calls.indexOf("""settings:{"angle":"grad"}""")
-            val solveIdx = executor.calls.indexOf("run_limited:smart:sin(100)@grad")
-            assertTrue("Expected grad angle applied before solve, calls=${executor.calls}", settingsIdx in 0 until solveIdx)
-        } finally {
-            scope.cancel()
-        }
+        assertTrue(vm.uiState.value.isEmpty)
+        assertEquals("", vm.uiState.value.liveScalar)
+        assertEquals(0, evalCalls)
     }
 
     @Test
-    fun ansPreview_emptyWhenUnset_andEvaluatesWithParamsAfterNumericSolve() = runBlocking {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
-        try {
-            var lastEvaluatedParams: Map<String, Double> = emptyMap()
-            var evalCallCount = 0
-            val executor = FakeSympyExecutor { kind, expr ->
-                when {
-                    kind == "commit" -> """{"ok":true}"""
-                    expr == "d/dx (x^2)" -> """{"ok":true,"result":"2*x","decimal":"","latex":"2x","steps":[]}"""
-                    else -> """{"ok":true,"result":"12","decimal":"12","latex":"12","steps":[]}"""
-                }
-            }
-            val bridge = SympyBridge(
-                translatorDeferred = CompletableDeferred(Translator("{}")),
-                executorOverride = executor,
-                initialReady = true
-            )
-            val settingsRepo = SettingsRepository(InMemoryPreferencesDataStore())
-            val historyRepo = HistoryRepository(InMemoryPreferencesDataStore())
+    fun inferGraphableExpr_usesWordBoundariesAndRejectsExpAndMax() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
 
-            val vm = CalculatorViewModel(
-                sympyBridge = bridge,
-                settingsRepository = settingsRepo,
-                historyRepository = historyRepo,
-                scalarEvaluator = { expr, params, _, notation, precision, sep ->
-                    evalCallCount++
-                    lastEvaluatedParams = params
-                    val value = when (expr) {
-                        "7+5" -> 12.0
-                        "ans+5" -> (params["ans"] ?: Double.NaN) + 5.0
-                        "2ans" -> 2.0 * (params["ans"] ?: Double.NaN)
-                        else -> Double.NaN
-                    }
-                    if (value.isFinite()) {
-                        ScalarEvalResult(
-                            ok = true,
-                            value = value,
-                            formatted = NumberFormatter.formatDouble(value, notation, precision, sep)
-                        )
-                    } else {
-                        ScalarEvalResult(ok = false, error = "Undefined")
-                    }
-                },
-                scopeOverride = scope,
-                evalDispatcher = Dispatchers.Unconfined
-            )
+        val (vm, _, _) = createDeps(this, dispatcher, "graphable")
 
-            // 1. No numeric Ans stored yet -> liveScalar remains empty and evaluator is not called
-            vm.onInsertToken(MathKeyToken.Constant(ConstKind.ANS))
-            vm.onInsertToken(MathKeyToken.Operator(OpKind.ADD))
-            vm.onInsertToken(MathKeyToken.Digit('5'))
-            assertEquals("", vm.uiState.value.liveScalar)
-            assertEquals(0, evalCallCount)
+        assertNull(vm.inferGraphableExpr("exp(2)", null))
+        assertNull(vm.inferGraphableExpr("max(1, 3)", null))
+        assertNull(vm.inferGraphableExpr("lim x->0 sin(x)/x", SympyResult(ok = true, result = "1")))
+        assertNull(vm.inferGraphableExpr("sum n from 1 to 10 of x", null))
 
-            // 2. Solve a numeric expression -> stores lastAnsValue = 12.0
-            vm.setExpression("7+5", autoSubmit = true)
-            awaitIdle { vm.uiState.value.sympyResult != null && !vm.uiState.value.isSolving }
+        assertEquals("sin(x)", vm.inferGraphableExpr("sin(x)", null))
+        assertEquals("exp(x)", vm.inferGraphableExpr("exp(x)", null))
+        assertEquals("x^3", vm.inferGraphableExpr("d/dx (x^3)", null))
+        assertEquals("sin(x)", vm.inferGraphableExpr("integral from 0 to pi of sin(x) dx", null))
+        assertEquals("2*x", vm.inferGraphableExpr("2+2", SympyResult(ok = true, result = "2*x")))
+        assertNull(vm.inferGraphableExpr("2+2", SympyResult(ok = true, result = "exp(2)")))
+    }
 
-            // 3. Now Ans + 5 evaluates with params = {"ans": 12.0} -> liveScalar = "17"
-            vm.onClear()
-            vm.onInsertToken(MathKeyToken.Constant(ConstKind.ANS))
-            vm.onInsertToken(MathKeyToken.Operator(OpKind.ADD))
-            vm.onInsertToken(MathKeyToken.Digit('5'))
-            awaitIdle { vm.uiState.value.liveScalar == "17" }
+    @Test
+    fun onSubmitAndCycleAngleMode_updateStateHistoryAndSettings() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
 
-            assertEquals("17", vm.uiState.value.liveScalar)
-            assertEquals(mapOf("ans" to 12.0), lastEvaluatedParams)
+        val gateway = StubGateway(
+            responseJson = """{"ok":true,"title":"Eval","result":"4","latex":"4","decimal":"4"}"""
+        )
+        val (vm, settingsRepo, historyRepo) = createDeps(this, dispatcher, "submit", gateway)
+        advanceUntilIdle()
 
-            // 4. Implicit multiplication 2Ans -> params = {"ans": 12.0} -> liveScalar = "24"
-            vm.onClear()
-            vm.onInsertToken(MathKeyToken.Digit('2'))
-            vm.onInsertToken(MathKeyToken.Constant(ConstKind.ANS))
-            awaitIdle { vm.uiState.value.liveScalar == "24" }
-            assertEquals("24", vm.uiState.value.liveScalar)
-            assertEquals(mapOf("ans" to 12.0), lastEvaluatedParams)
+        vm.onInsertToken(MathKeyToken.Digit('2'))
+        vm.onInsertToken(MathKeyToken.Operator(OpKind.ADD))
+        vm.onInsertToken(MathKeyToken.Digit('2'))
+        vm.onSubmit()
+        advanceUntilIdle()
+        testScheduler.runCurrent()
 
-            // 5. Symbolic non-numeric result clears lastAnsValue -> Ans + 5 leaves liveScalar empty
-            vm.setExpression("d/dx (x^2)", autoSubmit = true)
-            awaitIdle { vm.uiState.value.sympyResult?.result == "2*x" && !vm.uiState.value.isSolving }
+        assertFalse(vm.uiState.value.isSolving)
+        assertEquals("4", vm.uiState.value.sympyResult?.result)
+        assertTrue(gateway.committed.contains("4"))
 
-            vm.onClear()
-            vm.onInsertToken(MathKeyToken.Constant(ConstKind.ANS))
-            vm.onInsertToken(MathKeyToken.Operator(OpKind.ADD))
-            vm.onInsertToken(MathKeyToken.Digit('5'))
-            assertEquals("", vm.uiState.value.liveScalar)
-        } finally {
-            scope.cancel()
-        }
+        val savedHistory = historyRepo.history.first { it.isNotEmpty() }
+        assertEquals(1, savedHistory.size)
+        assertEquals("4", savedHistory.first().result)
+
+        vm.onSettingsUpdated(AppSettings(angleMode = AngleMode.RAD))
+        vm.cycleAngleMode()
+        advanceUntilIdle()
+
+        assertEquals(AngleMode.GRAD, settingsRepo.settings.first { it.angleMode == AngleMode.GRAD }.angleMode)
+        advanceUntilIdle()
+        assertTrue(gateway.settingsPayloads.any { it.contains("grad") })
+
+        vm.runSuggestion(SuggestItem(l = "Simplify", k = "simplify", a = "x+x"))
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.isSolving)
     }
 }

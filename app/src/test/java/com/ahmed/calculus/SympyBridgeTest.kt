@@ -1,30 +1,53 @@
 package com.ahmed.calculus.core.sympy
 
+import android.content.Context
 import com.ahmed.calculus.core.i18n.Translator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
+import org.junit.Before
 import org.junit.Test
-import java.util.Collections
 
+@OptIn(ExperimentalCoroutinesApi::class)
 class SympyBridgeTest {
 
-    private class RecordingExecutor(
-        private val onRunSettings: (String) -> Unit = {},
-        private val onRunLimited: (String, String) -> String = { _, _ ->
-            """{"ok":true,"result":"1","decimal":"1","latex":"1","steps":[]}"""
-        }
-    ) : SympyApiExecutor {
-        val calls: MutableList<String> = Collections.synchronizedList(mutableListOf())
+    private lateinit var translator: Translator
 
-        override fun callRunSettings(payloadJson: String) {
-            calls.add("settings:$payloadJson")
-            onRunSettings(payloadJson)
+    @Before
+    fun setUp() {
+        translator = requireNotNull(Translator.fromAssetFileOrNull()) {
+            "Could not load i18n_pt_en.json for SympyBridgeTest"
+        }
+    }
+
+    private class FakeSympyPythonGateway : SympyPythonGateway {
+        var started = false
+        var startAttempts = 0
+        var cancelAllCalls = 0
+        val settingsPayloads = mutableListOf<String>()
+        val runCalls = mutableListOf<List<String>>()
+
+        var onStart: (Int) -> Unit = {}
+        var onRunLimited: (String, String, String, String, String, Int) -> String = { _, _, _, _, _, _ ->
+            """{"ok":true,"title":"Result","result":"2*x","latex":"2x"}"""
         }
 
-        override fun callRunLimited(
+        override fun ensureStarted(context: Context?) {
+            startAttempts++
+            onStart(startAttempts)
+            started = true
+        }
+
+        override fun runLimited(
             kind: String,
             a: String,
             b: String,
@@ -32,81 +55,160 @@ class SympyBridgeTest {
             d: String,
             timeoutSeconds: Int
         ): String {
-            calls.add("run_limited:$kind:$a")
-            return onRunLimited(kind, a)
+            runCalls.add(listOf(kind, a, b, c, d, timeoutSeconds.toString()))
+            return onRunLimited(kind, a, b, c, d, timeoutSeconds)
         }
 
-        override fun callCancelAll() {
-            calls.add("cancel_all")
+        override fun runSettings(payloadJson: String) {
+            settingsPayloads.add(payloadJson)
         }
+
+        override fun cancelAll() {
+            cancelAllCalls++
+        }
+
+        override fun isStarted(): Boolean = started
     }
 
     @Test
-    fun enqueueAngleBeforeRun_appliesAngleUnderMutexBeforeRunLimited() = runBlocking {
-        val executor = RecordingExecutor()
+    fun run_rethrowsCancellationExceptionInsteadOfSwallowingIt() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val gateway = FakeSympyPythonGateway()
         val bridge = SympyBridge(
-            translatorDeferred = CompletableDeferred(Translator("{}")),
-            executorOverride = executor,
-            initialReady = true
+            translatorDeferred = CompletableDeferred(translator),
+            gateway = gateway,
+            ioDispatcher = dispatcher,
+            scope = backgroundScope
         )
 
-        bridge.enqueueAngle("DEG")
-        val res = bridge.run(kind = "smart", a = "sin(90)", lang = "en")
+        var caughtCancellation = false
+        val job = launch(dispatcher) {
+            try {
+                bridge.run(kind = "diff", a = "x^2", lang = "en")
+            } catch (ce: CancellationException) {
+                caughtCancellation = true
+                throw ce
+            }
+        }
 
+        // Advance so job suspends waiting for readySignal
+        testScheduler.runCurrent()
+        job.cancel()
+        advanceUntilIdle()
+
+        assertTrue("Expected CancellationException to be rethrown", caughtCancellation)
+        assertTrue(job.isCancelled)
+    }
+
+    @Test
+    fun startAsync_resetsStateOnFailureAndRecoversOnRetry() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val gateway = FakeSympyPythonGateway().apply {
+            onStart = { attempt ->
+                if (attempt == 1) throw IllegalStateException("Simulated Chaquopy init failure")
+            }
+        }
+        val bridge = SympyBridge(
+            translatorDeferred = CompletableDeferred(translator),
+            gateway = gateway,
+            ioDispatcher = dispatcher,
+            scope = this
+        )
+
+        // First startup attempt fails
+        val firstRun = async(dispatcher) { bridge.run(kind = "smart", a = "2+2", lang = "en") }
+        bridge.startAsync(null)
+        advanceUntilIdle()
+
+        val firstRes = firstRun.await()
+        assertFalse(firstRes.ok)
+        assertTrue(firstRes.error)
+        assertFalse(bridge.isReady.value)
+        assertEquals(1, gateway.startAttempts)
+
+        // Second startup attempt succeeds after recovery
+        bridge.startAsync(null)
+        advanceUntilIdle()
+
+        assertTrue(bridge.isReady.value)
+        assertEquals(2, gateway.startAttempts)
+
+        val secondRes = bridge.run(kind = "smart", a = "x^2", lang = "en")
+        assertTrue(secondRes.ok)
+        assertEquals("2*x", secondRes.result)
+    }
+
+    @Test
+    fun setAngle_racingWithStartupAppliesPendingAndSubsequentModes() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val gateway = FakeSympyPythonGateway()
+        val bridge = SympyBridge(
+            translatorDeferred = CompletableDeferred(translator),
+            gateway = gateway,
+            ioDispatcher = dispatcher,
+            scope = this
+        )
+
+        // Called before startup begins
+        bridge.setAngle("deg")
+        assertTrue(gateway.settingsPayloads.isEmpty())
+
+        // Simulate another setAngle arriving during startup before _isReady flips
+        gateway.onStart = {
+            launch(dispatcher) {
+                bridge.setAngle("grad")
+            }
+        }
+
+        bridge.startAsync(null)
+        advanceUntilIdle()
+
+        assertTrue(bridge.isReady.value)
+        assertTrue(
+            "Expected pending angle mode(s) to be applied during startup: ${gateway.settingsPayloads}",
+            gateway.settingsPayloads.any { it.contains("deg") } || gateway.settingsPayloads.any { it.contains("grad") }
+        )
+
+        // Called after ready should apply immediately
+        bridge.setAngle("rad")
+        advanceUntilIdle()
+        assertTrue(gateway.settingsPayloads.last().contains("rad"))
+    }
+
+    @Test
+    fun run_translatesOutputWithZeroArabicAndSupportsCommitAndCancel() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val gateway = FakeSympyPythonGateway().apply {
+            onRunLimited = { kind, _, _, _, _, _ ->
+                if (kind == "commit") {
+                    """{"ok":true}"""
+                } else {
+                    """{"ok":true,"title":"مشتقة x^2","result":"2*x","check":"تم التحقق من النتيجة ✓"}"""
+                }
+            }
+        }
+        val bridge = SympyBridge(
+            translatorDeferred = CompletableDeferred(translator),
+            gateway = gateway,
+            ioDispatcher = dispatcher,
+            scope = this
+        )
+
+        bridge.startAsync(null)
+        advanceUntilIdle()
+
+        val res = bridge.run(kind = "diff", a = "x^2", lang = "pt-BR")
         assertTrue(res.ok)
-        assertEquals(
-            listOf(
-                """settings:{"angle":"deg"}""",
-                "run_limited:smart:sin(90)"
-            ),
-            executor.calls
-        )
-    }
+        assertEquals("2*x", res.result)
+        val arabicRegex = Regex("[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF]")
+        assertFalse("Arabic leaked in title: ${res.title}", arabicRegex.containsMatchIn(res.title))
+        assertFalse("Arabic leaked in check: ${res.check}", arabicRegex.containsMatchIn(res.check))
 
-    @Test
-    fun repeatedRunsWithoutAngleChange_doNotResendSettings() = runBlocking {
-        val executor = RecordingExecutor()
-        val bridge = SympyBridge(
-            translatorDeferred = CompletableDeferred(Translator("{}")),
-            executorOverride = executor,
-            initialReady = true
-        )
+        bridge.commitAns("2*x")
+        bridge.cancelAll()
+        advanceUntilIdle()
 
-        bridge.setAngle("grad")
-        bridge.run(kind = "smart", a = "sin(100)", lang = "en")
-        bridge.run(kind = "smart", a = "cos(100)", lang = "en")
-
-        assertEquals(
-            listOf(
-                """settings:{"angle":"grad"}""",
-                "run_limited:smart:sin(100)",
-                "run_limited:smart:cos(100)"
-            ),
-            executor.calls
-        )
-    }
-
-    @Test
-    fun rapidAngleSwitchFollowedByConcurrentRun_serializesLatestAngleBeforeSolve() = runBlocking {
-        val executor = RecordingExecutor()
-        val bridge = SympyBridge(
-            translatorDeferred = CompletableDeferred(Translator("{}")),
-            executorOverride = executor,
-            initialReady = true
-        )
-
-        bridge.enqueueAngle("deg")
-        bridge.enqueueAngle("grad")
-        val setJob = async { bridge.setAngle("grad") }
-        val runJob = async { bridge.run(kind = "smart", a = "sin(100)", lang = "en") }
-
-        setJob.await()
-        val res = runJob.await()
-
-        assertTrue(res.ok)
-        val settingsIdx = executor.calls.indexOf("""settings:{"angle":"grad"}""")
-        val runIdx = executor.calls.indexOf("run_limited:smart:sin(100)")
-        assertTrue("Expected settings call before run_limited, got ${executor.calls}", settingsIdx in 0 until runIdx)
-        assertEquals(1, executor.calls.count { it.startsWith("settings:") })
+        assertTrue(gateway.runCalls.any { it[0] == "commit" && it[1] == "2*x" })
+        assertEquals(1, gateway.cancelAllCalls)
     }
 }

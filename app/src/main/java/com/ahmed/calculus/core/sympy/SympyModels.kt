@@ -86,6 +86,12 @@ data class SympyResult(
             return fromJsonObject(obj)
         }
 
+        private fun JSONObject.optStringSafe(key: String, fallback: String = ""): String =
+            if (isNull(key)) fallback else optString(key, fallback)
+
+        private fun JSONArray.optStringSafe(index: Int, fallback: String = ""): String =
+            if (isNull(index)) fallback else optString(index, fallback)
+
         fun fromJsonObject(obj: JSONObject): SympyResult {
             val stepsArr = obj.optJSONArray("steps") ?: JSONArray()
             val steps = buildList {
@@ -96,37 +102,42 @@ data class SympyResult(
                         val segs = buildList {
                             for (j in 0 until segsArr.length()) {
                                 val sg = segsArr.optJSONObject(j) ?: continue
-                                add(StepSegment(k = sg.optString("k", "t"), v = sg.optString("v", "")))
+                                add(
+                                    StepSegment(
+                                        k = sg.optStringSafe("k", "t"),
+                                        v = sg.optStringSafe("v", "")
+                                    )
+                                )
                             }
                         }
                         val howArr = item.optJSONArray("how") ?: JSONArray()
                         val how = buildList {
-                            for (j in 0 until howArr.length()) add(howArr.optString(j, ""))
+                            for (j in 0 until howArr.length()) add(howArr.optStringSafe(j, ""))
                         }
                         val howEnArr = item.optJSONArray("howEn") ?: JSONArray()
                         val howEn = buildList {
-                            for (j in 0 until howEnArr.length()) add(howEnArr.optString(j, ""))
+                            for (j in 0 until howEnArr.length()) add(howEnArr.optStringSafe(j, ""))
                         }
                         add(
                             SympyStep(
-                                t = item.optString("t", ""),
-                                ar = item.optString("ar", ""),
-                                en = item.optString("en", ""),
-                                rule = item.optString("rule", ""),
-                                why = item.optString("why", ""),
-                                whyEn = item.optString("whyEn", ""),
+                                t = item.optStringSafe("t", ""),
+                                ar = item.optStringSafe("ar", ""),
+                                en = item.optStringSafe("en", ""),
+                                rule = item.optStringSafe("rule", ""),
+                                why = item.optStringSafe("why", ""),
+                                whyEn = item.optStringSafe("whyEn", ""),
                                 how = how,
                                 howEn = howEn,
                                 segs = segs,
-                                formulaLatex = item.optString("formulaLatex", ""),
-                                substitutionLatex = item.optString("substitutionLatex", ""),
-                                stepLatex = item.optString("stepLatex", ""),
-                                laymanText = item.optString("laymanText", ""),
-                                laymanPt = item.optString("laymanPt", ""),
-                                laymanEn = item.optString("laymanEn", "")
+                                formulaLatex = item.optStringSafe("formulaLatex", ""),
+                                substitutionLatex = item.optStringSafe("substitutionLatex", ""),
+                                stepLatex = item.optStringSafe("stepLatex", ""),
+                                laymanText = item.optStringSafe("laymanText", ""),
+                                laymanPt = item.optStringSafe("laymanPt", ""),
+                                laymanEn = item.optStringSafe("laymanEn", "")
                             )
                         )
-                    } else if (item != null) {
+                    } else if (item != null && item != JSONObject.NULL) {
                         add(SympyStep(t = item.toString()))
                     }
                 }
@@ -138,9 +149,9 @@ data class SympyResult(
                     val sec = secsArr.optJSONObject(i) ?: continue
                     add(
                         SympySection(
-                            title = sec.optString("title", ""),
-                            value = sec.optString("value", ""),
-                            latex = sec.optString("latex", "")
+                            title = sec.optStringSafe("title", ""),
+                            value = sec.optStringSafe("value", ""),
+                            latex = sec.optStringSafe("latex", "")
                         )
                     )
                 }
@@ -150,13 +161,13 @@ data class SympyResult(
             val textbook = tbObj?.let { tb ->
                 val solArr = tb.optJSONArray("solution") ?: JSONArray()
                 val sol = buildList {
-                    for (i in 0 until solArr.length()) add(solArr.optString(i, ""))
+                    for (i in 0 until solArr.length()) add(solArr.optStringSafe(i, ""))
                 }
                 TextbookData(
-                    given = tb.optString("given", ""),
-                    required = tb.optString("required", ""),
+                    given = tb.optStringSafe("given", ""),
+                    required = tb.optStringSafe("required", ""),
                     solution = sol,
-                    answer = tb.optString("answer", "")
+                    answer = tb.optStringSafe("answer", "")
                 )
             }
 
@@ -166,11 +177,11 @@ data class SympyResult(
                     val sg = sugArr.optJSONObject(i) ?: continue
                     add(
                         SuggestItem(
-                            l = sg.optString("l", ""),
-                            k = sg.optString("k", ""),
-                            a = sg.optString("a", ""),
-                            b = sg.optString("b", ""),
-                            c = sg.optString("c", "")
+                            l = sg.optStringSafe("l", ""),
+                            k = sg.optStringSafe("k", ""),
+                            a = sg.optStringSafe("a", ""),
+                            b = sg.optStringSafe("b", ""),
+                            c = sg.optStringSafe("c", "")
                         )
                     )
                 }
@@ -186,15 +197,15 @@ data class SympyResult(
 
             return SympyResult(
                 ok = obj.optBoolean("ok", false),
-                title = obj.optString("title", ""),
-                result = obj.optString("result", ""),
-                check = obj.optString("check", ""),
-                latex = obj.optString("latex", ""),
-                decimal = obj.optString("decimal", ""),
-                rootsTex = obj.optString("rootsTex", ""),
-                kind = obj.optString("kind", ""),
-                input = obj.optString("input", ""),
-                errRaw = obj.optString("err_raw", ""),
+                title = obj.optStringSafe("title", ""),
+                result = obj.optStringSafe("result", ""),
+                check = obj.optStringSafe("check", ""),
+                latex = obj.optStringSafe("latex", ""),
+                decimal = obj.optStringSafe("decimal", ""),
+                rootsTex = obj.optStringSafe("rootsTex", ""),
+                kind = obj.optStringSafe("kind", ""),
+                input = obj.optStringSafe("input", ""),
+                errRaw = obj.optStringSafe("err_raw", ""),
                 error = isErr,
                 errorMessage = errMsg,
                 steps = steps,
@@ -204,18 +215,18 @@ data class SympyResult(
                 ovN = obj.optInt("ov_n", 0),
                 textbook = textbook,
                 suggest = suggest,
-                problem = obj.optString("problem", ""),
-                expr = obj.optString("expr", ""),
-                topic = obj.optString("topic", ""),
+                problem = obj.optStringSafe("problem", ""),
+                expr = obj.optStringSafe("expr", ""),
+                topic = obj.optStringSafe("topic", ""),
                 level = obj.optInt("level", 0),
                 practice = obj.optBoolean("practice", false),
                 correct = obj.optBoolean("correct", false),
-                expected = obj.optString("expected", ""),
-                problemLatex = obj.optString("problemLatex", ""),
-                verificationLatex = obj.optString("verificationLatex", ""),
-                verificationText = obj.optString("verificationText", ""),
-                verificationPt = obj.optString("verificationPt", ""),
-                verificationEn = obj.optString("verificationEn", "")
+                expected = obj.optStringSafe("expected", ""),
+                problemLatex = obj.optStringSafe("problemLatex", ""),
+                verificationLatex = obj.optStringSafe("verificationLatex", ""),
+                verificationText = obj.optStringSafe("verificationText", ""),
+                verificationPt = obj.optStringSafe("verificationPt", ""),
+                verificationEn = obj.optStringSafe("verificationEn", "")
             )
         }
     }

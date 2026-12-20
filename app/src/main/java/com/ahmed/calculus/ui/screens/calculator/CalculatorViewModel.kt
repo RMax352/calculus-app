@@ -9,6 +9,7 @@ import com.ahmed.calculus.core.history.HistoryItem
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.rust.RustBridge
 import com.ahmed.calculus.core.rust.ScalarEvalResult
+import com.ahmed.calculus.core.rust.ScalarEvaluator
 import com.ahmed.calculus.core.settings.AngleMode
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.core.settings.DecimalSeparator
@@ -40,7 +41,7 @@ data class CalculatorUiState(
     val graphableExpr: String? = null
 )
 
-internal typealias ScalarEvaluator = (
+internal typealias ParamScalarEvaluator = (
     expr: String,
     params: Map<String, Double>,
     angleMode: AngleMode,
@@ -53,10 +54,27 @@ class CalculatorViewModel internal constructor(
     private val sympyBridge: SympyBridge,
     private val settingsRepository: SettingsRepository,
     private val historyRepository: HistoryRepository,
-    private val scalarEvaluator: ScalarEvaluator,
+    private val scalarEvaluator: ParamScalarEvaluator,
     private val scopeOverride: CoroutineScope?,
     private val evalDispatcher: CoroutineDispatcher
 ) : ViewModel() {
+
+    internal constructor(
+        sympyBridge: SympyBridge,
+        settingsRepository: SettingsRepository,
+        historyRepository: HistoryRepository,
+        scalarEvaluator: ScalarEvaluator = ScalarEvaluator(RustBridge::evalScalar),
+        evalDispatcher: CoroutineDispatcher = Dispatchers.Default
+    ) : this(
+        sympyBridge = sympyBridge,
+        settingsRepository = settingsRepository,
+        historyRepository = historyRepository,
+        scalarEvaluator = { expr, _, angleMode, notation, precision, decimalSeparator ->
+            scalarEvaluator.evalScalar(expr, angleMode, notation, precision, decimalSeparator)
+        },
+        scopeOverride = null,
+        evalDispatcher = evalDispatcher
+    )
 
     constructor(
         sympyBridge: SympyBridge,
@@ -123,6 +141,7 @@ class CalculatorViewModel internal constructor(
     }
 
     fun onClear() {
+        liveEvalJob?.cancel()
         solveJob?.cancel()
         overviewJob?.cancel()
         exprBuffer.clear()
@@ -402,7 +421,7 @@ class CalculatorViewModel internal constructor(
         }
     }
 
-    private fun inferGraphableExpr(cmd: String, res: SympyResult?): String? {
+    internal fun inferGraphableExpr(cmd: String, res: SympyResult?): String? {
         val trimmed = cmd.trim()
         if (trimmed.isEmpty()) return null
         // Extract inner integrand/body if calculus wrapper, or direct expression with x
@@ -413,14 +432,18 @@ class CalculatorViewModel internal constructor(
             .matchEntire(trimmed)
         if (intMatch != null) return intMatch.groupValues[1].trim()
 
-        if (trimmed.contains("x") && !trimmed.startsWith("lim ", ignoreCase = true) && !trimmed.startsWith("sum ", ignoreCase = true)) {
+        if (STANDALONE_X_REGEX.containsMatchIn(trimmed) && !trimmed.startsWith("lim ", ignoreCase = true) && !trimmed.startsWith("sum ", ignoreCase = true)) {
             return trimmed
         }
         val r = res?.result?.trim().orEmpty()
-        if (r.contains("x") && !r.contains("=") && r.length < 80) {
+        if (STANDALONE_X_REGEX.containsMatchIn(r) && !r.contains("=") && r.length < 80) {
             return r
         }
         return null
+    }
+
+    companion object {
+        private val STANDALONE_X_REGEX = Regex("""\bx\b""")
     }
 
     class Factory(
