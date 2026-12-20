@@ -76,3 +76,4 @@ for q in ['2sin(x)','x*pi','sin(pi/6)','alpha+1','theta*2','a*b*c','abc','xyz','
     r=run(q)
     if not r.get('ok') and not re.search('Ans',q): f+=1;print('GUARD-REJECT',q,r.get('result'))
 print('rep_suite fails',f)
+sys.exit(1 if f else 0)

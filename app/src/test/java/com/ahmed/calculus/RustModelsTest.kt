@@ -108,4 +108,66 @@ class RustModelsTest {
         assertEquals(-45.0, ctrl.bode!!.phaseDeg[1], 1e-12)
         assertEquals(1, ctrl.phase!!.vectors.size)
     }
+
+    @Test
+    fun eval2dInteractiveAndEvalTableRoundTrip() {
+        val interactiveReq = Eval2dRequest(
+            exprs = listOf(CurveSpec(id = "c1", expr = "sin(x)", mode = "cart")),
+            xMin = -8.0,
+            xMax = 8.0,
+            yMin = -6.0,
+            yMax = 6.0,
+            samples = 180,
+            interactive = true
+        )
+        val reqJson = interactiveReq.toJsonString()
+        assertTrue(reqJson.contains("\"interactive\":true"))
+        assertTrue(reqJson.contains("\"samples\":180"))
+
+        val tableReq = EvalTableRequest(
+            exprs = listOf(CurveSpec(id = "c1", expr = "x^2", mode = "cart")),
+            params = mapOf("a" to 1.0),
+            values = listOf(-1.0, 0.0, 2.0)
+        )
+        val tableJson = tableReq.toJsonString()
+        assertTrue(tableJson.contains("\"values\":[-1,0,2]") || tableJson.contains("\"values\":[-1.0,0.0,2.0]"))
+
+        val tableResp = """{"ok":true,"rows":[["1"],["0"],["4"]]}"""
+        val parsed = RustBridge.parseEvalTableOutput(tableResp)
+        assertTrue(parsed.ok)
+        assertEquals(3, parsed.rows.size)
+        assertEquals(listOf("4"), parsed.rows[2])
+
+        val errResp = """{"ok":false,"error":"Invalid evalTable payload"}"""
+        val parsedErr = RustBridge.parseEvalTableOutput(errResp)
+        assertFalse(parsedErr.ok)
+        assertEquals("Invalid evalTable payload", parsedErr.error)
+    }
+
+    @Test
+    fun parseControlOutput_preservesNaNAtSingularities() {
+        val nyqJson = """
+        {
+          "ok": true,
+          "bode": {"freq": [1.0], "magDb": [-300.0], "phaseDeg": [null]},
+          "nyquist": {
+            "freq": [0.5, 1.0],
+            "re": [1.33, null],
+            "im": [0.0, null],
+            "points": [[1.33, 0.0], [null, null]]
+          },
+          "phase": null
+        }
+        """.trimIndent()
+        val ctrl = RustBridge.parseControlOutput(nyqJson)
+        assertTrue(ctrl.ok)
+        assertTrue(ctrl.bode!!.phaseDeg[0].isNaN())
+        val nyq = ctrl.nyquist!!
+        assertEquals(1.33, nyq.points[0].x, 1e-12)
+        assertEquals(0.0, nyq.points[0].y, 1e-12)
+        assertTrue(nyq.re[1].isNaN())
+        assertTrue(nyq.im[1].isNaN())
+        assertTrue(nyq.points[1].x.isNaN())
+        assertTrue(nyq.points[1].y.isNaN())
+    }
 }

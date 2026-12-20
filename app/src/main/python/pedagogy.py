@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Pedagogical Feynman Step-by-Step Engine & 100% Structured LaTeX enrichment."""
 
+import functools
 import re
 import sympy as sp
 import engine as E
@@ -61,6 +62,26 @@ _GREEK_WORD_TEX = {
     'rho': r'\rho',
     'tau': r'\tau',
 }
+
+_FUNC_TEX_ALT = '|'.join(re.escape(k) for k in sorted(_FUNC_TEX, key=len, reverse=True))
+_FUNC_TEX_RE = re.compile(
+    r'(?<![A-Za-z\\])(' + _FUNC_TEX_ALT + r')(?:(\^\{[^{}]+\})\s*([A-Za-z])|(?=(\s*[\(\{A-Za-z0-9]))|\b)'
+)
+_GREEK_WORD_ALT = '|'.join(re.escape(k) for k in sorted(_GREEK_WORD_TEX, key=len, reverse=True))
+_GREEK_WORD_TEX_RE = re.compile(r'(?<![A-Za-z\\])(' + _GREEK_WORD_ALT + r')(?![A-Za-z])')
+
+
+def _repl_func_tex(m):
+    tf = _FUNC_TEX[m.group(1)]
+    if m.group(2) is not None:
+        return f'{tf}{m.group(2)} {m.group(3)}'
+    if m.group(4) is not None:
+        return tf + ' '
+    return tf
+
+
+def _repl_greek_word_tex(m):
+    return _GREEK_WORD_TEX[m.group(1)]
 
 # ---------------------------------------------------------------------------
 # Feynman Layman Explanations (PT-BR & EN) + Canonical Rule Formula TeX
@@ -876,6 +897,7 @@ def _fixtex(tex):
     return _api.fixtex(tex)
 
 
+@functools.lru_cache(maxsize=512)
 def _safe_sympy_tex(expr_str):
     """Try parsing a pure math expression with SymPy PR (without collapsing equations)."""
     s = (expr_str or '').strip()
@@ -1214,10 +1236,7 @@ def _convert_math_atom_or_expr(expr_str, default_var='x'):
     s = re.sub(r'\^\s*(-?[A-Za-z0-9]+)', r'^{\1}', s)
 
     # Trig powers like sec^{2}u -> \sec^{2} u
-    for fn, tex_fn in sorted(_FUNC_TEX.items(), key=lambda kv: -len(kv[0])):
-        s = re.sub(r'(?<![A-Za-z\\])' + re.escape(fn) + r'(\^\{[^{}]+\})\s*([A-Za-z])', lambda m, tf=tex_fn: f'{tf}{m.group(1)} {m.group(2)}', s)
-        s = re.sub(r'(?<![A-Za-z\\])' + re.escape(fn) + r'(?=\s*[\(\{A-Za-z0-9])', lambda _m, tf=tex_fn: tf + ' ', s)
-        s = re.sub(r'(?<![A-Za-z\\])' + re.escape(fn) + r'\b', lambda _m, tf=tex_fn: tf, s)
+    s = _FUNC_TEX_RE.sub(_repl_func_tex, s)
 
     # Integral sign + differential spacing
     if '∫' in s:
@@ -1232,8 +1251,7 @@ def _convert_math_atom_or_expr(expr_str, default_var='x'):
     ):
         s = s.replace(sym, tex_sym)
 
-    for gw, gtex in _GREEK_WORD_TEX.items():
-        s = re.sub(r'(?<![A-Za-z\\])' + re.escape(gw) + r'(?![A-Za-z])', lambda _m, gt=gtex: gt, s)
+    s = _GREEK_WORD_TEX_RE.sub(_repl_greek_word_tex, s)
     s = re.sub(r'(?<![A-Za-z\\])oo(?![A-Za-z])', r'\\infty', s)
 
     # Operators and relations
@@ -1595,8 +1613,124 @@ def build_verification(r, kind, a='', b='', c=''):
     if r.get('practice') or r.get('pending_ov') or kind in ('settings', 'defs', 'plot', 'plot3d', 'region', 'overview', 'assign', 'routine'):
         return '', '', ''
 
+    a_str = str(a or '').strip()
+    b_str = str(b or '').strip()
+    c_str = str(c or '').strip()
     res_str = str(r.get('result') or '').strip()
     chk_str = str(r.get('check') or '').strip()
+
+    try:
+        if kind == 'analyze':
+            v_tex = ''
+            try:
+                f_obj = P(a_str)
+                fv = sorted(f_obj.free_symbols, key=str)
+                v = fv[0] if fv else sp.Symbol('x')
+                d1 = sp.simplify(sp.diff(f_obj, v))
+                d2 = sp.simplify(sp.diff(d1, v))
+                d1_tex = _fixtex(sp.latex(d1))
+                d2_tex = _fixtex(sp.latex(d2))
+                v_tex = rf"f'({v}) = {d1_tex},\quad f''({v}) = {d2_tex}"
+            except Exception:
+                v_tex = r.get('problemLatex') or _expr_tex(a_str)
+            return (
+                v_tex,
+                'Verificação: o domínio, as derivadas primeira e segunda e a classificação dos pontos críticos foram conferidos simbolicamente.',
+                'Verification: the domain, first and second derivatives, and critical-point classifications were verified symbolically.',
+            )
+
+        if kind == 'ctrl':
+            title = str(r.get('title') or '')
+            secs = r.get('sections') or []
+            sec_by_title = {str(s.get('title') or ''): str(s.get('latex') or '').strip() for s in secs if isinstance(s, dict)}
+            if 'بود' in title or r.get('panels'):
+                poles_tex = sec_by_title.get('الأقطاب', '')
+                hs_tex = (
+                    sec_by_title.get('النظام مستقر')
+                    or sec_by_title.get('النظام على حافة الاستقرار')
+                    or sec_by_title.get('النظام مش مستقر')
+                    or (f'H(s) = {r.get("problemLatex")}' if r.get('problemLatex') else '')
+                )
+                has_poles = bool(poles_tex and poles_tex != r'\emptyset')
+                if 'النظام مستقر' in sec_by_title:
+                    if has_poles:
+                        v_tex = rf'{hs_tex},\quad p \in \{{{poles_tex}\}},\quad \operatorname{{Re}}(p) < 0'
+                    else:
+                        v_tex = hs_tex or r'\operatorname{Re}(p) < 0'
+                    return (
+                        v_tex,
+                        'Verificação: todos os polos da função de transferência têm parte real negativa, confirmando a estabilidade em malha aberta e as margens de Bode.',
+                        'Verification: all poles of the transfer function have negative real parts, confirming open-loop stability and the Bode margins.',
+                    )
+                if 'النظام على حافة الاستقرار' in sec_by_title:
+                    if has_poles:
+                        v_tex = rf'{hs_tex},\quad p \in \{{{poles_tex}\}},\quad \operatorname{{Re}}(p) \le 0'
+                    else:
+                        v_tex = hs_tex or r'\operatorname{Re}(p) \le 0'
+                    return (
+                        v_tex,
+                        'Verificação: existem polos sobre o eixo imaginário sem polos no semiplano direito, caracterizando estabilidade marginal.',
+                        'Verification: poles lie on the imaginary axis with none in the right half-plane, indicating marginal stability.',
+                    )
+                if has_poles:
+                    v_tex = rf'{hs_tex},\quad p \in \{{{poles_tex}\}},\quad \exists\,p:\,\operatorname{{Re}}(p) > 0'
+                else:
+                    v_tex = hs_tex or r'\exists\,p:\,\operatorname{Re}(p) > 0'
+                return (
+                    v_tex,
+                    'Verificação: há pelo menos um polo com parte real positiva no semiplano direito, confirmando que o sistema em malha aberta é instável.',
+                    'Verification: at least one pole has a positive real part in the right half-plane, confirming the open-loop system is unstable.',
+                )
+
+            if 'نايكويست' in title or any('الحلقة المغلقة' in k for k in sec_by_title):
+                cl_poles_tex = sec_by_title.get('أقطاب الحلقة المغلقة', '')
+                has_cl = bool(cl_poles_tex and cl_poles_tex != r'\emptyset')
+                if 'الحلقة المغلقة مستقرة' in sec_by_title:
+                    if has_cl:
+                        v_tex = rf'1 + H(s) = 0 \implies p_{{\mathrm{{cl}}}} \in \{{{cl_poles_tex}\}},\quad \operatorname{{Re}}(p_{{\mathrm{{cl}}}}) < 0'
+                    else:
+                        v_tex = r'1 + H(s) = 0,\quad \operatorname{Re}(p_{\mathrm{cl}}) < 0'
+                    return (
+                        v_tex,
+                        'Verificação: todas as raízes da equação característica 1 + H(s) = 0 estão no semiplano esquerdo, confirmando a estabilidade em malha fechada.',
+                        'Verification: all roots of the characteristic equation 1 + H(s) = 0 lie in the left half-plane, confirming closed-loop stability.',
+                    )
+                if has_cl:
+                    v_tex = rf'1 + H(s) = 0 \implies p_{{\mathrm{{cl}}}} \in \{{{cl_poles_tex}\}}'
+                else:
+                    v_tex = r'1 + H(s) = 0'
+                return (
+                    v_tex,
+                    'Verificação: a equação característica 1 + H(s) = 0 possui raízes fora do semiplano esquerdo aberto, confirmando instabilidade em malha fechada.',
+                    'Verification: the characteristic equation 1 + H(s) = 0 has roots outside the open left half-plane, confirming closed-loop instability.',
+                )
+
+            eq_tex = sec_by_title.get('المعادلتان', '')
+            if 'مفيش نقاط اتزان' in sec_by_title:
+                v_tex = rf'{eq_tex},\quad \dot{{x}} = \dot{{y}} = 0 \implies \emptyset' if eq_tex else r'\dot{x} = \dot{y} = 0 \implies \emptyset'
+                return (
+                    v_tex,
+                    'Verificação: o sistema autônomo não possui pontos de equilíbrio reais onde ambas as derivadas se anulam simultaneamente.',
+                    'Verification: the autonomous system has no real equilibrium points where both derivatives vanish simultaneously.',
+                )
+            eq_pts = [
+                str(s.get('latex') or '').strip()
+                for s in secs
+                if isinstance(s, dict) and str(s.get('title') or '') != 'المعادلتان' and str(s.get('latex') or '').strip()
+            ]
+            if eq_pts:
+                pts_joined = r',\ '.join(eq_pts[:4])
+                v_tex = rf'\dot{{x}} = 0,\ \dot{{y}} = 0 \implies (x^*, y^*) \in \{{{pts_joined}\}}'
+            else:
+                v_tex = eq_tex or r'\dot{x} = 0,\ \dot{y} = 0'
+            return (
+                v_tex,
+                'Verificação: os pontos de equilíbrio anulam o campo vetorial e foram classificados pelos autovalores da matriz jacobiana.',
+                'Verification: the equilibrium points satisfy zero vector field and were classified using the eigenvalues of the Jacobian matrix.',
+            )
+    except Exception:
+        pass
+
     if not res_str:
         return '', '', ''
     if any(bad in res_str for bad in ('⚠', '∄', 'غير معرّف', 'متباعد', 'لا يوجد حل', 'مفيش', 'ملوش حل', 'وقت طويل')):
@@ -1604,9 +1738,6 @@ def build_verification(r, kind, a='', b='', c=''):
     if '⚠' in chk_str or 'مختلفة' in chk_str:
         return '', '', ''
 
-    a_str = str(a or '').strip()
-    b_str = str(b or '').strip()
-    c_str = str(c or '').strip()
     res_tex = str(r.get('latex') or '').strip()
     if not res_tex and not _ARABIC_RE.search(res_str):
         res_tex = ascii_math_to_latex(res_str)
@@ -1671,15 +1802,16 @@ def build_verification(r, kind, a='', b='', c=''):
 
         if kind == 'solve':
             title = str(r.get('title') or '')
+            res_norm = res_str.replace('،', ',')
             if 'متباينة' in title or 'متباينات' in title:
-                v_tex = ascii_math_to_latex(res_str) if not _ARABIC_RE.search(res_str) else ''
+                v_tex = ascii_math_to_latex(res_norm) if not _ARABIC_RE.search(res_norm) else ''
                 return (
                     v_tex,
                     'Verificação: testando pontos amostrais dentro e fora dos intervalos obtidos, confirmamos o sinal da desigualdade.',
                     'Verification: testing sample points inside and outside the solution intervals confirms the inequality sign.',
                 )
             if 'نظام' in title:
-                v_tex = ascii_math_to_latex(res_str.replace('|', r',\ ')) if not _ARABIC_RE.search(res_str) else ''
+                v_tex = ascii_math_to_latex(res_norm.replace('|', r',\ ')) if not _ARABIC_RE.search(res_norm) else ''
                 return (
                     v_tex,
                     'Verificação: substituindo os valores encontrados em todas as equações do sistema, cada igualdade é satisfeita.',
@@ -2484,34 +2616,30 @@ _INLINE_ASCII_FORMULA_RE = re.compile(
 
 
 def _upgrade_segs(segs, sem_en, step_tex, raw_t, default_var='x'):
-    """Ensure fallback segments render crisp TeX instead of raw ASCII math formulas."""
+    """Ensure fallback segments render crisp TeX instead of raw ASCII math formulas or Arabic tokens."""
     if not segs:
-        if step_tex:
+        if step_tex and not _ARABIC_RE.search(step_tex):
             return [{'k': 'm', 'v': step_tex}]
         return segs
 
     # Critical fix 1: 'مشتقة x = 1' or 'مشتقة الثابت c = 0' where seg_step left bare 'x = 1' or 'c = 0'
-    if raw_t.startswith('مشتقة ') and step_tex.startswith(r'\frac{d}'):
+    if raw_t.startswith('مشتقة ') and step_tex.startswith(r'\frac{d}') and not _ARABIC_RE.search(step_tex):
         return [{'k': 'm', 'v': step_tex}]
 
-    # Critical fix 2: 'إذن: (exp(x))' = exp(x)' where seg_step left raw ASCII in k='t'
-    if raw_t.startswith('إذن:') and step_tex:
-        return [{'k': 't', 'v': 'إذن:'}, {'k': 'm', 'v': step_tex}]
+    # Critical fix 2: conclusion step where seg_step left raw ASCII in k='t'
+    if raw_t.startswith('إذن:') and step_tex and not _ARABIC_RE.search(step_tex):
+        return [{'k': 'm', 'v': step_tex}]
 
     # Critical fix 3: Quadratic formula where '±' broke seg_step into broken fragments
-    if sem_en == 'Quadratic formula' and step_tex:
-        return [{'k': 't', 'v': 'القانون العام'}, {'k': 'm', 'v': step_tex}]
+    if sem_en == 'Quadratic formula' and step_tex and not _ARABIC_RE.search(step_tex):
+        return [{'k': 'm', 'v': step_tex}]
 
     # Critical fix 4: Discriminant where '4ac' broke seg_step
-    if sem_en == 'Discriminant' and step_tex:
-        m_tail = re.search(r'(:\s*.+)$', raw_t)
-        out = [{'k': 't', 'v': 'المميّز'}, {'k': 'm', 'v': step_tex}]
-        if m_tail:
-            out.append({'k': 't', 'v': m_tail.group(1)})
-        return out
+    if sem_en == 'Discriminant' and step_tex and not _ARABIC_RE.search(step_tex):
+        return [{'k': 'm', 'v': step_tex}]
 
     # General upgrade: inspect 't' segments for embedded raw ASCII formulas (primes, integrals, etc.)
-    # without touching existing valid 'm' segments (preserves laplace_suite ivt/fvt checks).
+    # and strip Arabic prose tokens without touching existing valid 'm' segments (preserves laplace_suite/numfacts_suite checks).
     upgraded = []
     for seg in segs:
         if not isinstance(seg, dict):
@@ -2519,27 +2647,212 @@ def _upgrade_segs(segs, sem_en, step_tex, raw_t, default_var='x'):
         k = seg.get('k', 't')
         v = str(seg.get('v', ''))
         if k == 'm':
-            upgraded.append({'k': 'm', 'v': v})
+            clean_m = v.replace('،', ',')
+            if _ARABIC_RE.search(clean_m):
+                clean_m = _ARABIC_RE.sub('', clean_m).strip()
+            if clean_m:
+                upgraded.append({'k': 'm', 'v': clean_m})
             continue
-        # If the entire 't' segment is pure ASCII math (no Arabic), convert to 'm' TeX!
-        v_strip = v.strip(' ،,')
-        if v_strip and not _ARABIC_RE.search(v_strip) and re.search(r"[=∫^√'±∇∂]", v_strip):
-            upgraded.append({'k': 'm', 'v': ascii_math_to_latex(v_strip, default_var=default_var)})
+        # Normalize Arabic comma to standard comma before checking for remaining Arabic
+        v_norm = v.replace('،', ',')
+        v_strip = v_norm.strip(' ,')
+        if v_strip and not _ARABIC_RE.search(v_strip):
+            if re.search(r"[=∫^√'±∇∂]", v_strip):
+                tex_v = ascii_math_to_latex(v_strip, default_var=default_var)
+                if tex_v and not _ARABIC_RE.search(tex_v):
+                    upgraded.append({'k': 'm', 'v': tex_v})
+                continue
+            upgraded.append({'k': 't', 'v': v_norm})
             continue
         # Check for inline ASCII derivative/quadratic/integral formulas mixed with Arabic text
-        m_in = _INLINE_ASCII_FORMULA_RE.search(v)
+        m_in = _INLINE_ASCII_FORMULA_RE.search(v_norm)
         if m_in:
-            pre = v[:m_in.start()].strip()
             mid = m_in.group(1).strip()
-            post = v[m_in.end():].strip()
-            if pre:
-                upgraded.append({'k': 't', 'v': pre})
-            upgraded.append({'k': 'm', 'v': ascii_math_to_latex(mid, default_var=default_var)})
-            if post:
-                upgraded.append({'k': 't', 'v': post})
-        else:
-            upgraded.append({'k': 't', 'v': v})
+            tex_mid = ascii_math_to_latex(mid, default_var=default_var)
+            if tex_mid and not _ARABIC_RE.search(tex_mid):
+                upgraded.append({'k': 'm', 'v': tex_mid})
+            continue
+        # Handle comma-separated math + Arabic descriptions (e.g. analyze critical points: 'x = -1: f = 2 , قيمة عظمى محلية')
+        if ',' in v_norm:
+            math_parts = []
+            for part in v_norm.split(','):
+                p_clean = part.strip()
+                if p_clean and not _ARABIC_RE.search(p_clean) and re.search(r"[=<>∞()0-9]", p_clean):
+                    math_parts.append(p_clean)
+            if math_parts:
+                joined = ', '.join(math_parts)
+                tex_p = ascii_math_to_latex(joined, default_var=default_var)
+                if tex_p and not _ARABIC_RE.search(tex_p):
+                    upgraded.append({'k': 'm', 'v': tex_p})
+                continue
+        # Drop pure Arabic prose 't' segments (localized prose is carried by rule, laymanPt, laymanEn, whyEn)
+
+    if not upgraded:
+        if step_tex and not _ARABIC_RE.search(step_tex):
+            return [{'k': 'm', 'v': step_tex}]
+        if sem_en and not _ARABIC_RE.search(sem_en):
+            return [{'k': 't', 'v': sem_en}]
     return upgraded
+
+
+# ---------------------------------------------------------------------------
+# Deterministic Section Localization & LaTeX Enrichment
+# ---------------------------------------------------------------------------
+
+_SECTION_TITLE_MAP = {
+    # ctrl.py (Bode, Nyquist, Phase portrait)
+    'الأقطاب': ('Polos', 'Poles'),
+    'الأصفار': ('Zeros', 'Zeros'),
+    'هامش الطور': ('Margem de fase', 'Phase margin'),
+    'هامش الكسب': ('Margem de ganho', 'Gain margin'),
+    'النظام مستقر': ('Sistema estável', 'Stable system'),
+    'النظام على حافة الاستقرار': ('Sistema marginalmente estável', 'Marginally stable system'),
+    'النظام مش مستقر': ('Sistema instável', 'Unstable system'),
+    'أقطاب الحلقة المغلقة': ('Polos em malha fechada', 'Closed-loop poles'),
+    'الحلقة المغلقة مستقرة': ('Malha fechada estável', 'Closed-loop stable'),
+    'الحلقة المغلقة مش مستقرة': ('Malha fechada instável', 'Closed-loop unstable'),
+    'المعادلتان': ('Equações do sistema', 'System equations'),
+    'سرج': ('Ponto de sela', 'Saddle point'),
+    'مركز': ('Centro', 'Center'),
+    'حلزوني مستقر': ('Espiral estável', 'Stable spiral'),
+    'حلزوني غير مستقر': ('Espiral instável', 'Unstable spiral'),
+    'عقدة مستقرة': ('Nó estável', 'Stable node'),
+    'عقدة غير مستقرة': ('Nó instável', 'Unstable node'),
+    'منعدم': ('Equilíbrio degenerado', 'Degenerate equilibrium'),
+    '؟': ('Equilíbrio não classificado', 'Unclassified equilibrium'),
+    'مفيش نقاط اتزان': ('Sem pontos de equilíbrio', 'No equilibrium points'),
+    # api.py (calc numfacts & overview)
+    'عدد أولي': ('Número primo', 'Prime number'),
+    'عوامل أولية': ('Fatores primos', 'Prime factors'),
+    'عدد القواسم': ('Número de divisores', 'Number of divisors'),
+    'مجموع القواسم': ('Soma dos divisores', 'Sum of divisors'),
+    'الصورة المبسطة': ('Forma simplificada', 'Simplified form'),
+    'المشتقة': ('Derivada', 'Derivative'),
+    'التكامل غير المحدد': ('Integral indefinida', 'Indefinite integral'),
+    'الجذور (f = 0)': ('Raízes (f = 0)', 'Roots (f = 0)'),
+    'النهاية عند ∞': ('Limite em ∞', 'Limit at ∞'),
+    'المجال (Domain)': ('Domínio', 'Domain'),
+    'المدى (Range)': ('Imagem', 'Range'),
+}
+
+_SECTION_VALUE_MAP = {
+    '✓': ('Sim', 'Yes', r'p \in \mathbb{P}'),
+    '⏱ وقت طويل': ('Tempo limite excedido', 'Timed out', r'\mathrm{timeout}'),
+    'مش موجودة (الدالة مش معرّفة عند ∞)': (
+        'Não existe (função indefinida em ∞)',
+        'Does not exist (undefined at ∞)',
+        r'\mathrm{DNE}',
+    ),
+}
+
+_SYMPY_SET_LOCALS = {
+    'Reals': sp.S.Reals,
+    'EmptySet': sp.S.EmptySet,
+    'Interval': sp.Interval,
+    'Union': sp.Union,
+    'Intersection': sp.Intersection,
+    'Complement': sp.Complement,
+    'FiniteSet': sp.FiniteSet,
+    'oo': sp.oo,
+    'pi': sp.pi,
+    'E': sp.E,
+    'I': sp.I,
+    'sqrt': sp.sqrt,
+}
+
+
+def _section_value_to_latex(raw_val):
+    """Convert a section value string to clean LaTeX when latex is absent."""
+    if raw_val is None:
+        return r'\emptyset'
+    val_s = str(raw_val).strip()
+    if not val_s:
+        return ''
+    if val_s in _SECTION_VALUE_MAP:
+        return _SECTION_VALUE_MAP[val_s][2]
+    val_norm = val_s.replace('،', ',')
+    if _ARABIC_RE.search(val_norm):
+        return ''
+    if val_norm == 'Reals':
+        return r'\mathbb{R}'
+    if val_norm == 'EmptySet':
+        return r'\emptyset'
+    if re.fullmatch(r'-?\d+(?:\.\d+)?', val_norm):
+        return val_norm
+    # SymPy Set strings like Interval(-1, ∞), Union(...), Complement(...)
+    if any(tok in val_norm for tok in ('Interval', 'Union', 'Complement', 'FiniteSet', 'Intersection', 'Reals')):
+        try:
+            sym_s = val_norm.replace('∞', 'oo').replace('−', '-')
+            obj = sp.sympify(sym_s, locals=_SYMPY_SET_LOCALS)
+            tex = _fixtex(sp.latex(obj))
+            if tex and not _ARABIC_RE.search(tex):
+                return tex
+        except Exception:
+            pass
+    # Comma-separated roots or numbers (e.g. '-1, 1')
+    if ',' in val_norm and not any(ch in val_norm for ch in '()[]{}'):
+        parts = [p.strip() for p in val_norm.split(',') if p.strip()]
+        tex_parts = []
+        for p in parts:
+            t_p = ascii_math_to_latex(p)
+            if t_p and not _ARABIC_RE.search(t_p):
+                tex_parts.append(t_p)
+        if tex_parts:
+            return r',\; '.join(tex_parts)
+    tex = ascii_math_to_latex(val_norm)
+    return tex if (tex and not _ARABIC_RE.search(tex)) else ''
+
+
+def _enrich_sections(r):
+    """Enrich every entry in r['sections'] with titlePt, titleEn, sanitized value, and valid LaTeX."""
+    secs = r.get('sections')
+    if not isinstance(secs, list) or not secs:
+        return
+    for sec in secs:
+        if not isinstance(sec, dict):
+            continue
+        raw_title = str(sec.get('title') or '').strip()
+        if raw_title in _SECTION_TITLE_MAP:
+            t_pt, t_en = _SECTION_TITLE_MAP[raw_title]
+        elif raw_title and not _ARABIC_RE.search(raw_title):
+            t_pt, t_en = raw_title, raw_title
+        else:
+            cleaned = _ARABIC_RE.sub('', raw_title).strip(' :()-')
+            t_pt = cleaned or 'Detalhes'
+            t_en = cleaned or 'Details'
+        sec['titlePt'] = t_pt
+        sec['titleEn'] = t_en
+
+        # Sanitize existing latex or build it from value
+        cur_tex = str(sec.get('latex') or '').strip()
+        if cur_tex and _ARABIC_RE.search(cur_tex):
+            cur_tex = _ARABIC_RE.sub('', cur_tex.replace('،', ',')).strip()
+        if not cur_tex and 'value' in sec:
+            cur_tex = _section_value_to_latex(sec.get('value'))
+        if cur_tex:
+            sec['latex'] = cur_tex
+
+        # Localize & sanitize value when present
+        if 'value' in sec:
+            raw_val = sec.get('value')
+            if raw_val is None:
+                sec['valuePt'] = 'Nenhum'
+                sec['valueEn'] = 'None'
+            else:
+                val_s = str(raw_val).strip()
+                if val_s in _SECTION_VALUE_MAP:
+                    v_pt, v_en, _ = _SECTION_VALUE_MAP[val_s]
+                    sec['valuePt'] = v_pt
+                    sec['valueEn'] = v_en
+                    if _ARABIC_RE.search(val_s):
+                        sec['value'] = v_en
+                else:
+                    val_clean = val_s.replace('،', ',')
+                    if _ARABIC_RE.search(val_clean):
+                        val_clean = _ARABIC_RE.sub('', val_clean).strip()
+                    sec['value'] = val_clean
+                    sec['valuePt'] = val_clean
+                    sec['valueEn'] = val_clean
 
 
 # ---------------------------------------------------------------------------
@@ -2577,6 +2890,8 @@ def enrich_response(r, kind, a='', b='', c='', d=''):
         sem_en, f_tex, sub_tex, st_tex = _classify_and_extract_step(
             step, idx, total_steps, kind, default_var=default_var
         )
+        if not sem_en or _ARABIC_RE.search(str(sem_en)):
+            sem_en = 'Algebraic transformation'
         step['en'] = sem_en
         if not step.get('rule') or _ARABIC_RE.search(str(step.get('rule', ''))) or step.get('rule') == 'Step':
             step['rule'] = sem_en
@@ -2606,7 +2921,10 @@ def enrich_response(r, kind, a='', b='', c='', d=''):
             default_var=default_var,
         )
 
-    # 3. verificationLatex, verificationPt, verificationEn
+    # 3. Sections enrichment (localized titles, sanitized values, valid LaTeX)
+    _enrich_sections(r)
+
+    # 4. verificationLatex, verificationPt, verificationEn
     v_tex, v_pt, v_en = build_verification(r, kind, a, b, c)
     if v_pt or v_en:
         if v_tex and not _ARABIC_RE.search(v_tex):

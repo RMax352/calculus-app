@@ -1,6 +1,8 @@
 """Class: first-order ODEs whose general solution is implicit G(x,y)=C. The engine must never return a
 constant/explicit non-solution reported as ok. Independent check: residual by implicit differentiation, nonconstant."""
-import json,itertools,sympy as sp,api
+import json,itertools,os,sys
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app', 'src', 'main', 'python'))
+import sympy as sp,api
 x,y=sp.symbols('x y')
 Gs=['exp(y)+y*exp(-y)+exp(-y)+2*cos(x)','y**3+y+x**2','y*exp(y)-x**3','y**5+y-x','y+exp(y)+sin(x)','y**3-3*y+x**2','exp(2*y)-y+cos(x)','y*exp(y)+exp(x)']
 def numok(e,sub=None):
@@ -9,8 +11,9 @@ def numok(e,sub=None):
         if abs(v)>1e-8: return False
     return True
 bad=[];n=0;unsolved=[]
-import sys
-for g in Gs[int(sys.argv[1]):int(sys.argv[2])]:
+lo = int(sys.argv[1]) if len(sys.argv) > 1 else 0
+hi = int(sys.argv[2]) if len(sys.argv) > 2 else len(Gs)
+for g in Gs[lo:hi]:
     G=sp.sympify(g)
     dy=sp.simplify(-sp.diff(G,x)/sp.diff(G,y))
     num,den=sp.fraction(sp.together(dy))
@@ -34,3 +37,4 @@ for g in Gs[int(sys.argv[1]):int(sys.argv[2])]:
 print('cases',n,'BAD(wrong answer)',len(bad),'unsolved/other',len(unsolved))
 for b in bad:print('BAD',b)
 for u in unsolved[:10]:print('UNS',u)
+sys.exit(1 if (bad or unsolved) else 0)

@@ -49,11 +49,46 @@ _r = json.loads(_r) if isinstance(_r, str) else _r
 ts = [s.get('t', '') if isinstance(s, dict) else str(s) for s in (_r.get('steps') or [])]
 chk('المصفوفة الأولى' in ts and 'المصفوفة الثانية' in ts, 'two operands named', str(ts))
 
-# i18n: new keys present in every language section
-data = json.loads(re.match(r'window\.I18N_DATA=(\{.*\});?\s*$', open(os.path.join(os.path.dirname(__file__), '..', 'app', 'src', 'main', 'assets', 'i18n_data.js')).read(), re.S).group(1))
+# i18n: validate keys against native Android i18n_pt_en.json (matching Translator.kt)
+_i18n_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'app', 'src', 'main', 'assets', 'i18n_pt_en.json')
+with open(_i18n_path, encoding='utf-8') as _f:
+    data = json.load(_f)
+
+def _norm_ar(s):
+    s = re.sub(r'[\u064B-\u065F\u0670]', '', s)
+    s = re.sub(r'[أإآ]', 'ا', s).replace('ة', 'ه').replace('ى', 'ي')
+    return s.strip()
+
+_merged = {}
+for _sec in ('phrases', 'overrides'):
+    for _k, _v in data.get(_sec, {}).items():
+        if isinstance(_v, list) and len(_v) >= 2:
+            _merged[_norm_ar(_k)] = (_v[0], _v[1])
+
+def _translate_key(key, lang_idx):
+    def _replace_run(m):
+        words = [_norm_ar(w) for w in m.group(0).split() if w.strip()]
+        out = []
+        i = 0
+        while i < len(words):
+            matched = False
+            for j in range(len(words), i, -1):
+                cand = ' '.join(words[i:j])
+                if cand in _merged and _merged[cand][lang_idx].strip():
+                    out.append(_merged[cand][lang_idx])
+                    i = j
+                    matched = True
+                    break
+            if not matched:
+                out.append(words[i])
+                i += 1
+        return ' '.join(out)
+    return re.sub(r'[\u0600-\u06FF]+(?:\s+[\u0600-\u06FF]+)*', _replace_run, key)
+
 for k in ('ناتج الحد', 'المصفوفة الأولى', 'المصفوفة الثانية', 'قاعدة المحدد 2×2', 'نعوّض بالقيم', 'فك الصف 1'):
-    for l in ('en', 'es', 'fr', 'de', 'pt', 'tr', 'zh'):
-        chk(k in data[l], 'i18n %s %s' % (l, k))
+    for lang, idx in (('pt-BR', 0), ('en', 1)):
+        tr = _translate_key(k, idx)
+        chk(bool(tr.strip()) and not re.search(r'[\u0600-\u06FF]', tr), 'i18n %s %s' % (lang, k), tr)
 
 print('steps_clarity_suite', 'FAILS %d' % bad if bad else 'ALL GREEN')
 sys.exit(1 if bad else 0)

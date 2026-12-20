@@ -1,5 +1,6 @@
 package com.ahmed.calculus.ui.components
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.unit.dp
 import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.expr.MathKeyToken
@@ -64,9 +65,18 @@ class MathKeypadTest {
         assertEquals(4.dp, compact.drawerGap)
         assertTrue(compact.colSpacing < geometric.colSpacing)
 
+        val expectedCompactShape = RoundedCornerShape(10.dp)
+        assertEquals(
+            "COMPACT drawer key corner radius should be 10.dp",
+            expectedCompactShape,
+            drawerKeyShapeFor(KeyShapeStyle.COMPACT)
+        )
         for (role in KeyRole.entries) {
-            val (restRadius, _) = shapeRadiiFor(role, KeyShapeStyle.COMPACT, isSolving = false)
-            assertEquals("COMPACT rest corner radius should be 10.dp for $role", 10.dp, restRadius)
+            assertEquals(
+                "COMPACT key corner radius should be 10.dp for $role",
+                expectedCompactShape,
+                keyShapeFor(role, KeyShapeStyle.COMPACT)
+            )
         }
     }
 

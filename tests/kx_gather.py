@@ -13,3 +13,4 @@ for q in Q:
     for sec in r.get('sections',[]) or []:
         if sec.get('latex'): L.append(sec['latex'])
 print(json.dumps(L))
+sys.exit(1 if not L else 0)

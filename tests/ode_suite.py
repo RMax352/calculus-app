@@ -18,3 +18,4 @@ for c in CASES:
     dt=time.time()-t
     if not ok or dt>12: bad+=1; print('FAIL',c,round(dt,1),s[:300])
 print(len(CASES)-bad,'/',len(CASES))
+sys.exit(1 if bad else 0)

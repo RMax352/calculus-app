@@ -47,6 +47,7 @@ def badraw(r,st,lvl=0):
     if type(r).__name__=='RewriteRule': r.rewritten=r.rewritten*3
 E._rule_ar_raw=badraw
 E.STEP_STATS['dropped']=0
+api._CACHE.clear()
 r,st=steps_of('integral sin(x)^2 dx')
 E._rule_ar_raw=orig_raw
 if E.STEP_STATS['dropped']<1: f+=1;print('INT-FAULT-NOT-DROPPED',st)
@@ -92,3 +93,4 @@ for a_,lo,w,nd in [('1/n^2','1','pi^2/6','متسلسلة p'),('(1/2)^n','0','2',
     t=[s['t'] for s in r['steps']]
     if r['result']!=w or not any(nd in z for z in t): f+=1;print('SERIES',a_,r['result'],t)
 print('step_suite fails',f)
+sys.exit(1 if f else 0)
