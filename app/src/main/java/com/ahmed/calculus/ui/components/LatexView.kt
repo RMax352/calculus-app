@@ -35,6 +35,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ahmed.calculus.core.latex.JLatexMathSanitizer
 import com.ahmed.calculus.ui.theme.LocalMathFontScale
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -153,7 +154,7 @@ internal object LatexBitmapCache {
             synchronized(lru) { lru.get(key) }?.let { return it.imageBitmap }
         }
 
-        val preparedTex = sanitizeForJLatexMath(key.tex, displayMode)
+        val preparedTex = JLatexMathSanitizer.sanitizeForJLatexMath(key.tex, displayMode)
         return try {
             val drawable = JLatexMathDrawable.builder(preparedTex)
                 .textSize(key.textSizePx.toFloat())
@@ -183,35 +184,11 @@ internal object LatexBitmapCache {
         }
     }
 
-    internal fun sanitizeForJLatexMath(raw: String, displayMode: Boolean): String {
-        var s = raw
-            .replace("\\color{", "\\fgcolor{")
-            .replace("\\displaystyle", "")
-            .trim()
-        if (displayMode) {
-            s = "\\displaystyle $s"
-        }
-        return s
-    }
+    internal fun sanitizeForJLatexMath(raw: String, displayMode: Boolean): String =
+        JLatexMathSanitizer.sanitizeForJLatexMath(raw, displayMode)
 
-    fun fallbackPlainText(raw: String): String {
-        return raw
-            .replace(Regex("\\\\fgcolor\\{[^}]*\\}\\{([^}]*)\\}"), "|")
-            .replace("\\left", "")
-            .replace("\\right", "")
-            .replace("\\times", "×")
-            .replace("\\div", "÷")
-            .replace("\\pi", "π")
-            .replace("\\infty", "∞")
-            .replace("\\cdot", "·")
-            .replace("\\to", "→")
-            .replace("\\vert", "|")
-            .replace("\\square", "□")
-            .replace("{", "")
-            .replace("}", "")
-            .replace("\\", "")
-            .trim()
-    }
+    fun fallbackPlainText(raw: String): String =
+        JLatexMathSanitizer.fallbackPlainText(raw)
 }
 
 @Composable
@@ -333,7 +310,7 @@ fun LatexView(
             modifier = modifier
         )
     } else {
-        val fallback = remember(tex) { LatexBitmapCache.fallbackPlainText(tex) }
+        val fallback = remember(tex) { JLatexMathSanitizer.fallbackPlainText(tex) }
         Text(
             text = fallback,
             modifier = modifier,

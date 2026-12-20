@@ -13,6 +13,7 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
+import com.ahmed.calculus.core.latex.JLatexMathSanitizer
 import com.ahmed.calculus.core.sympy.SympyResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -180,8 +181,9 @@ object SolutionExporter {
                 fun buildLatexDrawable(tex: String, textSize: Float, colorHex: String): JLatexMathDrawable? {
                     val clean = tex.trim()
                     if (clean.isEmpty()) return null
+                    val prepared = JLatexMathSanitizer.sanitizeForJLatexMath(clean, displayMode = true)
                     return runCatching {
-                        JLatexMathDrawable.builder("\\displaystyle ${clean.replace("\\color{", "\\fgcolor{")}")
+                        JLatexMathDrawable.builder(prepared)
                             .textSize(textSize)
                             .color(Color.parseColor(colorHex))
                             .padding(4)
@@ -208,7 +210,7 @@ object SolutionExporter {
                         canvas.restore()
                         y += drawH + 8f
                     } else {
-                        drawWrappedText(clean, bodyPaint, indent)
+                        drawWrappedText(JLatexMathSanitizer.fallbackPlainText(clean), bodyPaint, indent)
                     }
                 }
 
@@ -230,7 +232,9 @@ object SolutionExporter {
                     val labelText = if (isPt) "Resultado Final:" else "Final Result:"
                     val labelLayout = buildStaticLayout(labelText, stepTitlePaint, 10f)
                     val ansDrawable = buildLatexDrawable(ansTex, 18f, "#005C3D")
-                    val ansFallbackLayout = if (ansDrawable == null) buildStaticLayout(ansTex.trim(), bodyPaint, 10f) else null
+                    val ansFallbackLayout = if (ansDrawable == null) {
+                        buildStaticLayout(JLatexMathSanitizer.fallbackPlainText(ansTex.trim()), bodyPaint, 10f)
+                    } else null
                     val ansHeight = if (ansDrawable != null) {
                         val dw = ansDrawable.intrinsicWidth.coerceAtLeast(1)
                         val dh = ansDrawable.intrinsicHeight.coerceAtLeast(1)

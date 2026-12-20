@@ -59,6 +59,8 @@ import androidx.compose.ui.window.PopupProperties
 import com.ahmed.calculus.core.expr.ConstKind
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
+import com.ahmed.calculus.core.i18n.AppStrings
+import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.settings.KeyShapeStyle
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
@@ -70,15 +72,15 @@ private enum class KeyRole {
     EQUAL
 }
 
-private enum class CalcDrawerTab(val label: String) {
-    ALGEBRA("Álgebra"),
-    TRIG("Trig"),
-    CALCULUS("Cálculo")
+private enum class CalcDrawerTab {
+    ALGEBRA,
+    TRIG,
+    CALCULUS
 }
 
-private enum class GraphDrawerTab(val label: String) {
-    FUNCTIONS("Funções"),
-    TRIG_CONST("Trig & Const")
+private enum class GraphDrawerTab {
+    FUNCTIONS,
+    TRIG_CONST
 }
 
 private data class KeyVariant(
@@ -111,6 +113,7 @@ private fun trigFuncName(base: String, inv: Boolean, hyp: Boolean): String = whe
 @Composable
 fun MathKeypad(
     modifier: Modifier = Modifier,
+    strings: UiStrings = AppStrings.PtBr,
     keyShapeStyle: KeyShapeStyle = KeyShapeStyle.GEOMETRIC,
     hapticsEnabled: Boolean = true,
     showGraphKeys: Boolean = false,
@@ -185,7 +188,15 @@ fun MathKeypad(
         verticalArrangement = Arrangement.spacedBy(rowSpacing)
     ) {
         if (showCalculusStrip) {
-            val tabLabels = remember { CalcDrawerTab.entries.map { it.label } }
+            val tabLabels = remember(strings) {
+                CalcDrawerTab.entries.map { tab ->
+                    when (tab) {
+                        CalcDrawerTab.ALGEBRA -> strings.keypadTabAlgebra
+                        CalcDrawerTab.TRIG -> strings.keypadTabTrig
+                        CalcDrawerTab.CALCULUS -> strings.keypadTabCalculus
+                    }
+                }
+            }
             LayerControlBar(
                 tabs = tabLabels,
                 selectedIndex = activeCalcTab.ordinal,
@@ -233,7 +244,14 @@ fun MathKeypad(
                 )
             }
         } else if (showGraphKeys) {
-            val tabLabels = remember { GraphDrawerTab.entries.map { it.label } }
+            val tabLabels = remember(strings) {
+                GraphDrawerTab.entries.map { tab ->
+                    when (tab) {
+                        GraphDrawerTab.FUNCTIONS -> strings.keypadTabFunctions
+                        GraphDrawerTab.TRIG_CONST -> strings.keypadTabTrigConst
+                    }
+                }
+            }
             LayerControlBar(
                 tabs = tabLabels,
                 selectedIndex = activeGraphTab.ordinal,

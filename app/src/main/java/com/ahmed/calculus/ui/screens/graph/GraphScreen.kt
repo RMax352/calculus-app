@@ -95,13 +95,23 @@ import com.ahmed.calculus.core.expr.OpKind
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.ui.components.LatexView
-import com.ahmed.calculus.ui.components.MathKeypad
+import com.ahmed.calculus.ui.components.MathKeypadDock
+import com.ahmed.calculus.ui.components.QuickKeypadToken
 import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import java.util.Locale
+
+private val GRAPH_QUICK_TOKENS = listOf(
+    QuickKeypadToken("a", MathKeyToken.Variable("a")),
+    QuickKeypadToken("b", MathKeyToken.Variable("b")),
+    QuickKeypadToken("k", MathKeyToken.Variable("k")),
+    QuickKeypadToken("c", MathKeyToken.Variable("c")),
+    QuickKeypadToken("z", MathKeyToken.Variable("z")),
+    QuickKeypadToken("=", MathKeyToken.Operator(OpKind.EQ))
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -511,86 +521,17 @@ fun GraphScreen(
 
                     // Dedicated Compose MathKeypad (NEVER opens system QWERTY keyboard)
                     AnimatedVisibility(visible = state.keypadVisible) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(MaterialTheme.colorScheme.surfaceContainer)
-                                .padding(top = 6.dp, bottom = 6.dp)
-                        ) {
-                            // Active buffer preview + quick graph/param tokens
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.surface)
-                                        .padding(horizontal = 10.dp, vertical = 6.dp)
-                                        .horizontalScroll(rememberScrollState())
-                                ) {
-                                    val tokens = LocalCalculusDesignTokens.current
-                                    LatexView(
-                                        tex = state.editorLatex.ifBlank { tokens.latexCursorTex },
-                                        textSizeSp = 18f,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    )
-                                }
-                                Spacer(Modifier.width(6.dp))
-                                FilledTonalIconButton(onClick = vm::closeKeypad) {
-                                    Icon(Icons.Rounded.Check, contentDescription = strings.close)
-                                }
-                            }
-
-                            // Quick parameter & equation tokens strip (a, b, k, =, z, etc.)
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 10.dp, vertical = 2.dp),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                listOf("a", "b", "k", "c", "z").forEach { vName ->
-                                    FilterChip(
-                                        selected = false,
-                                        onClick = { vm.onInsertToken(MathKeyToken.Variable(vName)) },
-                                        label = { Text(vName) }
-                                    )
-                                }
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { vm.onInsertToken(MathKeyToken.Operator(OpKind.EQ)) },
-                                    label = { Text("=") }
-                                )
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { vm.onInsertToken(MathKeyToken.MoveLeft) },
-                                    label = { Text("◀") }
-                                )
-                                FilterChip(
-                                    selected = false,
-                                    onClick = { vm.onInsertToken(MathKeyToken.MoveRight) },
-                                    label = { Text("▶") }
-                                )
-                            }
-
-                            MathKeypad(
-                                keyShapeStyle = settings.keyShapeStyle,
-                                hapticsEnabled = settings.hapticsEnabled,
-                                showGraphKeys = true,
-                                showCalculusStrip = false,
-                                decimalSeparator = settings.decimalSeparator,
-                                isSolving = false,
-                                onInsertToken = vm::onInsertToken,
-                                onBackspace = vm::onBackspace,
-                                onClear = vm::onClearEditor,
-                                onSubmit = vm::onSubmitEditor
-                            )
-                        }
+                        MathKeypadDock(
+                            editorLatex = state.editorLatex,
+                            settings = settings,
+                            strings = strings,
+                            quickTokens = GRAPH_QUICK_TOKENS,
+                            onHide = vm::closeKeypad,
+                            onInsertToken = vm::onInsertToken,
+                            onBackspace = vm::onBackspace,
+                            onClear = vm::onClearEditor,
+                            onSubmit = vm::onSubmitEditor
+                        )
                     }
                 }
             }
