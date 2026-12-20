@@ -86,3 +86,4 @@ r=run('det','MAT[[a,b,c],[d,e,f],[g,h,i]]');chk('e-var','E' not in r['result'] a
 r=run('det','MAT[[e,1],[1,e]]');chk('e-const','exp' in r['result'])
 r=run('solve','MAT[[1,2],[2,4]],MAT[[1],[2]]');chk('param','tau' not in r['result'])
 print('cases',N,'FAILS',fails)
+sys.exit(1 if fails else 0)

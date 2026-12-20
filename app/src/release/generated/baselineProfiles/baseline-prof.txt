@@ -1,0 +1,45 @@
+# Baseline Profile for d/dx (com.ahmed.calculus)
+# Merged with AndroidX Compose, Material 3 Expressive, and Navigation Compose
+# library profiles via androidx.profileinstaller and compiled into
+# assets/dexopt/baseline.prof + baseline.profm in release APKs.
+# Regenerate on an API 28+ device or emulator with:
+#   gradle :app:generateReleaseBaselineProfile
+
+Lcom/ahmed/calculus/MainActivity;
+Lcom/ahmed/calculus/MainActivity**;
+HSPLcom/ahmed/calculus/MainActivity;->**(**)**
+HSPLcom/ahmed/calculus/MainActivity**;->**(**)**
+Lcom/ahmed/calculus/AppRuntime**;
+HSPLcom/ahmed/calculus/AppRuntime**;->**(**)**
+Lcom/ahmed/calculus/CalculusAppKt**;
+HSPLcom/ahmed/calculus/CalculusAppKt**;->**(**)**
+Lcom/ahmed/calculus/Routes;
+Lcom/ahmed/calculus/DrawerEntry;
+Lcom/ahmed/calculus/RustCore;
+HSPLcom/ahmed/calculus/RustCore;->**(**)**
+Lcom/ahmed/calculus/core/settings/**;
+HSPLcom/ahmed/calculus/core/settings/**;->**(**)**
+Lcom/ahmed/calculus/core/i18n/**;
+HSPLcom/ahmed/calculus/core/i18n/**;->**(**)**
+Lcom/ahmed/calculus/core/history/**;
+HSPLcom/ahmed/calculus/core/history/**;->**(**)**
+Lcom/ahmed/calculus/core/expr/**;
+HSPLcom/ahmed/calculus/core/expr/**;->**(**)**
+Lcom/ahmed/calculus/core/rust/**;
+HSPLcom/ahmed/calculus/core/rust/**;->**(**)**
+Lcom/ahmed/calculus/core/sympy/**;
+HSPLcom/ahmed/calculus/core/sympy/**;->**(**)**
+Lcom/ahmed/calculus/ui/theme/**;
+HSPLcom/ahmed/calculus/ui/theme/**;->**(**)**
+Lcom/ahmed/calculus/ui/components/**;
+HSPLcom/ahmed/calculus/ui/components/**;->**(**)**
+Lcom/ahmed/calculus/ui/screens/calculator/**;
+HSPLcom/ahmed/calculus/ui/screens/calculator/**;->**(**)**
+Lcom/ahmed/calculus/ui/screens/graph/**;
+HSPLcom/ahmed/calculus/ui/screens/graph/**;->**(**)**
+Lcom/ahmed/calculus/ui/screens/tools/**;
+HSPLcom/ahmed/calculus/ui/screens/tools/**;->**(**)**
+Lcom/ahmed/calculus/ui/screens/library/**;
+HSPLcom/ahmed/calculus/ui/screens/library/**;->**(**)**
+Lcom/ahmed/calculus/ui/screens/settings/**;
+HSPLcom/ahmed/calculus/ui/screens/settings/**;->**(**)**

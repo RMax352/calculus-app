@@ -17,3 +17,4 @@ for c in ("integral of (x)/(2) from 0 to 1 dx","integral of (x+1)^2 from 0 to 1 
     tot+=1; r=run(c)
     if not r.get('ok'): bad+=1; print('FAIL',c,r.get('result','')[:80])
 print('tan_class',tot-bad,'/',tot)
+sys.exit(1 if bad else 0)
