@@ -29,3 +29,4 @@ for t in cases:
         if not s.get('ar') or not str(txt).strip() or 'undefined' in str(txt) or 'None' in str(txt):
             fails.append((t, i, s.get('ar'), str(txt)[:40])); break
 print('cases', n, 'with steps', withsteps, 'fails', len(fails)); [print(f) for f in fails[:10]]
+sys.exit(1 if fails else 0)

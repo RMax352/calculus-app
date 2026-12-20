@@ -1,1 +1,0 @@
-(async function(){var W=function(ms){return new Promise(function(r){setTimeout(r,ms)})};await W(1200);showTab('lib');await W(2500);var lib=document.querySelector('#lib');var heads=[].slice.call(lib.querySelectorAll('b'));var t=heads.filter(function(h){return /Laplace properties/.test(h.textContent)})[0];if(t)t.scrollIntoView();await W(400);document.title='READY';})();

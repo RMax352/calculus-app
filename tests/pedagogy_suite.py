@@ -25,34 +25,71 @@ def run_smart(q):
     return json.loads(api.run_limited('smart', q, '', '', ''))
 
 
-def check_invariants(label, r):
+def run_direct(kind, a, b='', c='', d=''):
+    return json.loads(api.run_limited(kind, a, b, c, d))
+
+
+def check_sections(label, r, require_non_empty=False):
+    secs = r.get('sections') or []
+    if require_non_empty:
+        check(len(secs) >= 1, f'{label}: expected non-empty sections')
+    for idx, sec in enumerate(secs):
+        t_pt = sec.get('titlePt', '')
+        t_en = sec.get('titleEn', '')
+        s_tex = sec.get('latex', '')
+        check(bool(t_pt) and bool(t_en), f'{label} section[{idx}]: missing titlePt/titleEn ({sec!r})')
+        check(not ARABIC_RE.search(t_pt) and not ARABIC_RE.search(t_en),
+              f'{label} section[{idx}]: Arabic in titlePt/titleEn ({t_pt!r}, {t_en!r})')
+        check(bool(s_tex), f'{label} section[{idx}]: missing latex ({sec!r})')
+        check(not ARABIC_RE.search(s_tex), f'{label} section[{idx}]: Arabic in latex ({s_tex!r})')
+        for vk in ('value', 'valuePt', 'valueEn'):
+            if vk in sec and sec.get(vk) is not None:
+                v_str = str(sec.get(vk))
+                check(not ARABIC_RE.search(v_str), f'{label} section[{idx}].{vk}: Arabic leaked: {v_str!r}')
+
+
+def check_invariants(label, r, require_steps=True, require_verification=True, require_sections=False):
     check(r.get('ok') is True, f'{label}: ok not True ({r.get("result")})')
     prob = r.get('problemLatex', '')
     check(bool(prob), f'{label}: missing problemLatex')
     check(not ARABIC_RE.search(prob), f'{label}: Arabic in problemLatex: {prob}')
 
-    v_pt = r.get('verificationPt', '')
-    v_en = r.get('verificationEn', '')
-    v_tex = r.get('verificationLatex', '')
-    check(bool(v_pt) and bool(v_en), f'{label}: missing verificationPt/En')
-    check('!' not in v_pt and '!' not in v_en, f'{label}: exclamation mark in verification prose')
-    check(not EMOJI_RE.search(v_pt) and not EMOJI_RE.search(v_en), f'{label}: emoji in verification prose')
-    check(not ARABIC_RE.search(v_pt) and not ARABIC_RE.search(v_en) and not ARABIC_RE.search(v_tex),
-          f'{label}: Arabic in verification fields')
+    if require_verification:
+        v_pt = r.get('verificationPt', '')
+        v_en = r.get('verificationEn', '')
+        v_tex = r.get('verificationLatex', '')
+        check(bool(v_pt) and bool(v_en), f'{label}: missing verificationPt/En')
+        check(bool(v_tex), f'{label}: missing verificationLatex')
+        check('!' not in v_pt and '!' not in v_en, f'{label}: exclamation mark in verification prose')
+        check(not EMOJI_RE.search(v_pt) and not EMOJI_RE.search(v_en), f'{label}: emoji in verification prose')
+        check(not ARABIC_RE.search(v_pt) and not ARABIC_RE.search(v_en) and not ARABIC_RE.search(v_tex),
+              f'{label}: Arabic in verification fields')
 
     steps = r.get('steps') or []
-    check(len(steps) >= 1, f'{label}: expected at least 1 step')
+    if require_steps:
+        check(len(steps) >= 1, f'{label}: expected at least 1 step')
     for i, s in enumerate(steps):
         en = s.get('en', '')
+        rule = s.get('rule', '')
+        why_en = s.get('whyEn', '')
         check(en and en != 'Step', f'{label} step[{i}]: vague or empty en={en!r} (t={s.get("t")!r})')
+        check(bool(rule) and rule != 'Step', f'{label} step[{i}]: vague or empty rule={rule!r}')
+        check(bool(why_en), f'{label} step[{i}]: empty whyEn for rule={en!r}')
         check(not ARABIC_RE.search(en), f'{label} step[{i}]: Arabic in en={en!r}')
+        check(not ARABIC_RE.search(rule), f'{label} step[{i}]: Arabic in rule={rule!r}')
+        check(not ARABIC_RE.search(why_en), f'{label} step[{i}]: Arabic in whyEn={why_en!r}')
         for k in ('formulaLatex', 'substitutionLatex', 'stepLatex', 'laymanPt', 'laymanEn'):
             val = s.get(k, '')
             check(not ARABIC_RE.search(val), f'{label} step[{i}].{k}: Arabic leaked: {val!r}')
+        for j, seg in enumerate(s.get('segs') or []):
+            sv = str(seg.get('v', ''))
+            check(not ARABIC_RE.search(sv), f'{label} step[{i}].segs[{j}]: Arabic leaked: {seg!r}')
         lp, le = s.get('laymanPt', ''), s.get('laymanEn', '')
         check(bool(lp) and bool(le), f'{label} step[{i}]: empty laymanPt/En for rule={en!r}')
         check('!' not in lp and '!' not in le, f'{label} step[{i}]: exclamation mark in layman prose')
         check(not EMOJI_RE.search(lp) and not EMOJI_RE.search(le), f'{label} step[{i}]: emoji in layman prose')
+
+    check_sections(label, r, require_non_empty=require_sections)
 
 
 # ---------------------------------------------------------------------------
@@ -179,6 +216,59 @@ BROAD_CASES = [
 for q in BROAD_CASES:
     res = run_smart(q)
     check_invariants(q, res)
+
+# ---------------------------------------------------------------------------
+# 4. Extended routes: analyze, ctrl (bode, nyquist, phase), overview, numfacts, la, pf, series
+# ---------------------------------------------------------------------------
+ANALYZE_CASES = [
+    'analyze x^3 - 3*x',
+    'analyze x^2 - 4',
+    'analyze 1/(x - 1)',
+]
+for q in ANALYZE_CASES:
+    r_an = run_smart(q)
+    check_invariants(q, r_an)
+    check(r"f'" in r_an.get('verificationLatex', ''), f"{q}: expected derivative in verificationLatex={r_an.get('verificationLatex')!r}")
+
+CTRL_CASES = [
+    'bode 1/(s+1)',
+    'bode 1/(s-1)',
+    'bode 1/(s^2+1)',
+    'nyquist 1/(s+1)',
+    'nyquist 10/(s-1)',
+    "phase x'=y; y'=-x",
+    "phase x'=x; y'=-y",
+]
+for q in CTRL_CASES:
+    r_ct = run_smart(q)
+    check_invariants(q, r_ct, require_steps=False, require_verification=True, require_sections=True)
+
+# Overview sections (via ovsec)
+r_ov = run_direct('ovsec', 'x^2 - 1')
+check_invariants('ovsec x^2 - 1', r_ov, require_steps=False, require_verification=False, require_sections=True)
+
+# Number facts & integer sections
+for q in ('prime factors 360', 'prime factors 17', 'divisors 36', '360'):
+    r_nf = run_smart(q)
+    check_invariants(q, r_nf, require_steps=True, require_verification=True, require_sections=True)
+
+# Partial fractions (apart / together)
+for q in ('apart (3x+5)/(x^2-1)', 'together 1/(x-1)+1/(x+1)'):
+    r_pf = run_smart(q)
+    check_invariants(q, r_pf)
+
+# Series & sums
+for q in ('sum n=1 to oo 1/n^2', 'sum n=1 to 10 n^2'):
+    r_sr = run_smart(q)
+    check_invariants(q, r_sr)
+
+# Linear algebra (smart + direct matrix ops)
+for q in ('det [[1,2],[3,4]]', 'inv [[1,2],[3,4]]'):
+    r_la = run_smart(q)
+    check_invariants(q, r_la)
+for op, mat in (('eig', 'MAT[[2,1],[1,2]]'), ('rref', 'MAT[[1,2],[3,4]]'), ('transpose', 'MAT[[1,2],[3,4]]')):
+    r_la = run_direct('matrix', mat, op)
+    check_invariants(f'matrix {op} {mat}', r_la)
 
 print('pedagogy_suite fails', fails)
 sys.exit(1 if fails else 0)

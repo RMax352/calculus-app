@@ -9,3 +9,4 @@ for c,exp in C:
     if c=="x^2-4>0, x<5": ok = d.get('ok') and res=="(-∞ , -2) ∪ (2 , 5)"
     if not ok: bad+=1; print('FAIL',c,res)
 print(len(C)-bad,'/',len(C))
+sys.exit(1 if bad else 0)

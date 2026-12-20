@@ -18,3 +18,5 @@ for c,lo,hi in [("integral x^(2) e^(x) dx",'',''),("integral x^2 e^x dx",'',''),
     a=api.smart(c)['args']
     if (a[1],a[2])!=(lo,hi): bad+=1; print('FAIL limits',c,a)
 print('paste_suite fails',bad)
+import sys
+sys.exit(1 if bad else 0)
