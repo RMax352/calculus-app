@@ -6,6 +6,9 @@ import compact as CP
 import engine as E
 import trans as T
 from engine import InputError, PR, S
+from runtime_utils import get_logger, log_suppressed
+
+_LOG = get_logger("odes")
 
 def _fx(e): return T._fx(e)
 def _st(ar, *parts): return T._st(ar, *parts)
@@ -562,7 +565,7 @@ def _fast_separable(F, Ys, v, yv, order):
         Iy, Ix = r
         if Iy.has(sp.Integral) or Ix.has(sp.Integral): return None
         C1 = sp.Symbol('C1')
-        s, _e = E._run_capped(lambda: sp.solve(sp.Eq(Iy, Ix + C1), y), 3)
+        s, _e = E._run_capped(lambda: sp.solve(sp.Eq(Iy, Ix + C1), y), 6)
         if not s: return ('rel',)   # isolation failed / too slow: the implicit relation is the quick, honest answer
         def _name_c(e_):
             try:   # textbook constant naming: exp(C1)*A -> C1*A (same family; the sign branches live in the constant)
@@ -639,8 +642,8 @@ def _solve_ode(text):
             r['steps'] = [_st("المعادلة", ('m', _fx(ode_eq.lhs) + "=0")), _st("طريقة لابلاس", ('m', r"\mathcal{L}\{y^{(n)}\}=s^{n}Y-\sum s^{n-1-k}y^{(k)}(0)"))] + r['steps'][2:]
             r['title'] = "معادلة تفاضلية (لابلاس)"
             return r
-        except Exception:
-            pass
+        except Exception as exc:
+            log_suppressed(_LOG, "solve_ode.laplace_ivp", exc)
     _fast = _fast_separable(F, Ys, v, yv, order)
     if isinstance(_fast, tuple):
         _fast = None
@@ -657,7 +660,8 @@ def _solve_ode(text):
     if _fast is not None: hints = ('separable',)
     else:
         try: hints = sp.classify_ode(ode_eq, yv)
-        except Exception: pass
+        except Exception as exc:
+            log_suppressed(_LOG, "solve_ode.classify_ode", exc)
     _ex = None
     if order == 1 and F.has(Ys[1]):
         try:
@@ -952,7 +956,8 @@ def _solve_ode(text):
     try:
         _cr, _ce = E._run_capped(lambda: sp.checkodesol(ode_eq, chk_sol)[0], 8)   # capped: checkodesol can hang on Lambert-W families
         if _cr: chk = "✓"
-    except Exception: pass
+    except Exception as exc:
+        log_suppressed(_LOG, "solve_ode.checkodesol", exc)
     allr = [res_expr] + extra; _relp = []; _note = ''
     if order == 1 and not ic_list and _SEPH and any('separable' in h for h in hints):
         _cheap = sp.Poly(_SEPH[0], Ys[0]).degree() <= 2 if _SEPH[0].is_polynomial(Ys[0]) else False
@@ -1027,7 +1032,8 @@ def solve_system(text):
         try:
             ev = A.eigenvals()
             steps.append(_st("القيم الذاتية", ('m', r"\lambda=" + sp.latex(sp.Tuple(*[k for k, m in ev.items() for _ in range(m)])).replace(r"\left(", "").replace(r"\right)", ""))))
-        except Exception: pass
+        except Exception as exc:
+            log_suppressed(_LOG, "solve_system.eigenvals", exc)
     if A is not None:
         try:
             import lsys
@@ -1057,6 +1063,7 @@ def solve_system(text):
     try:
         okc = all(abs(complex(sp.N((sp.diff(s_.rhs, tt) - R[i].subs({X[j]: final[j].rhs for j in range(len(names))})).subs(tt, 0.83)))) < 1e-8 for i, s_ in enumerate(final))
         chk = "✓" if okc else ""
-    except Exception: pass
+    except (TypeError, ValueError, ZeroDivisionError, OverflowError) as exc:
+        log_suppressed(_LOG, "solve_system.numeric_check", exc)
     return dict(ok=True, rel=True, title="نظام معادلات تفاضلية", steps=steps, result="  ،  ".join(S(s_.lhs) + " = " + S(s_.rhs) for s_ in final),
                 latex=r",\;".join(_fx(s_.lhs) + "=" + _fx(s_.rhs) for s_ in final), check=chk)

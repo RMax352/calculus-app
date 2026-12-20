@@ -5,6 +5,9 @@ import sympy as sp
 from engine import x, P, PR, S, InputError
 import engine as E
 import adv
+from runtime_utils import get_logger, log_suppressed, split_top_level
+
+_LOG = get_logger("trans")
 
 def _fx(e):
     import api
@@ -273,20 +276,14 @@ def ftransform(expr, inverse=False):
         steps = [_st("التعريف", ('m', r"f(t)=\frac{1}{2\pi}\int_{-\infty}^{\infty}\hat f(\omega)e^{i\omega t}\,d\omega"))]
     r['steps'] = steps
     try: r['latex'] = _fx(PR(r['result']))
-    except Exception: pass
+    except Exception as exc:
+        log_suppressed(_LOG, "fourier_latex", exc)
     return r
 
 
 # ---------------------------------------------------------------- تطبيقات لابلاس
 def _split_top(s):
-    out, d, cur = [], 0, ''
-    for ch in s:
-        if ch in '([{': d += 1
-        elif ch in ')]}': d -= 1
-        if ch in ',;' and d == 0: out.append(cur); cur = ''
-        else: cur += ch
-    if cur.strip(): out.append(cur)
-    return [p.strip() for p in out if p.strip()]
+    return split_top_level(s, seps=',;', strip=True, drop_empty=True)
 
 def is_ivp(text):
     return bool(re.search(r"y'*\s*\(\s*0\s*\)\s*=", text)) and bool(re.search(r"y'|y''|y'''", text))
