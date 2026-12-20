@@ -6,6 +6,34 @@ plugins {
     id 'androidx.baselineprofile'
 }
 
+def configuredAbis = (project.findProperty("abis") ?: "arm64-v8a")
+        .toString()
+        .split(",")
+        .collect { it.trim() }
+        .findAll { !it.isEmpty() }
+
+def resolveSigningValue = { String key ->
+    def value = project.findProperty(key) ?: System.getenv(key)
+    def str = value?.toString()?.trim()
+    return (str && !str.isEmpty()) ? str : null
+}
+
+def releaseStoreFilePath = resolveSigningValue("RELEASE_STORE_FILE")
+def releaseStorePassword = resolveSigningValue("RELEASE_STORE_PASSWORD")
+def releaseKeyAlias = resolveSigningValue("RELEASE_KEY_ALIAS")
+def releaseKeyPassword = resolveSigningValue("RELEASE_KEY_PASSWORD")
+def requireReleaseSigning = project.findProperty("requireReleaseSigning")?.toString()?.toBoolean() == true
+def buildRust = project.findProperty("buildRust")?.toString()?.toBoolean() == true
+
+def missingSigningKeys = []
+if (!releaseStoreFilePath) missingSigningKeys << "RELEASE_STORE_FILE"
+if (!releaseStorePassword) missingSigningKeys << "RELEASE_STORE_PASSWORD"
+if (!releaseKeyAlias) missingSigningKeys << "RELEASE_KEY_ALIAS"
+if (!releaseKeyPassword) missingSigningKeys << "RELEASE_KEY_PASSWORD"
+
+def hasReleaseSigning = missingSigningKeys.isEmpty()
+def resolvedReleaseStoreFile = releaseStoreFilePath ? rootProject.file(releaseStoreFilePath) : null
+
 android {
     namespace 'com.ahmed.calculus'
     compileSdk 35
@@ -18,8 +46,18 @@ android {
         versionName '2.1.0-compose-m3e'
 
         ndk {
-            def a = (project.findProperty("abis") ?: "arm64-v8a").split(",")
-            a.each { abiFilters.add(it) }
+            configuredAbis.each { abiFilters.add(it) }
+        }
+    }
+
+    signingConfigs {
+        release {
+            if (hasReleaseSigning) {
+                storeFile resolvedReleaseStoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
         }
     }
 
@@ -28,7 +66,31 @@ android {
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
-            signingConfig signingConfigs.debug
+            if (requireReleaseSigning) {
+                if (!hasReleaseSigning) {
+                    throw new GradleException(
+                            "Release signing is required (-PrequireReleaseSigning=true), but the following credentials are missing: " +
+                                    "${missingSigningKeys.join(', ')}. " +
+                                    "Provide them via Gradle properties (-P...) or environment variables."
+                    )
+                }
+                if (!resolvedReleaseStoreFile.isFile()) {
+                    throw new GradleException(
+                            "Release signing is required (-PrequireReleaseSigning=true), but RELEASE_STORE_FILE does not exist: " +
+                                    "${resolvedReleaseStoreFile.absolutePath}"
+                    )
+                }
+            }
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            } else {
+                logger.warn(
+                        "WARNING: Release signing credentials (${missingSigningKeys.join(', ')}) are not configured; " +
+                                "falling back to debug signing for release builds. " +
+                                "Pass -PrequireReleaseSigning=true to fail when release credentials are absent."
+                )
+                signingConfig signingConfigs.debug
+            }
         }
     }
 
@@ -89,4 +151,60 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
     testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0'
+}
+
+def jniLibsDir = file("src/main/jniLibs")
+
+def buildRustCore = tasks.register("buildRustCore", Exec) {
+    group = "build"
+    description = "Builds Rust JNI native libraries (libcalc_core.so) using cargo-ndk for configured ABIs."
+    workingDir = rootProject.file("rust/calc-core")
+    doFirst {
+        if (configuredAbis.isEmpty()) {
+            throw new GradleException("No ABIs configured. Specify at least one ABI via -Pabis (e.g. -Pabis=arm64-v8a).")
+        }
+        jniLibsDir.mkdirs()
+        def cmd = ["cargo", "ndk"]
+        configuredAbis.each { abi ->
+            cmd.add("-t")
+            cmd.add(abi)
+        }
+        cmd.addAll(["-o", jniLibsDir.absolutePath, "build", "--release", "--features", "android"])
+        commandLine(cmd)
+    }
+}
+
+def verifyRustJniLibs = tasks.register("verifyRustJniLibs") {
+    group = "verification"
+    description = "Verifies that libcalc_core.so exists in app/src/main/jniLibs/<abi>/ for all configured ABIs."
+    mustRunAfter(buildRustCore)
+    if (buildRust) {
+        dependsOn(buildRustCore)
+    }
+    doLast {
+        if (configuredAbis.isEmpty()) {
+            throw new GradleException("No ABIs configured. Specify at least one ABI via -Pabis (e.g. -Pabis=arm64-v8a).")
+        }
+        def missing = configuredAbis.findAll { abi ->
+            def soFile = new File(jniLibsDir, "${abi}/libcalc_core.so")
+            !soFile.isFile() || soFile.length() == 0L
+        }
+        if (!missing.isEmpty()) {
+            def abiFlags = configuredAbis.collect { "-t ${it}" }.join(" ")
+            def missingPaths = missing.collect { "  - app/src/main/jniLibs/${it}/libcalc_core.so" }.join("\n")
+            throw new GradleException(
+                    "Missing Rust JNI library (libcalc_core.so) for ABI(s): ${missing.join(', ')}\n" +
+                            "Expected files:\n${missingPaths}\n\n" +
+                            "Build the native library before assembling the APK:\n" +
+                            "  cd rust/calc-core && cargo ndk ${abiFlags} -o ../../app/src/main/jniLibs build --release --features android\n\n" +
+                            "Or let Gradle invoke cargo-ndk automatically by passing -PbuildRust=true."
+            )
+        }
+    }
+}
+
+tasks.configureEach { task ->
+    if (task.name ==~ /^merge.*JniLibFolders$/) {
+        task.dependsOn(verifyRustJniLibs)
+    }
 }
