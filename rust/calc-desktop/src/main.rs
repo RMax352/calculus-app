@@ -188,7 +188,7 @@ fn handle_client(
     if reader.read_line(&mut request_line).unwrap_or(0) == 0 {
         return;
     }
-    let parts: Vec<&str> = request_line.trim_end().split_whitespace().collect();
+    let parts: Vec<&str> = request_line.split_whitespace().collect();
     if parts.len() < 2 {
         return;
     }
@@ -218,11 +218,12 @@ fn handle_client(
     }
 
     let mut body = vec![0u8; content_length.min(4 * 1024 * 1024)];
-    if content_length > 0 && content_length <= body.len() {
-        if reader.read_exact(&mut body).is_err() {
-            write_response(&mut stream, "400 Bad Request", "application/json", br#"{"ok":false,"error":"incomplete body"}"#);
-            return;
-        }
+    if content_length > 0
+        && content_length <= body.len()
+        && reader.read_exact(&mut body).is_err()
+    {
+        write_response(&mut stream, "400 Bad Request", "application/json", br#"{"ok":false,"error":"incomplete body"}"#);
+        return;
     }
 
     if method == "POST" && target == "/api/graph" {
