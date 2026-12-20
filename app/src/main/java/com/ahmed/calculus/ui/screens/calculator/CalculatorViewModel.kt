@@ -442,10 +442,6 @@ class CalculatorViewModel internal constructor(
         return null
     }
 
-    companion object {
-        private val STANDALONE_X_REGEX = Regex("""\bx\b""")
-    }
-
     class Factory(
         private val sympyBridge: SympyBridge,
         private val settingsRepository: SettingsRepository,
@@ -458,6 +454,7 @@ class CalculatorViewModel internal constructor(
     }
 
     companion object {
+        private val STANDALONE_X_REGEX = Regex("""\bx\b""")
         private val ANS_REF_REGEX = Regex("""(?<![a-zA-Z_])ans(?![a-zA-Z0-9_])""")
 
         internal fun referencesAns(rustExpr: String): Boolean = ANS_REF_REGEX.containsMatchIn(rustExpr)
@@ -468,7 +465,7 @@ class CalculatorViewModel internal constructor(
             return trimmed.replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }
         }
 
-        private val defaultScalarEvaluator: ScalarEvaluator =
+        private val defaultScalarEvaluator: ParamScalarEvaluator =
             { expr, params, angleMode, notation, precision, decimalSeparator ->
                 if (params.isEmpty()) {
                     RustBridge.evalScalar(
