@@ -22,6 +22,7 @@ import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -142,7 +143,7 @@ class CalculatorViewModel internal constructor(
 
     fun onClear() {
         liveEvalJob?.cancel()
-        solveJob?.cancel()
+        cancelActiveSolve()
         overviewJob?.cancel()
         exprBuffer.clear()
         _uiState.value = CalculatorUiState(
@@ -200,7 +201,8 @@ class CalculatorViewModel internal constructor(
         val settingsSnap = currentSettings
         val ansSnap = lastAnsValue
 
-        solveJob?.cancel()
+        liveEvalJob?.cancel()
+        cancelActiveSolve()
         overviewJob?.cancel()
         solveJob = coroutineScope.launch {
             // Immediate Rust evaluation first when scalar-compatible
@@ -253,8 +255,6 @@ class CalculatorViewModel internal constructor(
                 lastAnsValue = parseFiniteDouble(res.decimal)
                     ?: parseFiniteDouble(res.result)
                     ?: immediateScalar?.takeIf { it.ok }?.value?.takeIf { it.isFinite() }
-                val commitVal = res.decimal.ifBlank { res.result }
-                launch { sympyBridge.commitAns(commitVal) }
                 launch {
                     historyRepository.addEntry(
                         expression = cmd,
@@ -282,7 +282,7 @@ class CalculatorViewModel internal constructor(
     fun runSuggestion(item: SuggestItem) {
         if (item.k.isBlank()) return
         val settingsSnap = currentSettings
-        solveJob?.cancel()
+        cancelActiveSolve()
         overviewJob?.cancel()
         solveJob = coroutineScope.launch {
             _uiState.update { it.copy(isSolving = true) }
@@ -351,6 +351,20 @@ class CalculatorViewModel internal constructor(
         }
     }
 
+    private fun cancelActiveSolve() {
+        val wasActive = solveJob?.isActive == true
+        solveJob?.cancel()
+        solveJob = null
+        if (wasActive) {
+            sympyBridge.cancelAll()
+        }
+    }
+
+    override fun onCleared() {
+        cancelActiveSolve()
+        super.onCleared()
+    }
+
     private fun syncBufferState(clearSympyResult: Boolean, closeHistory: Boolean = false) {
         if (clearSympyResult) {
             overviewJob?.cancel()
@@ -374,25 +388,37 @@ class CalculatorViewModel internal constructor(
         val rustExpr = exprBuffer.toRustExpr()
         if (rustExpr == null) {
             liveEvalJob?.cancel()
-            _uiState.update { it.copy(liveScalar = "") }
+            if (_uiState.value.liveScalar.isNotEmpty()) {
+                _uiState.update { state ->
+                    if (state.liveScalar.isEmpty()) state else state.copy(liveScalar = "")
+                }
+            }
             return
         }
         val ansSnap = lastAnsValue
         if (referencesAns(rustExpr) && ansSnap == null) {
             liveEvalJob?.cancel()
-            _uiState.update { it.copy(liveScalar = "") }
+            if (_uiState.value.liveScalar.isNotEmpty()) {
+                _uiState.update { state ->
+                    if (state.liveScalar.isEmpty()) state else state.copy(liveScalar = "")
+                }
+            }
             return
         }
         val settingsSnap = currentSettings
         liveEvalJob?.cancel()
         liveEvalJob = coroutineScope.launch {
+            delay(LIVE_EVAL_DEBOUNCE_MS)
             val res = evaluateRustScalarOrNull(
                 rustExpr = rustExpr,
                 ansValue = ansSnap,
                 settings = settingsSnap
             )
-            _uiState.update { state ->
-                state.copy(liveScalar = if (res != null && res.ok) res.formatted else "")
+            val nextScalar = if (res != null && res.ok) res.formatted else ""
+            if (_uiState.value.liveScalar != nextScalar) {
+                _uiState.update { state ->
+                    if (state.liveScalar == nextScalar) state else state.copy(liveScalar = nextScalar)
+                }
             }
         }
     }
@@ -425,11 +451,10 @@ class CalculatorViewModel internal constructor(
         val trimmed = cmd.trim()
         if (trimmed.isEmpty()) return null
         // Extract inner integrand/body if calculus wrapper, or direct expression with x
-        val derivMatch = Regex("""^\s*d\s*/\s*d[a-zA-Z]\s*\((.+)\)\s*$""").matchEntire(trimmed)
+        val derivMatch = DERIVATIVE_EXPR_REGEX.matchEntire(trimmed)
         if (derivMatch != null) return derivMatch.groupValues[1].trim()
 
-        val intMatch = Regex("""^\s*integral\s+(?:from\s+.+?\s+to\s+.+?\s+(?:of\s+)?)?(.+?)\s*dx\s*$""", RegexOption.IGNORE_CASE)
-            .matchEntire(trimmed)
+        val intMatch = INTEGRAL_EXPR_REGEX.matchEntire(trimmed)
         if (intMatch != null) return intMatch.groupValues[1].trim()
 
         if (STANDALONE_X_REGEX.containsMatchIn(trimmed) && !trimmed.startsWith("lim ", ignoreCase = true) && !trimmed.startsWith("sum ", ignoreCase = true)) {
@@ -454,6 +479,12 @@ class CalculatorViewModel internal constructor(
     }
 
     companion object {
+        private const val LIVE_EVAL_DEBOUNCE_MS = 60L
+        private val DERIVATIVE_EXPR_REGEX = Regex("""^\s*d\s*/\s*d[a-zA-Z]\s*\((.+)\)\s*$""")
+        private val INTEGRAL_EXPR_REGEX = Regex(
+            """^\s*integral\s+(?:from\s+.+?\s+to\s+.+?\s+(?:of\s+)?)?(.+?)\s*dx\s*$""",
+            RegexOption.IGNORE_CASE
+        )
         private val STANDALONE_X_REGEX = Regex("""\bx\b""")
         private val ANS_REF_REGEX = Regex("""(?<![a-zA-Z_])ans(?![a-zA-Z0-9_])""")
 

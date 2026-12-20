@@ -454,6 +454,8 @@ fun ToolsScreen(
                             state = state,
                             strings = strings,
                             isPt = isPt,
+                            lang = lang,
+                            translator = translator,
                             onSelectTopic = vm::selectPracticeTopic,
                             onSelectLevel = vm::selectPracticeLevel,
                             onNewProblem = { vm.generatePracticeProblem(sympyBridge, lang) },
@@ -481,10 +483,13 @@ fun ToolsScreen(
 
                     if (toolId != ToolId.PRACTICE) {
                         state.result?.let { res ->
-                            val plotExpr = resolvePlotCandidate(toolId, state, res)
-                            val calcExpr = resolveCalcCandidate(toolId, state, res)
+                            val cleanRes = remember(res, state.resultLang, lang, translator) {
+                                resolveLocalizedSympyResult(res, state.resultLang, lang, translator)
+                            }
+                            val plotExpr = resolvePlotCandidate(toolId, state, cleanRes)
+                            val calcExpr = resolveCalcCandidate(toolId, state, cleanRes)
                             RichToolResultCard(
-                                result = res,
+                                result = cleanRes,
                                 strings = strings,
                                 isPt = isPt,
                                 exportingPdf = exportingPdf,
@@ -499,7 +504,7 @@ fun ToolsScreen(
                                         scope.launch {
                                             exportingPdf = true
                                             try {
-                                                val ok = SolutionExporter.shareSolutionPdf(context, res, isPt)
+                                                val ok = SolutionExporter.shareSolutionPdf(context, cleanRes, isPt)
                                                 if (!ok) {
                                                     snackbarHostState.showSnackbar(
                                                         if (isPt) "Não foi possível exportar o PDF."
@@ -2377,6 +2382,8 @@ private fun PracticeSection(
     state: ToolsUiState,
     strings: UiStrings,
     isPt: Boolean,
+    lang: String,
+    translator: Translator?,
     onSelectTopic: (String) -> Unit,
     onSelectLevel: (Int) -> Unit,
     onNewProblem: () -> Unit,
@@ -2490,8 +2497,21 @@ private fun PracticeSection(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        val localizedPrompt = remember(
+                            state.practiceProblemText,
+                            state.practiceProblemLang,
+                            lang,
+                            translator
+                        ) {
+                            resolveLocalizedPracticePrompt(
+                                problemText = state.practiceProblemText,
+                                problemLang = state.practiceProblemLang,
+                                targetLang = lang,
+                                translator = translator
+                            )
+                        }
                         Text(
-                            text = state.practiceProblemText,
+                            text = localizedPrompt,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -2531,7 +2551,10 @@ private fun PracticeSection(
             }
 
             state.practiceCheckResult?.let { chk ->
-                val isOk = chk.correct
+                val clean = remember(chk, state.practiceCheckLang, lang, translator) {
+                    resolveLocalizedSympyResult(chk, state.practiceCheckLang, lang, translator)
+                }
+                val isOk = clean.correct
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = if (isOk) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
@@ -3091,3 +3114,32 @@ private fun ClickableLatexField(
         }
     }
 }
+
+internal fun resolveLocalizedSympyResult(
+    result: SympyResult,
+    resultLang: String?,
+    targetLang: String,
+    translator: Translator?
+): SympyResult {
+    return if (resultLang == targetLang) {
+        result
+    } else {
+        translator?.translateSympyResult(result, targetLang) ?: result
+    }
+}
+
+internal fun resolveLocalizedPracticePrompt(
+    problemText: String,
+    problemLang: String?,
+    targetLang: String,
+    translator: Translator?
+): String {
+    return if (problemLang == targetLang) {
+        problemText
+    } else {
+        Translator.sanitizeZeroArabic(
+            translator?.translateText(problemText, targetLang) ?: problemText
+        )
+    }
+}
+

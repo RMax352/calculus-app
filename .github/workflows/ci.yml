@@ -63,7 +63,9 @@ jobs:
             tests/ctrl_suite.py \
             tests/lazy_import_suite.py \
             tests/cross_layer_contract_suite.py \
-            tests/temp_conv_suite.py
+            tests/temp_conv_suite.py \
+            tests/auto_curves_cache_suite.py \
+            tests/bridge_fastpath_cancel_suite.py
 
   android-jvm-tests:
     name: Android Kotlin JVM Unit Tests

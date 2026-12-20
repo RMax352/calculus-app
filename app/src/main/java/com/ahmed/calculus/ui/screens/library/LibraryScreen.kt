@@ -86,7 +86,7 @@ fun LibraryScreen(
     val scope = rememberCoroutineScope()
 
     val historyList by historyRepository.history.collectAsState(initial = emptyList())
-    val favoritesList by historyRepository.favorites.collectAsState(initial = emptyList())
+    val favoritesList = remember(historyList) { historyList.filter { it.isFavorite } }
 
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
