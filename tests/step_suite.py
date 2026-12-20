@@ -92,3 +92,4 @@ for a_,lo,w,nd in [('1/n^2','1','pi^2/6','متسلسلة p'),('(1/2)^n','0','2',
     t=[s['t'] for s in r['steps']]
     if r['result']!=w or not any(nd in z for z in t): f+=1;print('SERIES',a_,r['result'],t)
 print('step_suite fails',f)
+sys.exit(1 if f else 0)

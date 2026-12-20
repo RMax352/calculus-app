@@ -9,8 +9,11 @@ C=[('sub','integral x*e^(x^2) dx'),('sub','integral cos(x)*sin(x)^3 dx'),('sub',
 ('improper','integral 1/x^2 from 1 to oo dx'),('improper','integral e^(-x^2) from -oo to oo dx'),('improper','integral 1/sqrt(x) from 0 to 1 dx'),('improper','integral ln(x) from 0 to 1 dx'),('improper','integral 1/x from 0 to 1 dx'),
 ('special','integral sin(x)/x dx'),('special','integral e^(x^2) dx'),('special','integral e^x/x dx'),('special','integral e^(-x^2) dx'),('special','integral 1/ln(x) dx'),('special','integral x^(5*x) dx'),
 ('numeric','integral sin(x)/x from 0 to 1 dx'),('numeric','integral e^(x^2) from 0 to 1 dx'),('numeric','integral x^x from 0 to 1 dx')]
+bad = 0
 for k,q in C:
     t=time.time()
     try: r=json.loads(api.run('smart',q,'','',''))
     except Exception as e: r=dict(ok=False,result='EXC '+str(e)[:40])
+    if not r.get('ok'): bad += 1
     print(k,'|',q[9:],'|',round(time.time()-t,1),r.get('ok'),str(r.get('result'))[:70],'|','V' if '✓' in (r.get('check') or '') else ('W' if '⚠' in (r.get('check') or '') else '-'),flush=True)
+sys.exit(1 if bad else 0)

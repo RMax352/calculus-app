@@ -38,3 +38,4 @@ for v in 'xyt':
         if a['args'][1:] != ('', ''): bad += 1; fails.append(('limits', v, e, a['args']))
 print('gen_suite cases', n, 'fails', bad, 'multiroot-checked', MR)
 for f in fails[:15]: print(f)
+sys.exit(1 if bad else 0)
