@@ -61,7 +61,9 @@ jobs:
             tests/laplace_suite.py \
             tests/la_suite.py \
             tests/ctrl_suite.py \
-            tests/lazy_import_suite.py
+            tests/lazy_import_suite.py \
+            tests/cross_layer_contract_suite.py \
+            tests/temp_conv_suite.py
 
   android-jvm-tests:
     name: Android Kotlin JVM Unit Tests
