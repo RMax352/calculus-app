@@ -514,14 +514,14 @@ fn clean_cos(rad: f64) -> f64 {
 fn gamma_lanczos(z: f64) -> f64 {
     #[allow(clippy::excessive_precision)]
     const P: [f64; 9] = [
-        0.9999999999998099,
+        0.999_999_999_999_809_9,
         676.5203681218851,
         -1259.1392167224028,
-        771.3234287776531,
-        -176.6150291621406,
+        771.323_428_777_653_1,
+        -176.615_029_162_140_6,
         12.507343278686905,
         -0.13857109526572012,
-        9.984369578019572e-6,
+        9.984_369_578_019_572e-6,
         1.5056327351493116e-7,
     ];
     if z < 0.5 {
@@ -560,5 +560,94 @@ pub fn factorial_f64(v: f64) -> f64 {
         acc
     } else {
         gamma_lanczos(v + 1.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn eval_real(expr: &str, params: &[(&str, f64)], mode: AngleMode) -> f64 {
+        let compiled = CompiledExpr::compile(expr).unwrap();
+        let map: HashMap<String, f64> = params.iter().map(|&(k, v)| (k.to_string(), v)).collect();
+        let env = compiled.prepare_env(&map);
+        compiled.eval_f64_with_angle(&env, mode)
+    }
+
+    fn eval_cplx(expr: &str, params: &[(&str, f64)]) -> Complex64 {
+        let compiled = CompiledExpr::compile(expr).unwrap();
+        let map: HashMap<String, f64> = params.iter().map(|&(k, v)| (k.to_string(), v)).collect();
+        let env = compiled.prepare_complex_env(&map);
+        compiled.eval_complex(&env)
+    }
+
+    #[test]
+    fn test_complex_evaluation() {
+        let euler = eval_cplx("e^(i*pi) + 1", &[]);
+        assert!(euler.norm() < 1e-12, "e^(i*pi)+1 = {:?}", euler);
+
+        let sq = eval_cplx("(1 + i)^2", &[]);
+        assert!((sq - Complex64::new(0.0, 2.0)).norm() < 1e-12);
+
+        let sqrt_neg = eval_cplx("sqrt(0 - 1)", &[]);
+        assert!((sqrt_neg - Complex64::i()).norm() < 1e-12);
+        let sqrt_neg_unary = eval_cplx("sqrt(-1)", &[]);
+        assert!((sqrt_neg_unary * sqrt_neg_unary + Complex64::new(1.0, 0.0)).norm() < 1e-12);
+
+        let ln_neg = eval_cplx("ln(0 - 1)", &[]);
+        assert!((ln_neg - Complex64::new(0.0, PI)).norm() < 1e-12);
+
+        let mag = eval_cplx("abs(3 + 4i)", &[]);
+        assert!((mag.re - 5.0).abs() < 1e-12 && mag.im.abs() < 1e-12);
+
+        // Complex factorial on real value works; non-real returns NaN
+        let real_fact = eval_cplx("5!", &[]);
+        assert!((real_fact.re - 120.0).abs() < 1e-12 && real_fact.im == 0.0);
+        let imag_fact = eval_cplx("i!", &[]);
+        assert!(imag_fact.re.is_nan() && imag_fact.im.is_nan());
+    }
+
+    #[test]
+    fn test_gamma_and_factorial_edge_cases() {
+        assert!((factorial_f64(0.0) - 1.0).abs() < 1e-12);
+        assert!((factorial_f64(1.0) - 1.0).abs() < 1e-12);
+        assert!((factorial_f64(6.0) - 720.0).abs() < 1e-12);
+
+        // Gamma(1.5) = 0.5! = sqrt(pi) / 2
+        assert!((factorial_f64(0.5) - 0.5 * PI.sqrt()).abs() < 1e-12);
+        // Gamma(0.5) = (-0.5)! = sqrt(pi)
+        assert!((factorial_f64(-0.5) - PI.sqrt()).abs() < 1e-12);
+
+        // Overflow / negative integer poles / non-finite
+        assert!(factorial_f64(170.0).is_finite());
+        assert!(factorial_f64(171.0).is_nan());
+        assert!(factorial_f64(-1.0).is_nan());
+        assert!(factorial_f64(-5.0).is_nan());
+        assert!(factorial_f64(-171.5).is_nan());
+        assert!(factorial_f64(f64::NAN).is_nan());
+        assert!(factorial_f64(f64::INFINITY).is_nan());
+    }
+
+    #[test]
+    fn test_angle_modes_and_math_functions() {
+        assert!((eval_real("sin(90)", &[], AngleMode::Deg) - 1.0).abs() < 1e-12);
+        assert!((eval_real("cos(200)", &[], AngleMode::Grad) + 1.0).abs() < 1e-12);
+        assert!(eval_real("tan(90)", &[], AngleMode::Deg).is_nan());
+        assert!(eval_real("sec(pi/2)", &[], AngleMode::Rad).is_nan());
+        assert!(eval_real("csc(0)", &[], AngleMode::Rad).is_nan());
+        assert!(eval_real("cot(0)", &[], AngleMode::Rad).is_nan());
+
+        assert!((eval_real("log(8, 2)", &[], AngleMode::Rad) - 3.0).abs() < 1e-12);
+        assert!((eval_real("atan2(1, 1)", &[], AngleMode::Deg) - 45.0).abs() < 1e-12);
+        assert!((eval_real("min(x, 2) + max(x, 2)", &[("x", 5.0)], AngleMode::Rad) - 7.0).abs() < 1e-12);
+        assert!((eval_real("cbrt(-27)", &[], AngleMode::Rad) + 3.0).abs() < 1e-12);
+        assert!((eval_real("sign(-4) + sign(0) + sign(9)", &[], AngleMode::Rad) - 0.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_compile_rejects_wrong_arity() {
+        assert!(CompiledExpr::compile("sin(1, 2)").is_err());
+        assert!(CompiledExpr::compile("min(1)").is_err());
+        assert!(CompiledExpr::compile("atan2(1)").is_err());
     }
 }

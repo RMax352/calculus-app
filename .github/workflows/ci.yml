@@ -234,14 +234,3 @@ jobs:
             exit 1
           fi
           echo "Release APK verified: libcalc_core.so present and zero network permissions"
-=======
-          if [ -e app/src/main/assets/index.html ]; then
-            echo "ERROR: Legacy WebView asset app/src/main/assets/index.html found"
-            exit 1
-          fi
-          if [ -e app/src/main/assets/katex ]; then
-            echo "ERROR: Legacy KaTeX asset app/src/main/assets/katex found"
-            exit 1
-          fi
-          echo "Offline & Zero-WebView policy check passed"
->>>>>>> pr-2
