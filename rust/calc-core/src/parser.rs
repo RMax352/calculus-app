@@ -485,3 +485,92 @@ pub fn parse(input: &str) -> Result<Expr, ParseError> {
     }
     Ok(expr)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_implicit_multiplication_and_unicode() {
+        let ast = parse("2x").unwrap();
+        assert_eq!(
+            ast,
+            Expr::BinOp(
+                BinOp::Mul,
+                Box::new(Expr::Num(2.0)),
+                Box::new(Expr::Var("x".into()))
+            )
+        );
+
+        let ast2 = parse("3sin(x)").unwrap();
+        assert_eq!(
+            ast2,
+            Expr::BinOp(
+                BinOp::Mul,
+                Box::new(Expr::Num(3.0)),
+                Box::new(Expr::Call("sin".into(), vec![Expr::Var("x".into())]))
+            )
+        );
+
+        let ast3 = parse("(x+1)(x-1)").unwrap();
+        assert!(matches!(ast3, Expr::BinOp(BinOp::Mul, _, _)));
+
+        let ast4 = parse("2π·θ").unwrap();
+        assert!(matches!(ast4, Expr::BinOp(BinOp::Mul, _, _)));
+
+        let ast5 = parse("√(x+1)").unwrap();
+        assert!(matches!(ast5, Expr::Call(ref name, _) if name == "sqrt"));
+    }
+
+    #[test]
+    fn test_precedence_power_postfix_and_abs() {
+        // Power is right-associative: 2^3^2 == 2^(3^2)
+        let pow = parse("2^3^2").unwrap();
+        assert_eq!(
+            pow,
+            Expr::BinOp(
+                BinOp::Pow,
+                Box::new(Expr::Num(2.0)),
+                Box::new(Expr::BinOp(
+                    BinOp::Pow,
+                    Box::new(Expr::Num(3.0)),
+                    Box::new(Expr::Num(2.0)),
+                ))
+            )
+        );
+
+        // sin^2(x) parses as (sin(x))^2
+        let sin2 = parse("sin^2(x)").unwrap();
+        assert_eq!(
+            sin2,
+            Expr::BinOp(
+                BinOp::Pow,
+                Box::new(Expr::Call("sin".into(), vec![Expr::Var("x".into())])),
+                Box::new(Expr::Num(2.0)),
+            )
+        );
+
+        // |x| parses as abs(x)
+        let abs_ast = parse("|x - 1|").unwrap();
+        assert!(matches!(abs_ast, Expr::Call(ref name, ref args) if name == "abs" && args.len() == 1));
+
+        // Postfix % vs binary modulo %
+        assert!(matches!(parse("50%").unwrap(), Expr::Percent(_)));
+        assert!(matches!(parse("10 % 3").unwrap(), Expr::BinOp(BinOp::Mod, _, _)));
+
+        // Scientific notation
+        assert_eq!(parse("2.5e-3").unwrap(), Expr::Num(2.5e-3));
+    }
+
+    #[test]
+    fn test_syntax_errors() {
+        assert!(parse("").is_err());
+        assert!(parse("   ").is_err());
+        assert!(parse("(1 + 2").is_err());
+        assert!(parse("|x + 1").is_err());
+        assert!(parse("2 + * 3").is_err());
+        assert!(parse("1 @ 2").is_err());
+        assert!(parse("sin^2 x").is_err());
+        assert!(parse("1 + 2)").is_err());
+    }
+}
