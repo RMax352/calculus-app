@@ -47,6 +47,7 @@ data class ToolsUiState(
     val searchQuery: String = "",
     val isLoading: Boolean = false,
     val result: SympyResult? = null,
+    val resultLang: String? = null,
     val keypadVisible: Boolean = false,
     val activeField: ActiveEditorField? = null,
     val activeEditorLatex: String = "",
@@ -144,17 +145,24 @@ data class ToolsUiState(
     val practiceTopic: String = "diff",
     val practiceLevel: Int = 2,
     val practiceProblemText: String = "",
+    val practiceProblemLang: String? = null,
     val practiceProblemExpr: String = "",
     val practiceActiveTopic: String = "diff",
     val practiceUserAnswer: String = "",
     val practiceCheckResult: SympyResult? = null,
+    val practiceCheckLang: String? = null,
     val practiceError: String? = null
 )
 
 class ToolsViewModel : ViewModel() {
 
+    private data class CachedToolResult(
+        val result: SympyResult,
+        val lang: String
+    )
+
     private val editBuffer = ExprBuffer()
-    private val toolResults = mutableMapOf<ToolId, SympyResult?>()
+    private val toolResults = mutableMapOf<ToolId, CachedToolResult>()
     private var activeJob: Job? = null
     private var requestToken: Long = 0L
 
@@ -166,10 +174,12 @@ class ToolsViewModel : ViewModel() {
     // -------------------------------------------------------------------------
 
     fun selectTool(tool: ToolId?) {
+        val cached = if (tool != null) toolResults[tool] else null
         _uiState.update {
             it.copy(
                 selectedTool = tool,
-                result = if (tool != null) toolResults[tool] else null,
+                result = cached?.result,
+                resultLang = cached?.lang,
                 keypadVisible = false,
                 activeField = null
             )
@@ -580,8 +590,8 @@ class ToolsViewModel : ViewModel() {
 
         val validationError = validateToolInputs(state, tool, lang)
         if (validationError != null) {
-            toolResults[tool] = validationError
-            _uiState.update { it.copy(isLoading = false, result = validationError) }
+            toolResults[tool] = CachedToolResult(validationError, lang)
+            _uiState.update { it.copy(isLoading = false, result = validationError, resultLang = lang) }
             return
         }
 
@@ -597,10 +607,10 @@ class ToolsViewModel : ViewModel() {
                 result = "$v ${state.unitTo}",
                 latex = "$v\\,\\text{${state.unitTo}}"
             )
-            activeJob?.cancel()
+            cancelActiveSolve(sympyBridge)
             requestToken++
-            toolResults[ToolId.UNITS] = res
-            _uiState.update { it.copy(isLoading = false, result = res) }
+            toolResults[ToolId.UNITS] = CachedToolResult(res, lang)
+            _uiState.update { it.copy(isLoading = false, result = res, resultLang = lang) }
             return
         }
 
@@ -667,13 +677,22 @@ class ToolsViewModel : ViewModel() {
         ToolId.PRACTICE -> ToolsPayloadBuilder.buildPracticeGenerate(state.practiceTopic, state.practiceLevel)
     }
 
+    private fun cancelActiveSolve(sympyBridge: SympyBridge) {
+        val wasActive = activeJob?.isActive == true
+        activeJob?.cancel()
+        activeJob = null
+        if (wasActive) {
+            sympyBridge.cancelAll()
+        }
+    }
+
     private fun executePayload(
         sympyBridge: SympyBridge,
         targetTool: ToolId,
         payload: SympyPayload,
         lang: String
     ) {
-        activeJob?.cancel()
+        cancelActiveSolve(sympyBridge)
         val token = ++requestToken
         activeJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
@@ -686,12 +705,17 @@ class ToolsViewModel : ViewModel() {
                 lang = lang
             )
             if (token != requestToken) return@launch
-            toolResults[targetTool] = res
+            toolResults[targetTool] = CachedToolResult(res, lang)
             _uiState.update {
-                it.copy(
-                    isLoading = false,
-                    result = if (it.selectedTool == targetTool) res else it.result
-                )
+                if (it.selectedTool == targetTool) {
+                    it.copy(
+                        isLoading = false,
+                        result = res,
+                        resultLang = lang
+                    )
+                } else {
+                    it.copy(isLoading = false)
+                }
             }
         }
     }
@@ -891,8 +915,8 @@ class ToolsViewModel : ViewModel() {
         if (state.multiBounds.size != 2 || state.multiCoord != MultiCoord.CART) return
         val validationError = validateToolInputs(state, ToolId.MULTI_INTEGRAL, lang)
         if (validationError != null) {
-            toolResults[ToolId.MULTI_INTEGRAL] = validationError
-            _uiState.update { it.copy(isLoading = false, result = validationError) }
+            toolResults[ToolId.MULTI_INTEGRAL] = CachedToolResult(validationError, lang)
+            _uiState.update { it.copy(isLoading = false, result = validationError, resultLang = lang) }
             return
         }
         val payload = ToolsPayloadBuilder.buildMultiSwap(state.multiIntegrand, state.multiBounds)
@@ -1339,7 +1363,7 @@ class ToolsViewModel : ViewModel() {
     fun generatePracticeProblem(sympyBridge: SympyBridge, lang: String) {
         val state = _uiState.value
         val payload = ToolsPayloadBuilder.buildPracticeGenerate(state.practiceTopic, state.practiceLevel)
-        activeJob?.cancel()
+        cancelActiveSolve(sympyBridge)
         val token = ++requestToken
         activeJob = viewModelScope.launch {
             _uiState.update {
@@ -1347,6 +1371,7 @@ class ToolsViewModel : ViewModel() {
                     isLoading = true,
                     practiceError = null,
                     practiceCheckResult = null,
+                    practiceCheckLang = null,
                     keypadVisible = false,
                     activeField = null
                 )
@@ -1376,9 +1401,11 @@ class ToolsViewModel : ViewModel() {
                     isLoading = false,
                     practiceError = errorMsg,
                     practiceProblemText = "",
+                    practiceProblemLang = null,
                     practiceProblemExpr = "",
                     practiceUserAnswer = "",
-                    practiceCheckResult = null
+                    practiceCheckResult = null,
+                    practiceCheckLang = null
                 )
             }
             return
@@ -1388,10 +1415,12 @@ class ToolsViewModel : ViewModel() {
                 isLoading = false,
                 practiceError = null,
                 practiceProblemText = res.problem,
+                practiceProblemLang = lang,
                 practiceProblemExpr = res.expr,
                 practiceActiveTopic = res.topic.ifBlank { requestedTopic },
                 practiceUserAnswer = "",
-                practiceCheckResult = null
+                practiceCheckResult = null,
+                practiceCheckLang = null
             )
         }
     }
@@ -1404,7 +1433,7 @@ class ToolsViewModel : ViewModel() {
             problemExpr = state.practiceProblemExpr,
             userAnswer = state.practiceUserAnswer
         )
-        activeJob?.cancel()
+        cancelActiveSolve(sympyBridge)
         val token = ++requestToken
         activeJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
@@ -1416,7 +1445,13 @@ class ToolsViewModel : ViewModel() {
                 lang = lang
             )
             if (token != requestToken) return@launch
-            _uiState.update { it.copy(isLoading = false, practiceCheckResult = res) }
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    practiceCheckResult = res,
+                    practiceCheckLang = lang
+                )
+            }
         }
     }
 

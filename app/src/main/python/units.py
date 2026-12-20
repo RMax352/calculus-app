@@ -12,7 +12,15 @@ def dmul(a, k): return tuple(p * k for p in a)
 
 UNITS = {}
 def u(names, factor, dim):
-    val = factor if isinstance(factor, sp.Basic) else sp.Rational(factor)
+    if isinstance(factor, sp.Basic):
+        val = factor
+    elif isinstance(factor, int):
+        val = sp.Integer(factor)
+    elif isinstance(factor, str) and '/' in factor:
+        num, den = factor.split('/', 1)
+        val = sp.Rational(int(num), int(den))
+    else:
+        val = sp.Rational(factor)
     for n in names.split():
         UNITS[n] = (val, dim)
 # طول
@@ -90,14 +98,13 @@ def _unit_obj(name):
     f, d = UNITS[name]
     return Q(f, d, name)
 
-UNIT_RE = re.compile(r'(?<![A-Za-z])(' + '|'.join(sorted((re.escape(k) for k in UNITS), key=len, reverse=True)) + r')(?![A-Za-z])')
+_UNIT_ALT = '|'.join(sorted((re.escape(k) for k in UNITS), key=len, reverse=True))
+UNIT_RE = re.compile(r'(?<![A-Za-z])(' + _UNIT_ALT + r')(?![A-Za-z])')
+_LOOKS_LIKE_UNITS_RE = re.compile(r'\d\s*(?:' + _UNIT_ALT + r')(?![A-Za-z])')
 
 def looks_like_units(text):
     """رقم متبوع بوحدة معروفة (5 kN) أو تحويل 'to'."""
-    t = text
-    if re.search(r'\d\s*(?:' + '|'.join(sorted((re.escape(k) for k in UNITS), key=len, reverse=True)) + r')(?![A-Za-z])', t):
-        return True
-    return False
+    return bool(_LOOKS_LIKE_UNITS_RE.search(text))
 
 def evaluate(text):
     """يحسب تعبير فيه وحدات، مع 'to' للتحويل. يرجع dict."""

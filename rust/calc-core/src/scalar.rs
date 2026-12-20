@@ -218,7 +218,7 @@ pub fn eval_scalar(input: EvalScalarInput) -> EvalScalarOutput {
         Err(e) => return EvalScalarOutput::err(e),
     };
 
-    let compiled = match CompiledExpr::compile(&input.expr) {
+    let compiled = match CompiledExpr::compile_cached(&input.expr) {
         Ok(c) => c,
         Err(e) => return EvalScalarOutput::err(e),
     };
