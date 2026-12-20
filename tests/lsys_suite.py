@@ -43,3 +43,4 @@ for A,F,nm in cases[lo:hi]:
     if not r.get('ok') or r.get('check')!='✓': bad+=1; print('FAIL',c,round(dt,1),str(r.get('result'))[:80]); continue
     if any(s.get('ar')=='المعادلة المميزة' for s in r['steps']): det+=1
 print('cases',len(cases),'slice',lo,hi);print('lsys total',tot,'detailed',det,'bad',bad,'slow',slow)
+sys.exit(1 if bad else 0)

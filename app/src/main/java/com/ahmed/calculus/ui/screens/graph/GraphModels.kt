@@ -72,12 +72,42 @@ data class GraphViewport(
         yMax = yMax + dy
     )
 
+    fun fitAspect(canvasWidthPx: Int, canvasHeightPx: Int): GraphViewport =
+        fitAspect(canvasWidthPx.toDouble(), canvasHeightPx.toDouble())
+
+    fun fitAspect(canvasWidthPx: Float, canvasHeightPx: Float): GraphViewport =
+        fitAspect(canvasWidthPx.toDouble(), canvasHeightPx.toDouble())
+
+    fun fitAspect(canvasWidthPx: Double, canvasHeightPx: Double): GraphViewport {
+        if (!canvasWidthPx.isFinite() || !canvasHeightPx.isFinite() ||
+            canvasWidthPx <= 0.0 || canvasHeightPx <= 0.0
+        ) {
+            return this
+        }
+        val targetH = width * (canvasHeightPx / canvasWidthPx)
+        if (!targetH.isFinite() || targetH <= 0.0) return this
+        val cy = centerY
+        val halfH = targetH * 0.5
+        return copy(
+            yMin = cy - halfH,
+            yMax = cy + halfH
+        )
+    }
+
     fun zoomAt(worldX: Double, worldY: Double, zoomFactor: Double): GraphViewport {
+        if (!zoomFactor.isFinite()) return this
         val safeZoom = zoomFactor.coerceIn(0.25, 4.0)
         val curW = width
         val curH = height
-        val newW = (curW / safeZoom).coerceIn(1e-4, 1e6)
-        val newH = (curH / safeZoom).coerceIn(1e-4, 1e6)
+        val minScale = MIN_SPAN / minOf(curW, curH)
+        val maxScale = MAX_SPAN / maxOf(curW, curH)
+        val scale = if (minScale <= maxScale) {
+            (1.0 / safeZoom).coerceIn(minScale, maxScale)
+        } else {
+            1.0
+        }
+        val newW = curW * scale
+        val newH = curH * scale
         val rx = (worldX - xMin) / curW
         val ry = (worldY - yMin) / curH
         val nxMin = worldX - rx * newW
@@ -93,6 +123,8 @@ data class GraphViewport(
     fun zoomCenter(zoomFactor: Double): GraphViewport = zoomAt(centerX, centerY, zoomFactor)
 
     companion object {
+        const val MIN_SPAN = 1e-4
+        const val MAX_SPAN = 1e6
         val Default = GraphViewport(-8.0, 8.0, -6.0, 6.0)
         val PhaseDefault = GraphViewport(-5.0, 5.0, -5.0, 5.0)
     }
@@ -113,10 +145,20 @@ data class GraphCurveEntry(
     val tMax: Double = 2.0 * PI
 )
 
+data class InspectedGraphPoint(
+    val kind: String,
+    val x: Double,
+    val y: Double,
+    val colorArgb: Long,
+    val curveIds: List<String>
+)
+
 data class GraphUiState(
     val mode: GraphMode = GraphMode.TWO_D,
     val controlSubMode: ControlSubMode = ControlSubMode.BODE,
     val viewport: GraphViewport = GraphViewport.Default,
+    val canvasWidthPx: Int = 0,
+    val canvasHeightPx: Int = 0,
     val curves: List<GraphCurveEntry> = emptyList(),
     val selectedCurveId: String? = null,
     val editingField: GraphEditField = GraphEditField.EXPR_X,
@@ -135,6 +177,7 @@ data class GraphUiState(
     val traceMode: Boolean = false,
     val traceResult: Trace2dResult? = null,
     val traceCurveId: String? = null,
+    val inspectedPoint: InspectedGraphPoint? = null,
     val isEvaluating: Boolean = false,
     val panelExpanded: Boolean = true,
     val keypadVisible: Boolean = false,
