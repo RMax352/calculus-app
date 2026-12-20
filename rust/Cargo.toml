@@ -2,10 +2,11 @@
 resolver = "2"
 members = [
     "calc-core",
-    "calc-desktop",
 ]
 
 [profile.release]
 lto = "thin"
 codegen-units = 4
 opt-level = 3
+strip = "symbols"
+panic = "unwind"

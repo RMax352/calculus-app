@@ -45,14 +45,17 @@ def _v28():
         r = json.loads(api.run_limited('smart', q, '', '', ''))
         if w not in str(r.get('result')): bad += 1; print('V28 FAIL', q, r.get('result'))
     print('v28 claims fails', bad)
-_v28()
+    return bad
+f_v28 = _v28()
 
 def _stale():
     import json, api
     api.run_limited('smart','d/dt t^2*x','','','')
     r = json.loads(api.run_limited('diff','x^2','','',''))
-    print('stale FORCEVAR fails', 0 if r.get('result') == '2·x' else 1)
-_stale()
+    bad = 0 if r.get('result') == '2·x' else 1
+    print('stale FORCEVAR fails', bad)
+    return bad
+f_stale = _stale()
 
 def _multi():
     import json, api
@@ -62,7 +65,8 @@ def _multi():
         r = json.loads(api.run_limited('smart', q, '', '', ''))
         if w not in str(r.get('result')): bad += 1; print('MULTI FAIL', q, r.get('result'))
     print('multi-limit fails', bad)
-_multi()
+    return bad
+f_multi = _multi()
 
 def _partials():
     import json, api
@@ -75,6 +79,7 @@ def _partials():
     for q, w in cases:
         if w not in R(q): bad += 1; print('PARTIAL FAIL', q, R(q))
     print('partials fails', bad)
+    partials_bad = bad
     bad = 0
     R("routine area(f,a,b) = int f from a to b ; $1*2")
     for q, w in [("area(x^2, 0, 3)","18")]:
@@ -87,7 +92,8 @@ def _partials():
     if 'محجوز' not in R("routine sin(x) = x") and '⚠' not in R("routine sin(x) = x"): bad += 1
     api.run_limited('smart','delete area','','',''); api.run_limited('smart','delete crit','','',''); api.run_limited('smart','delete bad','','','')
     print('routine fails', bad)
-_partials()
+    return partials_bad + bad
+f_partials = _partials()
 def _log10():
     bad = 0
     def R(q): return str(json.loads(api.run_limited('smart',q,'','','')).get('result'))
@@ -95,7 +101,8 @@ def _log10():
     for q,e in exp.items():
         if R(q)!=e: bad+=1; print('LOG FAIL',q,R(q),'expected',e)
     print('log10 fails',bad)
-_log10()
+    return bad
+f_log10 = _log10()
 def _abs_deriv():
     bad = 0
     def R(q): return str(json.loads(api.run_limited('smart',q,'','','')).get('result'))
@@ -103,7 +110,8 @@ def _abs_deriv():
     for q,e in exp.items():
         if R(q)!=e: bad+=1; print('ABS-DERIV FAIL',q,R(q),'expected',e)
     print('abs-deriv fails',bad)
-_abs_deriv()
+    return bad
+f_abs_deriv = _abs_deriv()
 def _sigma_i():
     bad = 0
     def R(q): return str(json.loads(api.run_limited('smart',q,'','','')).get('result'))
@@ -111,4 +119,7 @@ def _sigma_i():
     for q,e in exp.items():
         if R(q)!=e: bad+=1; print('SIGMA/I FAIL',q,R(q),'expected',e)
     print('sigma-i fails',bad)
-_sigma_i()
+    return bad
+f_sigma_i = _sigma_i()
+total_fails = f + f2 + f3 + f_v28 + f_stale + f_multi + f_partials + f_log10 + f_abs_deriv + f_sigma_i
+sys.exit(1 if total_fails else 0)

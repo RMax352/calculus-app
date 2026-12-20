@@ -1,7 +1,6 @@
 package com.ahmed.calculus.ui.components
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -10,8 +9,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,7 +29,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -41,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -151,21 +148,45 @@ fun MathKeypad(
     val drawerKeyHeight = if (isCompactHeight) 34.dp else 40.dp
     val controlBarHeight = if (isCompactHeight) 32.dp else 36.dp
 
-    fun emitHaptic(strong: Boolean = false) {
-        if (!hapticsEnabled) return
-        haptic.performHapticFeedback(
-            if (strong) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
-        )
+    val currentHapticsEnabled by rememberUpdatedState(hapticsEnabled)
+    val currentOnInsertToken by rememberUpdatedState(onInsertToken)
+
+    val emitHaptic: (Boolean) -> Unit = remember(haptic) {
+        { strong ->
+            if (currentHapticsEnabled) {
+                haptic.performHapticFeedback(
+                    if (strong) HapticFeedbackType.LongPress else HapticFeedbackType.TextHandleMove
+                )
+            }
+        }
     }
 
-    fun sendToken(token: MathKeyToken) {
-        emitHaptic(false)
-        onInsertToken(token)
+    val sendToken: (MathKeyToken) -> Unit = remember(emitHaptic) {
+        { token ->
+            emitHaptic(false)
+            currentOnInsertToken(token)
+        }
     }
 
-    fun sendTokens(tokens: List<MathKeyToken>, strong: Boolean = false) {
-        emitHaptic(strong)
-        tokens.forEach(onInsertToken)
+    val sendTokens: (List<MathKeyToken>, Boolean) -> Unit = remember(emitHaptic) {
+        { tokens, strong ->
+            emitHaptic(strong)
+            tokens.forEach(currentOnInsertToken)
+        }
+    }
+
+    val onToggleInv: () -> Unit = remember(emitHaptic) {
+        {
+            emitHaptic(false)
+            invActive = !invActive
+        }
+    }
+
+    val onToggleHyp: () -> Unit = remember(emitHaptic) {
+        {
+            emitHaptic(false)
+            hypActive = !hypActive
+        }
     }
 
     Column(
@@ -205,26 +226,22 @@ fun MathKeypad(
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
-                val rows = buildCalculusDrawerRows(
-                    tab = activeCalcTab,
-                    invActive = invActive,
-                    hypActive = hypActive,
-                    onToggleInv = {
-                        emitHaptic(false)
-                        invActive = !invActive
-                    },
-                    onToggleHyp = {
-                        emitHaptic(false)
-                        hypActive = !hypActive
-                    }
-                )
+                val rows = remember(activeCalcTab, invActive, hypActive) {
+                    buildCalculusDrawerRows(
+                        tab = activeCalcTab,
+                        invActive = invActive,
+                        hypActive = hypActive,
+                        onToggleInv = onToggleInv,
+                        onToggleHyp = onToggleHyp
+                    )
+                }
                 ScientificDrawerGrid(
                     rows = rows,
                     style = keyShapeStyle,
                     keyHeight = drawerKeyHeight,
                     rowGap = rowSpacing,
                     hapticsEnabled = hapticsEnabled,
-                    onExecuteTokens = { tokens, fromVariant -> sendTokens(tokens, strong = fromVariant) }
+                    onExecuteTokens = sendTokens
                 )
             }
         } else if (showGraphKeys) {
@@ -267,7 +284,7 @@ fun MathKeypad(
                     keyHeight = drawerKeyHeight,
                     rowGap = rowSpacing,
                     hapticsEnabled = hapticsEnabled,
-                    onExecuteTokens = { tokens, fromVariant -> sendTokens(tokens, strong = fromVariant) }
+                    onExecuteTokens = sendTokens
                 )
             }
         }
@@ -1012,7 +1029,7 @@ private fun ScientificDrawerGrid(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerKeyButton(
     spec: DrawerKeySpec,
@@ -1029,20 +1046,7 @@ private fun DrawerKeyButton(
 
     var showVariantsPopup by remember { mutableStateOf(false) }
 
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-
-    val (restR, pressedR) = when (style) {
-        KeyShapeStyle.COMPACT -> 10.dp to 16.dp
-        KeyShapeStyle.GEOMETRIC -> 13.dp to 20.dp
-        KeyShapeStyle.ROUNDED -> 20.dp to 12.dp
-    }
-    val cornerRadius by animateDpAsState(
-        targetValue = if (pressed || showVariantsPopup) pressedR else restR,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "drawer_key_morph"
-    )
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = drawerKeyShapeFor(style)
 
     val label: String
     val isActiveToggle: Boolean
@@ -1082,8 +1086,6 @@ private fun DrawerKeyButton(
                 .height(keyHeight)
                 .clip(shape)
                 .combinedClickable(
-                    interactionSource = interactionSource,
-                    indication = androidx.compose.material3.ripple(),
                     onClick = {
                         when (spec) {
                             is DrawerKeySpec.Action -> onExecuteTokens(spec.tokens, false)
@@ -1182,7 +1184,7 @@ private fun DrawerKeyButton(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun KeypadButton(
     label: String,
@@ -1194,16 +1196,7 @@ private fun KeypadButton(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-
-    val (restRadius, pressedRadius) = shapeRadiiFor(role, style, isSolving)
-    val cornerRadius by animateDpAsState(
-        targetValue = if (pressed || isSolving) pressedRadius else restRadius,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "key_morph_$label"
-    )
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = keyShapeFor(role, style)
     val (bg, fg) = colorsForRole(role, isSolving)
 
     Surface(
@@ -1211,8 +1204,6 @@ private fun KeypadButton(
             .height(height)
             .clip(shape)
             .combinedClickable(
-                interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(),
                 onClick = onClick,
                 onLongClick = onLongClick
             ),
@@ -1253,7 +1244,7 @@ private fun KeypadButton(
     }
 }
 
-@OptIn(ExperimentalMaterial3ExpressiveApi::class, ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun KeypadIconButton(
     icon: ImageVector,
@@ -1265,15 +1256,7 @@ private fun KeypadIconButton(
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
-    val interactionSource = remember { MutableInteractionSource() }
-    val pressed by interactionSource.collectIsPressedAsState()
-    val (restRadius, pressedRadius) = shapeRadiiFor(role, style, isSolving = false)
-    val cornerRadius by animateDpAsState(
-        targetValue = if (pressed) pressedRadius else restRadius,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
-        label = "key_icon_morph"
-    )
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = keyShapeFor(role, style)
     val (bg, fg) = colorsForRole(role, isSolving = false)
 
     Surface(
@@ -1281,8 +1264,6 @@ private fun KeypadIconButton(
             .height(height)
             .clip(shape)
             .combinedClickable(
-                interactionSource = interactionSource,
-                indication = androidx.compose.material3.ripple(),
                 onClick = onClick,
                 onLongClick = onLongClick
             ),
@@ -1300,19 +1281,30 @@ private fun KeypadIconButton(
     }
 }
 
-@Composable
-private fun shapeRadiiFor(
+private val DrawerShapeCompact = RoundedCornerShape(10.dp)
+private val DrawerShapeGeometric = RoundedCornerShape(13.dp)
+private val DrawerShapeRounded = RoundedCornerShape(20.dp)
+
+private val KeyShapeCompact = RoundedCornerShape(12.dp)
+private val KeyShapeGeometricDigit = RoundedCornerShape(16.dp)
+private val KeyShapePill = RoundedCornerShape(28.dp)
+
+private fun drawerKeyShapeFor(style: KeyShapeStyle): RoundedCornerShape = when (style) {
+    KeyShapeStyle.COMPACT -> DrawerShapeCompact
+    KeyShapeStyle.GEOMETRIC -> DrawerShapeGeometric
+    KeyShapeStyle.ROUNDED -> DrawerShapeRounded
+}
+
+private fun keyShapeFor(
     role: KeyRole,
-    style: KeyShapeStyle,
-    isSolving: Boolean
-): Pair<Dp, Dp> = when (style) {
+    style: KeyShapeStyle
+): RoundedCornerShape = when (style) {
     KeyShapeStyle.GEOMETRIC -> when (role) {
-        KeyRole.DIGIT -> 16.dp to 28.dp
-        KeyRole.OPERATOR, KeyRole.CLEAR -> 28.dp to 14.dp
-        KeyRole.EQUAL -> if (isSolving) 14.dp to 28.dp else 28.dp to 14.dp
+        KeyRole.DIGIT -> KeyShapeGeometricDigit
+        KeyRole.OPERATOR, KeyRole.CLEAR, KeyRole.EQUAL -> KeyShapePill
     }
-    KeyShapeStyle.ROUNDED -> 28.dp to 14.dp
-    KeyShapeStyle.COMPACT -> 12.dp to 20.dp
+    KeyShapeStyle.ROUNDED -> KeyShapePill
+    KeyShapeStyle.COMPACT -> KeyShapeCompact
 }
 
 @Composable

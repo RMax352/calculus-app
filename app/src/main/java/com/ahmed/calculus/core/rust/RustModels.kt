@@ -56,7 +56,8 @@ data class Eval2dRequest(
     val xMax: Double,
     val yMin: Double,
     val yMax: Double,
-    val samples: Int = 400
+    val samples: Int = 400,
+    val interactive: Boolean = false
 ) {
     fun toJsonString(): String = JSONObject().apply {
         val arr = JSONArray()
@@ -68,6 +69,7 @@ data class Eval2dRequest(
         put("yMin", yMin)
         put("yMax", yMax)
         put("samples", samples)
+        put("interactive", interactive)
     }.toString()
 }
 
@@ -138,6 +140,28 @@ data class Trace2dResult(
     val y: Double = 0.0,
     val dy: Double? = null,
     val snapped: CriticalPoint? = null,
+    val error: String? = null
+)
+
+data class EvalTableRequest(
+    val exprs: List<CurveSpec>,
+    val params: Map<String, Double> = emptyMap(),
+    val values: List<Double>
+) {
+    fun toJsonString(): String = JSONObject().apply {
+        val arr = JSONArray()
+        exprs.forEach { arr.put(it.toJson()) }
+        put("exprs", arr)
+        put("params", JSONObject().apply { params.forEach { (k, v) -> put(k, v) } })
+        val vals = JSONArray()
+        values.forEach { vals.put(it) }
+        put("values", vals)
+    }.toString()
+}
+
+data class EvalTableResult(
+    val ok: Boolean,
+    val rows: List<List<String>> = emptyList(),
     val error: String? = null
 )
 
@@ -292,6 +316,13 @@ object RustBridge {
         Trace2dResult(ok = false, error = t.message ?: "Rust trace2d error")
     }
 
+    fun evalTable(request: EvalTableRequest): EvalTableResult = runCatching {
+        val raw = RustCore.eval("evalTable", request.toJsonString())
+        parseEvalTableOutput(raw)
+    }.getOrElse { t ->
+        EvalTableResult(ok = false, error = t.message ?: "Rust evalTable error")
+    }
+
     fun eval3d(request: Eval3dRequest): Eval3dResult = runCatching {
         val raw = RustCore.eval("eval3d", request.toJsonString())
         parseEval3dOutput(raw)
@@ -400,6 +431,27 @@ object RustBridge {
         )
     }
 
+    fun parseEvalTableOutput(json: String): EvalTableResult {
+        val obj = JSONObject(json)
+        val ok = obj.optBoolean("ok", false)
+        if (!ok) {
+            return EvalTableResult(ok = false, error = obj.optString("error", "evalTable failed"))
+        }
+        val rowsArr = obj.optJSONArray("rows") ?: JSONArray()
+        val rows = buildList {
+            for (r in 0 until rowsArr.length()) {
+                val rowArr = rowsArr.optJSONArray(r) ?: continue
+                val cells = buildList {
+                    for (c in 0 until rowArr.length()) {
+                        add(rowArr.optString(c, "\u2014"))
+                    }
+                }
+                add(cells)
+            }
+        }
+        return EvalTableResult(ok = true, rows = rows)
+    }
+
     fun parseEval3dOutput(json: String): Eval3dResult {
         val obj = JSONObject(json)
         val ok = obj.optBoolean("ok", false)
@@ -497,7 +549,7 @@ object RustBridge {
         return buildList {
             for (i in 0 until arr.length()) {
                 val pt = arr.optJSONArray(i) ?: continue
-                add(Point2D(x = pt.optDouble(0, 0.0), y = pt.optDouble(1, 0.0)))
+                add(Point2D(x = pt.optDouble(0, Double.NaN), y = pt.optDouble(1, Double.NaN)))
             }
         }
     }
@@ -510,4 +562,53 @@ object RustBridge {
             }
         }
     }
+}
+
+fun interface ScalarEvaluator {
+    fun evalScalar(
+        expr: String,
+        angleMode: AngleMode,
+        notation: OutputNotation,
+        precision: Int,
+        decimalSeparator: DecimalSeparator
+    ): ScalarEvalResult
+}
+
+interface GraphEvaluator {
+    fun eval2d(request: Eval2dRequest): Eval2dResult
+    fun trace2d(request: Trace2dRequest): Trace2dResult
+    fun evalTable(request: EvalTableRequest): EvalTableResult
+    fun eval3d(request: Eval3dRequest): Eval3dResult
+    fun evalControl(request: ControlRequest): ControlResult
+    fun evalScalarWithParams(
+        expr: String,
+        params: Map<String, Double> = emptyMap(),
+        angleMode: AngleMode = AngleMode.RAD,
+        notation: OutputNotation = OutputNotation.NORMAL,
+        precision: Int = 10,
+        decimalSeparator: DecimalSeparator = DecimalSeparator.DOT
+    ): ScalarEvalResult
+}
+
+object RustGraphEvaluator : GraphEvaluator {
+    override fun eval2d(request: Eval2dRequest): Eval2dResult = RustBridge.eval2d(request)
+    override fun trace2d(request: Trace2dRequest): Trace2dResult = RustBridge.trace2d(request)
+    override fun evalTable(request: EvalTableRequest): EvalTableResult = RustBridge.evalTable(request)
+    override fun eval3d(request: Eval3dRequest): Eval3dResult = RustBridge.eval3d(request)
+    override fun evalControl(request: ControlRequest): ControlResult = RustBridge.evalControl(request)
+    override fun evalScalarWithParams(
+        expr: String,
+        params: Map<String, Double>,
+        angleMode: AngleMode,
+        notation: OutputNotation,
+        precision: Int,
+        decimalSeparator: DecimalSeparator
+    ): ScalarEvalResult = RustBridge.evalScalarWithParams(
+        expr = expr,
+        params = params,
+        angleMode = angleMode,
+        notation = notation,
+        precision = precision,
+        decimalSeparator = decimalSeparator
+    )
 }

@@ -31,5 +31,5 @@ PYTHONPATH=. python3 ../../../../tests/laplace_suite.py
 
 # 3. Testes unitários Kotlin JVM
 cd ../../../..
-gradle testDebugUnitTest
+./gradlew testDebugUnitTest
 ```

@@ -1,0 +1,198 @@
+package com.ahmed.calculus.ui.screens.graph
+
+import com.ahmed.calculus.core.rust.Eval3dResult
+import com.ahmed.calculus.core.rust.Point3D
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.cos
+import kotlin.math.sin
+
+class Graph3dProjectionTest {
+
+    private fun buildGrid3d(
+        nx: Int,
+        ny: Int,
+        zFn: (x: Double, y: Double, i: Int, j: Int) -> Double
+    ): Eval3dResult {
+        var zMin = Double.POSITIVE_INFINITY
+        var zMax = Double.NEGATIVE_INFINITY
+        val rows = List(ny) { j ->
+            val y = -3.0 + 6.0 * j / (ny - 1).coerceAtLeast(1)
+            List(nx) { i ->
+                val x = -3.0 + 6.0 * i / (nx - 1).coerceAtLeast(1)
+                val z = zFn(x, y, i, j)
+                if (z.isFinite()) {
+                    if (z < zMin) zMin = z
+                    if (z > zMax) zMax = z
+                }
+                Point3D(x, y, z)
+            }
+        }
+        if (!zMin.isFinite()) zMin = 0.0
+        if (!zMax.isFinite()) zMax = 0.0
+        return Eval3dResult(
+            ok = true,
+            nx = nx,
+            ny = ny,
+            zMin = zMin,
+            zMax = zMax,
+            points = rows
+        )
+    }
+
+    @Test
+    fun project3dGrid32x32_matchesReferenceMathAndReusesBuffers() {
+        val res = buildGrid3d(nx = 32, ny = 32) { x, y, _, _ ->
+            sin(x) * cos(y)
+        }
+        val buffers = Graph3dScratchBuffers()
+        val cx = 540f
+        val cy = 420f
+        val scale = 280f
+        val yaw = 0.65f
+        val pitch = 0.45f
+
+        val quadCount = project3dGridIntoBuffers(res, cx, cy, scale, yaw, pitch, buffers)
+        assertEquals(31 * 31, quadCount)
+        assertEquals(quadCount, buffers.quadCount)
+
+        // Verify every vertex is valid and matches the reference projection formula.
+        val cosY = cos(yaw)
+        val sinY = sin(yaw)
+        val cosP = cos(pitch)
+        val sinP = sin(pitch)
+        val zSpan = res.zMax - res.zMin
+        val zMid = 0.5 * (res.zMax + res.zMin)
+
+        for (j in 0 until 32) {
+            for (i in 0 until 32) {
+                val idx = j * 32 + i
+                assertTrue("Vertex ($i, $j) should be valid", buffers.valid[idx])
+                val pt = res.points[j][i]
+                val px = (pt.x / 3.0).toFloat()
+                val py = (pt.y / 3.0).toFloat()
+                val pz = (((pt.z - zMid) / (0.5 * zSpan)).coerceIn(-1.4, 1.4)).toFloat()
+                val rx = px * cosY - py * sinY
+                val ry = px * sinY + py * cosY
+                val y2 = ry * cosP - pz * sinP
+                val z2 = ry * sinP + pz * cosP
+                val persp = 3.2f / (3.2f - z2 * 0.65f)
+                assertEquals(cx + rx * scale * persp, buffers.projX[idx], 1e-4f)
+                assertEquals(cy - y2 * scale * persp, buffers.projY[idx], 1e-4f)
+                assertEquals(z2, buffers.projDepth[idx], 1e-5f)
+            }
+        }
+
+        // Verify sorted quads are in non-decreasing depth order.
+        for (k in 1 until quadCount) {
+            val prev = buffers.quadOrder[k - 1]
+            val curr = buffers.quadOrder[k]
+            assertTrue(
+                "Expected non-decreasing depth at $k: ${buffers.quadDepth[prev]} <= ${buffers.quadDepth[curr]}",
+                buffers.quadDepth[prev] <= buffers.quadDepth[curr]
+            )
+        }
+
+        // Capture array references and re-run with a different orbit angle: arrays must be reused.
+        val projXRef = buffers.projX
+        val projYRef = buffers.projY
+        val projDepthRef = buffers.projDepth
+        val validRef = buffers.valid
+        val quadTopLeftRef = buffers.quadTopLeft
+        val quadDepthRef = buffers.quadDepth
+        val quadZNormRef = buffers.quadZNorm
+        val quadOrderRef = buffers.quadOrder
+
+        val quadCount2 = project3dGridIntoBuffers(res, cx, cy, scale, yaw + 0.3f, pitch - 0.1f, buffers)
+        assertEquals(31 * 31, quadCount2)
+        assertSame(projXRef, buffers.projX)
+        assertSame(projYRef, buffers.projY)
+        assertSame(projDepthRef, buffers.projDepth)
+        assertSame(validRef, buffers.valid)
+        assertSame(quadTopLeftRef, buffers.quadTopLeft)
+        assertSame(quadDepthRef, buffers.quadDepth)
+        assertSame(quadZNormRef, buffers.quadZNorm)
+        assertSame(quadOrderRef, buffers.quadOrder)
+    }
+
+    @Test
+    fun project3dGrid_skipsQuadsTouchingNonFiniteZ() {
+        val res = buildGrid3d(nx = 32, ny = 32) { x, y, i, j ->
+            when {
+                i == 10 && j == 10 -> Double.NaN
+                i == 0 && j == 0 -> Double.POSITIVE_INFINITY
+                i == 31 && j == 31 -> Double.NEGATIVE_INFINITY
+                else -> x * x - y * y
+            }
+        }
+        val buffers = Graph3dScratchBuffers()
+        val quadCount = project3dGridIntoBuffers(res, 400f, 300f, 200f, 0.5f, 0.5f, buffers)
+
+        // Interior (10,10) touches 4 quads; corners (0,0) and (31,31) touch 1 quad each => 6 skipped.
+        assertFalse(buffers.valid[10 * 32 + 10])
+        assertFalse(buffers.valid[0])
+        assertFalse(buffers.valid[31 * 32 + 31])
+        assertEquals(31 * 31 - 6, quadCount)
+
+        // Ensure no emitted quad references an invalid vertex.
+        for (k in 0 until quadCount) {
+            val q = buffers.quadOrder[k]
+            val tl = buffers.quadTopLeft[q]
+            assertTrue(buffers.valid[tl])
+            assertTrue(buffers.valid[tl + 1])
+            assertTrue(buffers.valid[tl + 32])
+            assertTrue(buffers.valid[tl + 33])
+        }
+    }
+
+    @Test
+    fun project3dGrid_handlesRaggedRowsSafely() {
+        // Row 0 has 4 vertices, Row 1 is ragged with only 2 vertices, Row 2 has 4 vertices.
+        val points = listOf(
+            listOf(Point3D(-3.0, -3.0, 0.0), Point3D(-1.0, -3.0, 1.0), Point3D(1.0, -3.0, 2.0), Point3D(3.0, -3.0, 3.0)),
+            listOf(Point3D(-3.0, 0.0, 1.0), Point3D(-1.0, 0.0, 2.0)),
+            listOf(Point3D(-3.0, 3.0, 2.0), Point3D(-1.0, 3.0, 3.0), Point3D(1.0, 3.0, 4.0), Point3D(3.0, 3.0, 5.0))
+        )
+        val res = Eval3dResult(ok = true, nx = 4, ny = 3, zMin = 0.0, zMax = 5.0, points = points)
+        val buffers = Graph3dScratchBuffers()
+
+        val quadCount = project3dGridIntoBuffers(res, 300f, 300f, 150f, 0.4f, 0.6f, buffers)
+
+        // Missing entries in row 1 (indices 1*4+2 and 1*4+3) must be invalid.
+        assertFalse(buffers.valid[1 * 4 + 2])
+        assertFalse(buffers.valid[1 * 4 + 3])
+        // Only the leftmost column of quads (j=0,i=0 and j=1,i=0) has all 4 corners valid.
+        assertEquals(2, quadCount)
+    }
+
+    @Test
+    fun sortQuadOrderByDepth_sortsAscendingWithStableTieBreaking() {
+        val depths = floatArrayOf(3.0f, -1.5f, 2.0f, -1.5f, 0.0f, 2.0f, -4.0f)
+        val order = IntArray(depths.size) { it }
+
+        sortQuadOrderByDepth(order, depths, depths.size)
+
+        // Expected order by depth ascending, breaking ties by original index ascending:
+        // 6 (-4.0), 1 (-1.5), 3 (-1.5), 4 (0.0), 2 (2.0), 5 (2.0), 0 (3.0)
+        assertArrayEquals(intArrayOf(6, 1, 3, 4, 2, 5, 0), order)
+    }
+
+    @Test
+    fun sortQuadOrderByDepth_handlesEmptySingleAndEqualDepths() {
+        val emptyOrder = IntArray(0)
+        sortQuadOrderByDepth(emptyOrder, FloatArray(0), 0)
+
+        val singleOrder = intArrayOf(0)
+        sortQuadOrderByDepth(singleOrder, floatArrayOf(1.23f), 1)
+        assertArrayEquals(intArrayOf(0), singleOrder)
+
+        val equalDepths = FloatArray(100) { 1.0f }
+        val equalOrder = IntArray(100) { it }
+        sortQuadOrderByDepth(equalOrder, equalDepths, equalOrder.size)
+        assertArrayEquals(IntArray(100) { it }, equalOrder)
+    }
+}

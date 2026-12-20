@@ -80,3 +80,73 @@ pub fn eval_3d(input: Eval3dInput) -> Result<Eval3dOutput, String> {
         points,
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_surface_bounds_and_grid_dimensions() {
+        let out = eval_3d(Eval3dInput {
+            expr: "x^2 + y^2".to_string(),
+            params: HashMap::new(),
+            x_min: -2.0,
+            x_max: 2.0,
+            y_min: -3.0,
+            y_max: 3.0,
+            grid: 11,
+        })
+        .unwrap();
+        assert!(out.ok);
+        assert_eq!(out.nx, 11);
+        assert_eq!(out.ny, 11);
+        assert_eq!(out.points.len(), 11);
+        assert_eq!(out.points[0].len(), 11);
+        assert!((out.z_min - 0.0).abs() < 1e-12);
+        assert!((out.z_max - 13.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_grid_clamping_and_all_nan_fallback() {
+        let small = eval_3d(Eval3dInput {
+            expr: "x + y".to_string(),
+            params: HashMap::new(),
+            x_min: 0.0,
+            x_max: 1.0,
+            y_min: 0.0,
+            y_max: 1.0,
+            grid: 1,
+        })
+        .unwrap();
+        assert_eq!(small.nx, 4);
+        assert_eq!(small.ny, 4);
+
+        let all_nan = eval_3d(Eval3dInput {
+            expr: "sqrt(-1 - x^2 - y^2)".to_string(),
+            params: HashMap::new(),
+            x_min: -1.0,
+            x_max: 1.0,
+            y_min: -1.0,
+            y_max: 1.0,
+            grid: 5,
+        })
+        .unwrap();
+        assert_eq!(all_nan.z_min, 0.0);
+        assert_eq!(all_nan.z_max, 0.0);
+        assert!(all_nan.points[0][0][2].is_nan());
+    }
+
+    #[test]
+    fn test_invalid_expression_returns_err() {
+        let err = eval_3d(Eval3dInput {
+            expr: "sin(".to_string(),
+            params: HashMap::new(),
+            x_min: -1.0,
+            x_max: 1.0,
+            y_min: -1.0,
+            y_max: 1.0,
+            grid: 8,
+        });
+        assert!(err.is_err());
+    }
+}
