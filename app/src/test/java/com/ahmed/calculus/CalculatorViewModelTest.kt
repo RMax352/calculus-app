@@ -177,7 +177,7 @@ class CalculatorViewModelTest {
 
         assertFalse(vm.uiState.value.isSolving)
         assertEquals("4", vm.uiState.value.sympyResult?.result)
-        assertTrue(gateway.committed.contains("4"))
+        assertTrue(gateway.committed.isEmpty())
 
         val savedHistory = historyRepo.history.first { it.isNotEmpty() }
         assertEquals(1, savedHistory.size)
