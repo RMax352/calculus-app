@@ -5,8 +5,10 @@ import androidx.lifecycle.viewModelScope
 import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
+import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -145,13 +147,16 @@ data class ToolsUiState(
     val practiceProblemExpr: String = "",
     val practiceActiveTopic: String = "diff",
     val practiceUserAnswer: String = "",
-    val practiceCheckResult: SympyResult? = null
+    val practiceCheckResult: SympyResult? = null,
+    val practiceError: String? = null
 )
 
 class ToolsViewModel : ViewModel() {
 
     private val editBuffer = ExprBuffer()
     private val toolResults = mutableMapOf<ToolId, SympyResult?>()
+    private var activeJob: Job? = null
+    private var requestToken: Long = 0L
 
     private val _uiState = MutableStateFlow(ToolsUiState())
     val uiState: StateFlow<ToolsUiState> = _uiState.asStateFlow()
@@ -352,34 +357,250 @@ class ToolsViewModel : ViewModel() {
     }
 
     // -------------------------------------------------------------------------
-    // Unified Tool Execution Dispatcher
+    // Unified Tool Execution Dispatcher & Validation
     // -------------------------------------------------------------------------
 
+    private fun clearActiveToolResult(tool: ToolId? = _uiState.value.selectedTool) {
+        val target = tool ?: return
+        toolResults.remove(target)
+        _uiState.update { s ->
+            if (s.selectedTool == target) s.copy(result = null) else s
+        }
+    }
+
+    internal fun commitPendingStatsBufferIfValid(): ToolsUiState {
+        val cur = _uiState.value
+        val normalized = normalizeDecimalInput(cur.statsEntryBuffer).trim()
+        if (normalized.isEmpty() || !NUMERIC_INPUT_REGEX.matches(normalized)) {
+            return cur
+        }
+        val updated = cur.copy(
+            statsValues = cur.statsValues + normalized,
+            statsEntryBuffer = ""
+        )
+        _uiState.value = updated
+        return updated
+    }
+
+    fun validateToolInputs(state: ToolsUiState, tool: ToolId, lang: String): SympyResult? {
+        val isPt = lang.trim().lowercase().startsWith("pt")
+        fun err(pt: String, en: String): SympyResult {
+            val msg = if (isPt) pt else en
+            return SympyResult(
+                ok = false,
+                title = if (isPt) "Entrada incompleta" else "Incomplete input",
+                result = msg,
+                error = true,
+                errorMessage = msg
+            )
+        }
+
+        return when (tool) {
+            ToolId.FUNC_ANALYZE -> {
+                if (state.analyzeExpr.isBlank()) {
+                    err("Informe uma função f(x) para analisar.", "Enter a function f(x) to analyze.")
+                } else null
+            }
+            ToolId.TAYLOR_FOURIER -> {
+                when {
+                    state.seriesExpr.isBlank() -> err(
+                        "Informe a função f(x) para expandir a série.",
+                        "Enter the function f(x) to expand the series."
+                    )
+                    state.seriesParam.isBlank() -> if (state.seriesMode == SeriesMode.TAYLOR) {
+                        err("Informe o ponto de expansão x₀.", "Enter the expansion center x₀.")
+                    } else {
+                        err("Informe o semiperíodo L da série de Fourier.", "Enter the half-period L for the Fourier series.")
+                    }
+                    else -> null
+                }
+            }
+            ToolId.TANGENT_AREA -> when (state.tanAreaMode) {
+                TangentAreaMode.TANGENT -> when {
+                    state.tanAreaF.isBlank() -> err("Informe a função f(x).", "Enter the function f(x).")
+                    state.tanAreaSecond.isBlank() -> err("Informe o ponto x₀ da reta tangente.", "Enter the tangent point x₀.")
+                    else -> null
+                }
+                TangentAreaMode.AREA -> when {
+                    state.tanAreaF.isBlank() || state.tanAreaSecond.isBlank() -> err(
+                        "Informe as duas funções f(x) e g(x).",
+                        "Enter both functions f(x) and g(x)."
+                    )
+                    !state.tanAreaAutoBounds && (state.tanAreaXMin.isBlank() || state.tanAreaXMax.isBlank()) -> err(
+                        "Informe os limites de integração ou ative a interseção automática.",
+                        "Enter integration bounds or enable automatic intersection."
+                    )
+                    else -> null
+                }
+            }
+            ToolId.MULTI_INTEGRAL -> when {
+                state.multiIntegrand.isBlank() -> err("Informe o integrando.", "Enter the integrand.")
+                state.multiBounds.isEmpty() || state.multiBounds.any {
+                    it.variable.isBlank() || it.lo.isBlank() || it.hi.isBlank()
+                } -> err("Preencha todos os limites de integração.", "Fill in all integration bounds.")
+                else -> null
+            }
+            ToolId.VECTOR_CALC -> when (state.vectorCalcOp) {
+                VectorCalcOp.GRAD, VectorCalcOp.LAP -> {
+                    if (state.vecScalarExpr.isBlank()) {
+                        err("Informe o campo escalar f.", "Enter the scalar field f.")
+                    } else null
+                }
+                VectorCalcOp.DIV -> {
+                    val missing = if (state.vectorCalc3d) {
+                        state.vecFx.isBlank() || state.vecFy.isBlank() || state.vecFz.isBlank()
+                    } else {
+                        state.vecFx.isBlank() || state.vecFy.isBlank()
+                    }
+                    if (missing) {
+                        err("Preencha todos os componentes do campo vetorial.", "Fill in all vector field components.")
+                    } else null
+                }
+                VectorCalcOp.CURL -> {
+                    if (state.vecFx.isBlank() || state.vecFy.isBlank() || state.vecFz.isBlank()) {
+                        err("Preencha os 3 componentes do campo vetorial (Fx, Fy, Fz).", "Fill in all 3 vector field components (Fx, Fy, Fz).")
+                    } else null
+                }
+            }
+            ToolId.VECTORS_3D -> {
+                val uMissing = state.uX.isBlank() || state.uY.isBlank() || state.uZ.isBlank()
+                val vMissing = state.vec3dOp.usesSecondVector &&
+                    (state.vX.isBlank() || state.vY.isBlank() || state.vZ.isBlank())
+                if (uMissing || vMissing) {
+                    err("Preencha todos os componentes dos vetores.", "Fill in all vector components.")
+                } else null
+            }
+            ToolId.MATRIX -> {
+                val gridMissing = state.matrixGrid.isEmpty() || state.matrixGrid.any { row -> row.any { it.isBlank() } }
+                val rhsMissing = state.selectedMatrixOp == "solve" &&
+                    (0 until state.matrixRows).any { r -> state.matrixRhs.getOrNull(r).isNullOrBlank() }
+                if (gridMissing || rhsMissing) {
+                    err("Preencha todas as células da matriz.", "Fill in all matrix cells.")
+                } else null
+            }
+            ToolId.BEAM -> when {
+                state.beamSpanL.isBlank() -> err("Informe o vão L da viga.", "Enter the beam span L.")
+                state.beamLoads.isEmpty() -> err("Adicione ao menos uma carga na viga.", "Add at least one beam load.")
+                state.beamLoads.any { ld ->
+                    ld.magnitude.isBlank() || ld.posOrStart.isBlank() ||
+                        (ld.kind == BeamLoadKind.DISTRIBUTED && ld.endPos.isBlank())
+                } -> err("Preencha todos os campos das cargas da viga.", "Fill in all beam load fields.")
+                else -> null
+            }
+            ToolId.FORCES -> when {
+                state.forceRows.isEmpty() -> err("Adicione ao menos uma força.", "Add at least one force.")
+                state.forceRows.any { it.magnitude.isBlank() || it.angleDeg.isBlank() } -> err(
+                    "Preencha intensidade e ângulo de todas as forças.",
+                    "Fill in magnitude and angle for all forces."
+                )
+                else -> null
+            }
+            ToolId.KINEMATICS -> when (state.kinematicsMode) {
+                KinematicsMode.SUVAT -> {
+                    val filledCount = listOf(
+                        state.suvatS,
+                        state.suvatU,
+                        state.suvatV,
+                        state.suvatA,
+                        state.suvatT
+                    ).count { it.isNotBlank() }
+                    if (filledCount != 3) {
+                        err(
+                            "Preencha exatamente 3 grandezas SUVAT ($filledCount/3 preenchidas).",
+                            "Fill in exactly 3 SUVAT quantities ($filledCount/3 filled)."
+                        )
+                    } else null
+                }
+                KinematicsMode.PROJECTILE -> {
+                    if (state.projV0.isBlank() || state.projAngle.isBlank() ||
+                        state.projH0.isBlank() || state.projG.isBlank()
+                    ) {
+                        err("Preencha v₀, ângulo, h₀ e g.", "Fill in v₀, angle, h₀, and g.")
+                    } else null
+                }
+            }
+            ToolId.ODE_TRANSFORMS -> {
+                if (state.odeExpr.isBlank()) {
+                    err("Informe a equação ou expressão para calcular.", "Enter the equation or expression to compute.")
+                } else null
+            }
+            ToolId.COMPLEX_PHASOR -> {
+                if (state.complexExpr.isBlank()) {
+                    err("Informe uma expressão complexa.", "Enter a complex expression.")
+                } else null
+            }
+            ToolId.STATS -> {
+                val pending = normalizeDecimalInput(state.statsEntryBuffer).trim()
+                when {
+                    pending.isNotEmpty() && !NUMERIC_INPUT_REGEX.matches(pending) -> err(
+                        "Digite um valor numérico válido antes de calcular.",
+                        "Enter a valid numeric value before computing."
+                    )
+                    state.statsValues.isEmpty() -> err(
+                        "Adicione ao menos um valor à amostra antes de calcular.",
+                        "Add at least one value to the sample before computing."
+                    )
+                    else -> null
+                }
+            }
+            ToolId.UNITS -> {
+                if (state.unitCustomExpr.isNotBlank()) {
+                    null
+                } else {
+                    val raw = normalizeDecimalInput(state.unitValue).trim()
+                    if (raw.isNotEmpty() && !NUMERIC_INPUT_REGEX.matches(raw)) {
+                        err(
+                            "Digite um valor numérico completo para converter.",
+                            "Enter a complete numeric value to convert."
+                        )
+                    } else null
+                }
+            }
+            ToolId.PRACTICE -> null
+        }
+    }
+
     fun computeCurrentTool(sympyBridge: SympyBridge, lang: String) {
-        val state = _uiState.value
-        val tool = state.selectedTool ?: return
+        val initialState = _uiState.value
+        val tool = initialState.selectedTool ?: return
         if (tool == ToolId.PRACTICE) {
-            if (state.practiceProblemExpr.isBlank()) {
+            if (initialState.practiceProblemExpr.isBlank()) {
                 generatePracticeProblem(sympyBridge, lang)
             } else {
                 checkPracticeAnswer(sympyBridge, lang)
             }
             return
         }
+
+        val state = if (tool == ToolId.STATS) {
+            commitPendingStatsBufferIfValid()
+        } else {
+            initialState
+        }
+
+        val validationError = validateToolInputs(state, tool, lang)
+        if (validationError != null) {
+            toolResults[tool] = validationError
+            _uiState.update { it.copy(isLoading = false, result = validationError) }
+            return
+        }
+
         if (tool == ToolId.UNITS &&
             state.unitCustomExpr.isBlank() &&
             state.unitCategory == UnitCategory.TEMP &&
             state.unitFrom == state.unitTo
         ) {
-            val v = state.unitValue.trim().ifEmpty { "1" }
+            val v = normalizeDecimalInput(state.unitValue).trim().ifEmpty { "0" }
             val res = SympyResult(
                 ok = true,
                 title = if (lang.startsWith("pt")) "Conversão de temperatura" else "Temperature conversion",
                 result = "$v ${state.unitTo}",
                 latex = "$v\\,\\text{${state.unitTo}}"
             )
+            activeJob?.cancel()
+            requestToken++
             toolResults[ToolId.UNITS] = res
-            _uiState.update { it.copy(result = res) }
+            _uiState.update { it.copy(isLoading = false, result = res) }
             return
         }
 
@@ -452,7 +673,9 @@ class ToolsViewModel : ViewModel() {
         payload: SympyPayload,
         lang: String
     ) {
-        viewModelScope.launch {
+        activeJob?.cancel()
+        val token = ++requestToken
+        activeJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             val res = sympyBridge.run(
                 kind = payload.kind,
@@ -462,6 +685,7 @@ class ToolsViewModel : ViewModel() {
                 d = payload.d,
                 lang = lang
             )
+            if (token != requestToken) return@launch
             toolResults[targetTool] = res
             _uiState.update {
                 it.copy(
@@ -486,12 +710,39 @@ class ToolsViewModel : ViewModel() {
     // -------------------------------------------------------------------------
 
     fun setSeriesMode(mode: SeriesMode) {
-        _uiState.update {
-            if (mode == SeriesMode.TAYLOR) {
-                it.copy(seriesMode = mode, seriesExpr = "sin(x)", seriesParam = "0", seriesOrder = 5, keypadVisible = false, activeField = null)
+        clearActiveToolResult(ToolId.TAYLOR_FOURIER)
+        _uiState.update { s ->
+            val prevDefaultExpr = if (s.seriesMode == SeriesMode.TAYLOR) DEFAULT_TAYLOR_EXPR else DEFAULT_FOURIER_EXPR
+            val prevDefaultParam = if (s.seriesMode == SeriesMode.TAYLOR) DEFAULT_TAYLOR_PARAM else DEFAULT_FOURIER_PARAM
+            val prevDefaultOrder = if (s.seriesMode == SeriesMode.TAYLOR) 5 else 3
+            val nextDefaultExpr = if (mode == SeriesMode.TAYLOR) DEFAULT_TAYLOR_EXPR else DEFAULT_FOURIER_EXPR
+            val nextDefaultParam = if (mode == SeriesMode.TAYLOR) DEFAULT_TAYLOR_PARAM else DEFAULT_FOURIER_PARAM
+            val nextDefaultOrder = if (mode == SeriesMode.TAYLOR) 5 else 3
+            val maxOrd = if (mode == SeriesMode.TAYLOR) 10 else 6
+
+            val nextExpr = if (s.seriesExpr.trim().isEmpty() || s.seriesExpr.trim() == prevDefaultExpr) {
+                nextDefaultExpr
             } else {
-                it.copy(seriesMode = mode, seriesExpr = "x", seriesParam = "pi", seriesOrder = 3, keypadVisible = false, activeField = null)
+                s.seriesExpr
             }
+            val nextParam = if (s.seriesParam.trim().isEmpty() || s.seriesParam.trim() == prevDefaultParam) {
+                nextDefaultParam
+            } else {
+                s.seriesParam
+            }
+            val nextOrder = if (s.seriesOrder == prevDefaultOrder) {
+                nextDefaultOrder
+            } else {
+                s.seriesOrder.coerceIn(1, maxOrd)
+            }
+            s.copy(
+                seriesMode = mode,
+                seriesExpr = nextExpr,
+                seriesParam = nextParam,
+                seriesOrder = nextOrder,
+                keypadVisible = false,
+                activeField = null
+            )
         }
     }
 
@@ -520,22 +771,39 @@ class ToolsViewModel : ViewModel() {
     // -------------------------------------------------------------------------
 
     fun setTangentAreaMode(mode: TangentAreaMode) {
-        _uiState.update {
+        clearActiveToolResult(ToolId.TANGENT_AREA)
+        _uiState.update { s ->
+            val prevDefaultF = if (s.tanAreaMode == TangentAreaMode.TANGENT) DEFAULT_TANGENT_F else DEFAULT_AREA_F
+            val prevDefaultSecond = if (s.tanAreaMode == TangentAreaMode.TANGENT) DEFAULT_TANGENT_X0 else DEFAULT_AREA_G
+            val nextDefaultF = if (mode == TangentAreaMode.TANGENT) DEFAULT_TANGENT_F else DEFAULT_AREA_F
+            val nextDefaultSecond = if (mode == TangentAreaMode.TANGENT) DEFAULT_TANGENT_X0 else DEFAULT_AREA_G
+
+            val nextF = if (s.tanAreaF.trim().isEmpty() || s.tanAreaF.trim() == prevDefaultF) {
+                nextDefaultF
+            } else {
+                s.tanAreaF
+            }
+            val nextSecond = if (s.tanAreaSecond.trim().isEmpty() || s.tanAreaSecond.trim() == prevDefaultSecond) {
+                nextDefaultSecond
+            } else {
+                s.tanAreaSecond
+            }
+
             if (mode == TangentAreaMode.TANGENT) {
-                it.copy(
+                s.copy(
                     tanAreaMode = mode,
-                    tanAreaF = "x^2 + 1",
-                    tanAreaSecond = "2",
+                    tanAreaF = nextF,
+                    tanAreaSecond = nextSecond,
                     keypadVisible = false,
                     activeField = null
                 )
             } else {
-                it.copy(
+                s.copy(
                     tanAreaMode = mode,
-                    tanAreaF = "x",
-                    tanAreaSecond = "x^2",
-                    tanAreaXMin = "0",
-                    tanAreaXMax = "1",
+                    tanAreaF = nextF,
+                    tanAreaSecond = nextSecond,
+                    tanAreaXMin = s.tanAreaXMin.ifBlank { "0" },
+                    tanAreaXMax = s.tanAreaXMax.ifBlank { "1" },
                     tanAreaAutoBounds = false,
                     keypadVisible = false,
                     activeField = null
@@ -569,30 +837,37 @@ class ToolsViewModel : ViewModel() {
     // -------------------------------------------------------------------------
 
     fun setMultiCoord(coord: MultiCoord) {
-        val (integrand, bounds) = when (coord) {
-            MultiCoord.CART -> "x*y" to listOf(
+        clearActiveToolResult(ToolId.MULTI_INTEGRAL)
+        val (defaultIntegrand, bounds) = when (coord) {
+            MultiCoord.CART -> DEFAULT_MULTI_CART to listOf(
                 MultiBound("y", "0", "x"),
                 MultiBound("x", "0", "1")
             )
-            MultiCoord.POLAR -> "x^2 + y^2" to listOf(
+            MultiCoord.POLAR -> DEFAULT_MULTI_POLAR to listOf(
                 MultiBound("r", "0", "2"),
                 MultiBound("theta", "0", "2*pi")
             )
-            MultiCoord.CYL -> "z*r" to listOf(
+            MultiCoord.CYL -> DEFAULT_MULTI_CYL to listOf(
                 MultiBound("z", "0", "1"),
                 MultiBound("r", "0", "2"),
                 MultiBound("theta", "0", "2*pi")
             )
-            MultiCoord.SPH -> "1" to listOf(
+            MultiCoord.SPH -> DEFAULT_MULTI_SPH to listOf(
                 MultiBound("rho", "0", "1"),
                 MultiBound("phi", "0", "pi"),
                 MultiBound("theta", "0", "2*pi")
             )
         }
-        _uiState.update {
-            it.copy(
+        _uiState.update { s ->
+            val prevDefaultIntegrand = multiDefaultIntegrand(s.multiCoord)
+            val nextIntegrand = if (s.multiIntegrand.trim().isEmpty() || s.multiIntegrand.trim() == prevDefaultIntegrand) {
+                defaultIntegrand
+            } else {
+                s.multiIntegrand
+            }
+            s.copy(
                 multiCoord = coord,
-                multiIntegrand = integrand,
+                multiIntegrand = nextIntegrand,
                 multiBounds = bounds,
                 keypadVisible = false,
                 activeField = null
@@ -614,6 +889,12 @@ class ToolsViewModel : ViewModel() {
     fun swapMultiOrder(sympyBridge: SympyBridge, lang: String) {
         val state = _uiState.value
         if (state.multiBounds.size != 2 || state.multiCoord != MultiCoord.CART) return
+        val validationError = validateToolInputs(state, ToolId.MULTI_INTEGRAL, lang)
+        if (validationError != null) {
+            toolResults[ToolId.MULTI_INTEGRAL] = validationError
+            _uiState.update { it.copy(isLoading = false, result = validationError) }
+            return
+        }
         val payload = ToolsPayloadBuilder.buildMultiSwap(state.multiIntegrand, state.multiBounds)
         executePayload(sympyBridge, ToolId.MULTI_INTEGRAL, payload, lang)
     }
@@ -623,34 +904,40 @@ class ToolsViewModel : ViewModel() {
     // -------------------------------------------------------------------------
 
     fun setVectorCalcOp(op: VectorCalcOp) {
+        clearActiveToolResult(ToolId.VECTOR_CALC)
         _uiState.update { s ->
+            val scalarIsDefault = s.vecScalarExpr.trim() in setOf("", DEFAULT_VEC_GRAD, DEFAULT_VEC_LAP)
+            val vectorTriple = Triple(s.vecFx.trim(), s.vecFy.trim(), s.vecFz.trim())
+            val vectorIsDefault = vectorTriple == Triple("", "", "") ||
+                vectorTriple == Triple("x^2*y", "y^2*z", "z^2*x") ||
+                vectorTriple == Triple("-y", "x", "0")
             when (op) {
                 VectorCalcOp.GRAD -> s.copy(
                     vectorCalcOp = op,
-                    vecScalarExpr = "x^2*y + y*z^2",
+                    vecScalarExpr = if (scalarIsDefault) DEFAULT_VEC_GRAD else s.vecScalarExpr,
                     keypadVisible = false,
                     activeField = null
                 )
                 VectorCalcOp.LAP -> s.copy(
                     vectorCalcOp = op,
-                    vecScalarExpr = "x^2 + y^2 + z^2",
+                    vecScalarExpr = if (scalarIsDefault) DEFAULT_VEC_LAP else s.vecScalarExpr,
                     keypadVisible = false,
                     activeField = null
                 )
                 VectorCalcOp.DIV -> s.copy(
                     vectorCalcOp = op,
-                    vecFx = "x^2*y",
-                    vecFy = "y^2*z",
-                    vecFz = "z^2*x",
+                    vecFx = if (vectorIsDefault) "x^2*y" else s.vecFx,
+                    vecFy = if (vectorIsDefault) "y^2*z" else s.vecFy,
+                    vecFz = if (vectorIsDefault) "z^2*x" else s.vecFz,
                     keypadVisible = false,
                     activeField = null
                 )
                 VectorCalcOp.CURL -> s.copy(
                     vectorCalcOp = op,
                     vectorCalc3d = true,
-                    vecFx = "-y",
-                    vecFy = "x",
-                    vecFz = "0",
+                    vecFx = if (vectorIsDefault) "-y" else s.vecFx,
+                    vecFy = if (vectorIsDefault) "x" else s.vecFy,
+                    vecFz = if (vectorIsDefault) "0" else s.vecFz,
                     keypadVisible = false,
                     activeField = null
                 )
@@ -690,6 +977,7 @@ class ToolsViewModel : ViewModel() {
     // -------------------------------------------------------------------------
 
     fun setVector3dOp(op: Vector3dOp) {
+        clearActiveToolResult(ToolId.VECTORS_3D)
         _uiState.update { it.copy(vec3dOp = op, keypadVisible = false, activeField = null) }
     }
 
@@ -739,6 +1027,7 @@ class ToolsViewModel : ViewModel() {
     }
 
     fun selectMatrixOp(op: String) {
+        clearActiveToolResult(ToolId.MATRIX)
         _uiState.update { it.copy(selectedMatrixOp = op, keypadVisible = false, activeField = null) }
     }
 
@@ -842,17 +1131,31 @@ class ToolsViewModel : ViewModel() {
     // -------------------------------------------------------------------------
 
     fun setKinematicsMode(mode: KinematicsMode) {
+        clearActiveToolResult(ToolId.KINEMATICS)
         _uiState.update { it.copy(kinematicsMode = mode, keypadVisible = false, activeField = null) }
     }
 
     fun clearSuvatField(symbol: String) {
+        val isClearingActive = (_uiState.value.activeField as? ActiveEditorField.SuvatField)?.symbol == symbol
+        if (isClearingActive) {
+            editBuffer.clear()
+        }
         _uiState.update { s ->
-            when (symbol) {
+            val updated = when (symbol) {
                 "s" -> s.copy(suvatS = "")
                 "u" -> s.copy(suvatU = "")
                 "v" -> s.copy(suvatV = "")
                 "a" -> s.copy(suvatA = "")
                 else -> s.copy(suvatT = "")
+            }
+            if (isClearingActive) {
+                updated.copy(
+                    keypadVisible = false,
+                    activeField = null,
+                    activeEditorLatex = ""
+                )
+            } else {
+                updated
             }
         }
     }
@@ -893,17 +1196,17 @@ class ToolsViewModel : ViewModel() {
     // -------------------------------------------------------------------------
 
     fun selectOdeOp(op: String) {
-        val defaultExpr = when (op) {
-            "ode" -> "y' + 2*y = e^(-x)"
-            "laplace" -> "t^2*e^(-3*t)"
-            "ilaplace" -> "1/(s^2+4)"
-            "ftrans" -> "e^(-abs(t))"
-            "iftrans" -> "1/(1+w^2)"
-            "ztrans" -> "2^n"
-            "iztrans" -> "z/(z-2)"
-            else -> "y' + 2*y = e^(-x)"
+        clearActiveToolResult(ToolId.ODE_TRANSFORMS)
+        val nextDefaultExpr = odeDefaultExpr(op)
+        _uiState.update { s ->
+            val prevDefaultExpr = odeDefaultExpr(s.odeOp)
+            val nextExpr = if (s.odeExpr.trim().isEmpty() || s.odeExpr.trim() == prevDefaultExpr) {
+                nextDefaultExpr
+            } else {
+                s.odeExpr
+            }
+            s.copy(odeOp = op, odeExpr = nextExpr, keypadVisible = false, activeField = null)
         }
-        _uiState.update { it.copy(odeOp = op, odeExpr = defaultExpr, keypadVisible = false, activeField = null) }
     }
 
     fun applyOdePreset(expr: String, sympyBridge: SympyBridge, lang: String) {
@@ -925,14 +1228,15 @@ class ToolsViewModel : ViewModel() {
     // -------------------------------------------------------------------------
 
     fun appendStatsDigit(ch: String) {
+        val token = if (ch == ",") "." else ch
         _uiState.update { s ->
             val cur = s.statsEntryBuffer
-            val next = when (ch) {
+            val next = when (token) {
                 "AC" -> ""
                 "DEL" -> if (cur.isNotEmpty()) cur.dropLast(1) else ""
                 "-" -> if (cur.startsWith("-")) cur.drop(1) else "-$cur"
                 "." -> if (cur.contains('.')) cur else if (cur.isEmpty() || cur == "-") "${cur}0." else "$cur."
-                else -> cur + ch
+                else -> cur + token
             }
             s.copy(statsEntryBuffer = next)
         }
@@ -940,8 +1244,8 @@ class ToolsViewModel : ViewModel() {
 
     fun commitStatsEntry() {
         _uiState.update { s ->
-            val v = s.statsEntryBuffer.trim()
-            if (v.isEmpty() || v == "-" || v == ".") return@update s
+            val v = normalizeDecimalInput(s.statsEntryBuffer).trim()
+            if (v.isEmpty() || !NUMERIC_INPUT_REGEX.matches(v)) return@update s
             s.copy(statsValues = s.statsValues + v, statsEntryBuffer = "")
         }
     }
@@ -968,6 +1272,7 @@ class ToolsViewModel : ViewModel() {
     // -------------------------------------------------------------------------
 
     fun selectUnitCategory(cat: UnitCategory) {
+        clearActiveToolResult(ToolId.UNITS)
         val from = cat.units.first()
         val to = cat.units.getOrElse(1) { cat.units.first() }
         _uiState.update {
@@ -988,14 +1293,15 @@ class ToolsViewModel : ViewModel() {
     }
 
     fun appendUnitDigit(ch: String) {
+        val token = if (ch == ",") "." else ch
         _uiState.update { state ->
             val cur = state.unitValue
-            val next = when (ch) {
+            val next = when (token) {
                 "AC" -> ""
                 "DEL" -> if (cur.isNotEmpty()) cur.dropLast(1) else ""
                 "-" -> if (cur.startsWith("-")) cur.drop(1) else "-$cur"
                 "." -> if (cur.contains('.')) cur else if (cur.isEmpty() || cur == "-") "${cur}0." else "$cur."
-                else -> cur + ch
+                else -> cur + token
             }
             state.copy(unitValue = next, unitCustomExpr = "")
         }
@@ -1033,23 +1339,60 @@ class ToolsViewModel : ViewModel() {
     fun generatePracticeProblem(sympyBridge: SympyBridge, lang: String) {
         val state = _uiState.value
         val payload = ToolsPayloadBuilder.buildPracticeGenerate(state.practiceTopic, state.practiceLevel)
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true, practiceCheckResult = null, keypadVisible = false, activeField = null) }
+        activeJob?.cancel()
+        val token = ++requestToken
+        activeJob = viewModelScope.launch {
+            _uiState.update {
+                it.copy(
+                    isLoading = true,
+                    practiceError = null,
+                    practiceCheckResult = null,
+                    keypadVisible = false,
+                    activeField = null
+                )
+            }
             val res = sympyBridge.run(
                 kind = payload.kind,
                 a = payload.a,
                 lang = lang
             )
+            if (token != requestToken) return@launch
+            applyPracticeGenerationResult(res, state.practiceTopic, lang)
+        }
+    }
+
+    internal fun applyPracticeGenerationResult(res: SympyResult, requestedTopic: String, lang: String) {
+        if (!res.ok || res.error || res.expr.isBlank()) {
+            val isPt = lang.trim().lowercase().startsWith("pt")
+            val rawDetail = Translator.sanitizeZeroArabic(
+                res.errorMessage.ifBlank { res.result }.trim()
+            )
+            val errorMsg = rawDetail.ifBlank {
+                if (isPt) "Não foi possível gerar um exercício agora. Tente novamente."
+                else "Could not generate a practice problem right now. Please try again."
+            }
             _uiState.update {
                 it.copy(
                     isLoading = false,
-                    practiceProblemText = res.problem,
-                    practiceProblemExpr = res.expr,
-                    practiceActiveTopic = res.topic.ifBlank { state.practiceTopic },
+                    practiceError = errorMsg,
+                    practiceProblemText = "",
+                    practiceProblemExpr = "",
                     practiceUserAnswer = "",
                     practiceCheckResult = null
                 )
             }
+            return
+        }
+        _uiState.update {
+            it.copy(
+                isLoading = false,
+                practiceError = null,
+                practiceProblemText = res.problem,
+                practiceProblemExpr = res.expr,
+                practiceActiveTopic = res.topic.ifBlank { requestedTopic },
+                practiceUserAnswer = "",
+                practiceCheckResult = null
+            )
         }
     }
 
@@ -1061,7 +1404,9 @@ class ToolsViewModel : ViewModel() {
             problemExpr = state.practiceProblemExpr,
             userAnswer = state.practiceUserAnswer
         )
-        viewModelScope.launch {
+        activeJob?.cancel()
+        val token = ++requestToken
+        activeJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
             val res = sympyBridge.run(
                 kind = payload.kind,
@@ -1070,11 +1415,50 @@ class ToolsViewModel : ViewModel() {
                 c = payload.c,
                 lang = lang
             )
+            if (token != requestToken) return@launch
             _uiState.update { it.copy(isLoading = false, practiceCheckResult = res) }
         }
     }
 
     companion object {
+        private const val DEFAULT_TAYLOR_EXPR = "sin(x)"
+        private const val DEFAULT_TAYLOR_PARAM = "0"
+        private const val DEFAULT_FOURIER_EXPR = "x"
+        private const val DEFAULT_FOURIER_PARAM = "pi"
+        private const val DEFAULT_TANGENT_F = "x^2 + 1"
+        private const val DEFAULT_TANGENT_X0 = "2"
+        private const val DEFAULT_AREA_F = "x"
+        private const val DEFAULT_AREA_G = "x^2"
+        private const val DEFAULT_MULTI_CART = "x*y"
+        private const val DEFAULT_MULTI_POLAR = "x^2 + y^2"
+        private const val DEFAULT_MULTI_CYL = "z*r"
+        private const val DEFAULT_MULTI_SPH = "1"
+        private const val DEFAULT_VEC_GRAD = "x^2*y + y*z^2"
+        private const val DEFAULT_VEC_LAP = "x^2 + y^2 + z^2"
+
+        internal val NUMERIC_INPUT_REGEX = Regex("^[+-]?\\d+(?:\\.\\d+)?$")
+
+        internal fun normalizeDecimalInput(raw: String): String =
+            raw.replace(',', '.')
+
+        private fun multiDefaultIntegrand(coord: MultiCoord): String = when (coord) {
+            MultiCoord.CART -> DEFAULT_MULTI_CART
+            MultiCoord.POLAR -> DEFAULT_MULTI_POLAR
+            MultiCoord.CYL -> DEFAULT_MULTI_CYL
+            MultiCoord.SPH -> DEFAULT_MULTI_SPH
+        }
+
+        private fun odeDefaultExpr(op: String): String = when (op) {
+            "ode" -> "y' + 2*y = e^(-x)"
+            "laplace" -> "t^2*e^(-3*t)"
+            "ilaplace" -> "1/(s^2+4)"
+            "ftrans" -> "e^(-abs(t))"
+            "iftrans" -> "1/(1+w^2)"
+            "ztrans" -> "2^n"
+            "iztrans" -> "z/(z-2)"
+            else -> "y' + 2*y = e^(-x)"
+        }
+
         fun parseMultiSpec(specText: String): List<List<String>> {
             return specText.split(',')
                 .mapNotNull { part ->

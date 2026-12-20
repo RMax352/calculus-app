@@ -1,7 +1,6 @@
 package com.ahmed.calculus.core.i18n
 
 import com.ahmed.calculus.core.sympy.SympyResult
-import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -30,17 +29,21 @@ class TranslatorTest {
 
     private fun assertAllFieldsTranslated(rawJson: String, opName: String) {
         for (lang in listOf("pt-BR", "en")) {
-            val outJson = translator.translateSympyJson(rawJson, lang)
-            assertZeroArabic("$opName/$lang JSON", outJson)
-
             val parsed = translator.translateSympyResult(SympyResult.fromJson(rawJson), lang)
             assertZeroArabic("$opName/$lang title", parsed.title)
             assertZeroArabic("$opName/$lang result", parsed.result)
             assertZeroArabic("$opName/$lang check", parsed.check)
+            assertZeroArabic("$opName/$lang latex", parsed.latex)
+            assertZeroArabic("$opName/$lang rootsTex", parsed.rootsTex)
             assertZeroArabic("$opName/$lang errRaw", parsed.errRaw)
             assertZeroArabic("$opName/$lang errorMessage", parsed.errorMessage)
             assertZeroArabic("$opName/$lang problem", parsed.problem)
             assertZeroArabic("$opName/$lang expected", parsed.expected)
+            assertZeroArabic("$opName/$lang problemLatex", parsed.problemLatex)
+            assertZeroArabic("$opName/$lang verificationLatex", parsed.verificationLatex)
+            assertZeroArabic("$opName/$lang verificationText", parsed.verificationText)
+            assertZeroArabic("$opName/$lang verificationPt", parsed.verificationPt)
+            assertZeroArabic("$opName/$lang verificationEn", parsed.verificationEn)
             parsed.steps.forEachIndexed { idx, s ->
                 assertZeroArabic("$opName/$lang step[$idx].t", s.t)
                 assertZeroArabic("$opName/$lang step[$idx].ar", s.ar)
@@ -48,13 +51,20 @@ class TranslatorTest {
                 assertZeroArabic("$opName/$lang step[$idx].rule", s.rule)
                 assertZeroArabic("$opName/$lang step[$idx].why", s.why)
                 assertZeroArabic("$opName/$lang step[$idx].whyEn", s.whyEn)
+                assertZeroArabic("$opName/$lang step[$idx].formulaLatex", s.formulaLatex)
+                assertZeroArabic("$opName/$lang step[$idx].substitutionLatex", s.substitutionLatex)
+                assertZeroArabic("$opName/$lang step[$idx].stepLatex", s.stepLatex)
+                assertZeroArabic("$opName/$lang step[$idx].laymanText", s.laymanText)
+                assertZeroArabic("$opName/$lang step[$idx].laymanPt", s.laymanPt)
+                assertZeroArabic("$opName/$lang step[$idx].laymanEn", s.laymanEn)
                 s.how.forEach { assertZeroArabic("$opName/$lang step[$idx].how", it) }
                 s.howEn.forEach { assertZeroArabic("$opName/$lang step[$idx].howEn", it) }
                 s.segs.forEach { assertZeroArabic("$opName/$lang step[$idx].seg", it.v) }
             }
-            parsed.sections.forEach { sec ->
-                assertZeroArabic("$opName/$lang section.title", sec.title)
-                assertZeroArabic("$opName/$lang section.value", sec.value)
+            parsed.sections.forEachIndexed { idx, sec ->
+                assertZeroArabic("$opName/$lang section[$idx].title", sec.title)
+                assertZeroArabic("$opName/$lang section[$idx].value", sec.value)
+                assertZeroArabic("$opName/$lang section[$idx].latex", sec.latex)
             }
             parsed.textbook?.let { tb ->
                 assertZeroArabic("$opName/$lang textbook.given", tb.given)
@@ -132,11 +142,11 @@ class TranslatorTest {
         """.trimIndent()
         assertAllFieldsTranslated(diffJson, "diff")
 
-        val ptObj = JSONObject(translator.translateSympyJson(diffJson, "pt-BR"))
-        val step0 = ptObj.getJSONArray("steps").getJSONObject(0)
-        assertEquals("Regra do produto", step0.getString("rule"))
-        assertTrue(step0.getString("why").contains("produto"))
-        assertEquals("u = x^{3}", step0.getJSONArray("segs").getJSONObject(1).getString("v"))
+        val ptRes = translator.translateSympyResult(SympyResult.fromJson(diffJson), "pt-BR")
+        val step0 = ptRes.steps[0]
+        assertEquals("Regra do produto", step0.rule)
+        assertTrue(step0.why.contains("produto"))
+        assertEquals("u = x^{3}", step0.segs[1].v)
     }
 
     @Test
@@ -187,8 +197,8 @@ class TranslatorTest {
         """.trimIndent()
         assertAllFieldsTranslated(intJson, "int")
 
-        val enObj = JSONObject(translator.translateSympyJson(intJson, "en"))
-        val howEn0 = enObj.getJSONArray("steps").getJSONObject(1).getJSONArray("how").getString(0)
+        val enRes = translator.translateSympyResult(SympyResult.fromJson(intJson), "en")
+        val howEn0 = enRes.steps[1].how[0]
         assertTrue(howEn0.startsWith("Differentiate"))
     }
 
@@ -259,8 +269,8 @@ class TranslatorTest {
         {"ok": false, "title": "", "steps": [], "result": "⚠ الأرقام بس هنا", "check": "", "error": true, "err_raw": "⚠ الأرقام بس هنا "}
         """.trimIndent()
         assertAllFieldsTranslated(matrixEigErrJson, "matrix_eig_err")
-        val ptEig = JSONObject(translator.translateSympyJson(matrixEigErrJson, "pt-BR"))
-        assertTrue(ptEig.getString("result").contains("Apenas"))
+        val ptEig = translator.translateSympyResult(SympyResult.fromJson(matrixEigErrJson), "pt-BR")
+        assertTrue(ptEig.result.contains("Apenas"))
 
         val odeJson = """
         {
@@ -307,8 +317,8 @@ class TranslatorTest {
         }
         """.trimIndent()
         assertAllFieldsTranslated(practiceJson, "practice")
-        val ptPractice = JSONObject(translator.translateSympyJson(practiceJson, "pt-BR"))
-        assertTrue(ptPractice.getString("problem").contains("Derive"))
+        val ptPractice = translator.translateSympyResult(SympyResult.fromJson(practiceJson), "pt-BR")
+        assertTrue(ptPractice.problem.contains("Derive"))
 
         val checkWrongJson = """
         {"ok": true, "correct": false, "expected": "2·x", "title": "نتيجة التدريب", "steps": [], "result": "إجابة غير صحيحة، الصح: 2·x", "check": ""}
@@ -434,14 +444,60 @@ class TranslatorTest {
         assertEquals("Inner derivative", enRes.steps[1].rule)
         assertTrue(enRes.steps[1].laymanText.contains("Compute the derivative"))
         assertEquals("Final conclusion", enRes.steps[2].rule)
+    }
 
-        val ptJson = JSONObject(translator.translateSympyJson(rawJson, "pt-BR"))
-        assertEquals("\\frac{d}{dx}\\left(e^{x}\\right)", ptJson.getString("problemLatex"))
-        assertTrue(ptJson.getString("verificationText").startsWith("Verificação:"))
-        val ptStep1 = ptJson.getJSONArray("steps").getJSONObject(1)
-        assertEquals("Derivada interna", ptStep1.getString("rule"))
-        assertEquals("\\frac{d}{dx}\\left(x\\right) = 1", ptStep1.getString("stepLatex"))
-        assertTrue(ptStep1.getString("laymanText").contains("derivada"))
+    @Test
+    fun latexFields_stripInjectedArabicWhilePreservingValidAsciiLatex() {
+        val arabicLatexJson = """
+        {
+          "ok": true,
+          "title": "نظرة شاملة",
+          "result": "x^2 - 1",
+          "latex": "x^{2} - 1 \\text{ المشتقة}",
+          "rootsTex": "x = -1, \\; x = 1 \\text{ الجذور}",
+          "problemLatex": "\\frac{d}{dx}\\left(x^{2}\\right) \\text{ مسألة}",
+          "verificationLatex": "2x = 2x \\text{ تحقق}",
+          "sections": [
+            {"title": "الصورة المبسطة", "value": "x^2 - 1", "latex": "x^{2} - 1 \\text{ مبسط}"},
+            {"title": "المشتقة الأولى", "value": "2x", "latex": "\\frac{d}{dx}  \\left(x^{2} - 1\\right) = 2x"}
+          ]
+        }
+        """.trimIndent()
+
+        assertAllFieldsTranslated(arabicLatexJson, "arabic_latex")
+
+        for (lang in listOf("pt-BR", "en")) {
+            val res = translator.translateSympyResult(SympyResult.fromJson(arabicLatexJson), lang)
+            assertTrue("Expected x^{2} - 1 in latex: ${res.latex}", res.latex.contains("x^{2} - 1"))
+            assertTrue("Expected x = -1 in rootsTex: ${res.rootsTex}", res.rootsTex.contains("x = -1"))
+            assertTrue("Expected \\frac{d}{dx} in problemLatex: ${res.problemLatex}", res.problemLatex.contains("\\frac{d}{dx}"))
+            assertTrue("Expected 2x = 2x in verificationLatex: ${res.verificationLatex}", res.verificationLatex.contains("2x = 2x"))
+            assertTrue("Expected x^{2} - 1 in section[0].latex: ${res.sections[0].latex}", res.sections[0].latex.contains("x^{2} - 1"))
+            // Pure ASCII LaTeX spacing must remain untouched when no Arabic is present.
+            assertEquals("\\frac{d}{dx}  \\left(x^{2} - 1\\right) = 2x", res.sections[1].latex)
+        }
+
+        val pureLatexJson = """
+        {
+          "ok": true,
+          "title": "Derivative",
+          "result": "2x",
+          "latex": "2x  +  0",
+          "rootsTex": "x = 0  ,\\;  x = 1",
+          "problemLatex": "\\frac{d}{dx}  \\left(x^{2}\\right)",
+          "verificationLatex": "\\frac{d}{dx}  \\left(x^{2}\\right) = 2x",
+          "sections": [
+            {"title": "Simplified", "value": "2x", "latex": "2x  +  0"}
+          ]
+        }
+        """.trimIndent()
+
+        val pureRes = translator.translateSympyResult(SympyResult.fromJson(pureLatexJson), "pt-BR")
+        assertEquals("2x  +  0", pureRes.latex)
+        assertEquals("x = 0  ,\\;  x = 1", pureRes.rootsTex)
+        assertEquals("\\frac{d}{dx}  \\left(x^{2}\\right)", pureRes.problemLatex)
+        assertEquals("\\frac{d}{dx}  \\left(x^{2}\\right) = 2x", pureRes.verificationLatex)
+        assertEquals("2x  +  0", pureRes.sections[0].latex)
     }
 
     @Test

@@ -549,7 +549,7 @@ object RustBridge {
         return buildList {
             for (i in 0 until arr.length()) {
                 val pt = arr.optJSONArray(i) ?: continue
-                add(Point2D(x = pt.optDouble(0, 0.0), y = pt.optDouble(1, 0.0)))
+                add(Point2D(x = pt.optDouble(0, Double.NaN), y = pt.optDouble(1, Double.NaN)))
             }
         }
     }
@@ -562,4 +562,53 @@ object RustBridge {
             }
         }
     }
+}
+
+fun interface ScalarEvaluator {
+    fun evalScalar(
+        expr: String,
+        angleMode: AngleMode,
+        notation: OutputNotation,
+        precision: Int,
+        decimalSeparator: DecimalSeparator
+    ): ScalarEvalResult
+}
+
+interface GraphEvaluator {
+    fun eval2d(request: Eval2dRequest): Eval2dResult
+    fun trace2d(request: Trace2dRequest): Trace2dResult
+    fun evalTable(request: EvalTableRequest): EvalTableResult
+    fun eval3d(request: Eval3dRequest): Eval3dResult
+    fun evalControl(request: ControlRequest): ControlResult
+    fun evalScalarWithParams(
+        expr: String,
+        params: Map<String, Double> = emptyMap(),
+        angleMode: AngleMode = AngleMode.RAD,
+        notation: OutputNotation = OutputNotation.NORMAL,
+        precision: Int = 10,
+        decimalSeparator: DecimalSeparator = DecimalSeparator.DOT
+    ): ScalarEvalResult
+}
+
+object RustGraphEvaluator : GraphEvaluator {
+    override fun eval2d(request: Eval2dRequest): Eval2dResult = RustBridge.eval2d(request)
+    override fun trace2d(request: Trace2dRequest): Trace2dResult = RustBridge.trace2d(request)
+    override fun evalTable(request: EvalTableRequest): EvalTableResult = RustBridge.evalTable(request)
+    override fun eval3d(request: Eval3dRequest): Eval3dResult = RustBridge.eval3d(request)
+    override fun evalControl(request: ControlRequest): ControlResult = RustBridge.evalControl(request)
+    override fun evalScalarWithParams(
+        expr: String,
+        params: Map<String, Double>,
+        angleMode: AngleMode,
+        notation: OutputNotation,
+        precision: Int,
+        decimalSeparator: DecimalSeparator
+    ): ScalarEvalResult = RustBridge.evalScalarWithParams(
+        expr = expr,
+        params = params,
+        angleMode = angleMode,
+        notation = notation,
+        precision = precision,
+        decimalSeparator = decimalSeparator
+    )
 }

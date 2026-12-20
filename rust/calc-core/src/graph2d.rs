@@ -3,7 +3,7 @@ use std::f64::consts::TAU;
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
-use crate::numeric::{self, CriticalPoint, Intersection};
+use crate::numeric::{self, CriticalPoint, CurveRef, Intersection, PlotBounds};
 use crate::vm::CompiledExpr;
 
 #[derive(Debug, Deserialize)]
@@ -64,6 +64,19 @@ pub struct CurveOutput {
     pub integral_poly: Option<Vec<[f64; 2]>>,
     pub critical_points: Vec<CriticalPoint>,
     pub error: Option<String>,
+}
+
+impl CurveOutput {
+    pub fn error(id: impl Into<String>, error: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            segments: Vec::new(),
+            deriv_segments: Vec::new(),
+            integral_poly: None,
+            critical_points: Vec::new(),
+            error: Some(error.into()),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -140,6 +153,14 @@ fn first_slot(expr: &CompiledExpr, candidates: &[&str]) -> Option<usize> {
     None
 }
 
+fn flush_segment(segments: &mut Vec<Vec<[f64; 2]>>, current: &mut Vec<[f64; 2]>) {
+    if current.len() >= 2 {
+        segments.push(std::mem::take(current));
+    } else {
+        current.clear();
+    }
+}
+
 /// Adaptive 1D sampler with discontinuity and asymptote splitting.
 fn sample_cartesian<F>(
     mut f: F,
@@ -186,11 +207,7 @@ where
                 push_interval(f, x0, y0, xm, ym, y_min, y_max, y_clip, jump_thresh, depth + 1, segments, current);
                 push_interval(f, xm, ym, x1, y1, y_min, y_max, y_clip, jump_thresh, depth + 1, segments, current);
             } else if !current.is_empty() {
-                if current.len() >= 2 {
-                    segments.push(std::mem::take(current));
-                } else {
-                    current.clear();
-                }
+                flush_segment(segments, current);
             }
             return;
         }
@@ -206,11 +223,7 @@ where
                 let is_between = ym.is_finite() && ym >= min_y && ym <= max_y;
                 if !is_between && depth >= 2 {
                     // Asymptote (e.g. tan(x), 1/x) where ym shoots outside [y0, y1]
-                    if current.len() >= 2 {
-                        segments.push(std::mem::take(current));
-                    } else {
-                        current.clear();
-                    }
+                    flush_segment(segments, current);
                     current.push([x1, y1]);
                     return;
                 }
@@ -219,11 +232,7 @@ where
                 return;
             } else {
                 // Discontinuity at max depth (e.g., floor(x), tan(x), 1/x)
-                if current.len() >= 2 {
-                    segments.push(std::mem::take(current));
-                } else {
-                    current.clear();
-                }
+                flush_segment(segments, current);
                 current.push([x1, y1]);
                 return;
             }
@@ -290,58 +299,51 @@ fn sample_polar(
             if let Some(prev) = current.last() {
                 let dist = ((x - prev[0]).powi(2) + (y - prev[1]).powi(2)).sqrt();
                 if dist > 100.0 && (r.abs() > 50.0) {
-                    if current.len() >= 2 {
-                        segments.push(std::mem::take(&mut current));
-                    } else {
-                        current.clear();
-                    }
+                    flush_segment(&mut segments, &mut current);
                 }
             }
             current.push([x, y]);
-        } else if current.len() >= 2 {
-            segments.push(std::mem::take(&mut current));
         } else {
-            current.clear();
+            flush_segment(&mut segments, &mut current);
         }
     }
-    if current.len() >= 2 {
-        segments.push(current);
-    }
+    flush_segment(&mut segments, &mut current);
     segments
 }
 
-#[allow(clippy::too_many_arguments)]
-fn sample_param(
-    expr_x: &CompiledExpr,
-    env_x: &mut [f64],
-    slot_x: Option<usize>,
-    expr_y: &CompiledExpr,
-    env_y: &mut [f64],
-    slot_y: Option<usize>,
+struct ParamAxis<'a> {
+    expr: &'a CompiledExpr,
+    env: &'a mut [f64],
+    slot: Option<usize>,
+}
+
+struct ParamRange {
     t_min: f64,
     t_max: f64,
     samples: usize,
+}
+
+fn sample_param(
+    x_axis: ParamAxis<'_>,
+    y_axis: ParamAxis<'_>,
+    range: ParamRange,
 ) -> Vec<Vec<[f64; 2]>> {
-    let n = samples.clamp(64, 4096);
-    let dt = (t_max - t_min) / (n as f64);
+    let n = range.samples.clamp(64, 4096);
+    let dt = (range.t_max - range.t_min) / (n as f64);
     let mut segments = Vec::new();
     let mut current: Vec<[f64; 2]> = Vec::new();
 
     for i in 0..=n {
-        let t = t_min + (i as f64) * dt;
-        let x = numeric::eval_at(expr_x, env_x, slot_x, t);
-        let y = numeric::eval_at(expr_y, env_y, slot_y, t);
+        let t = range.t_min + (i as f64) * dt;
+        let x = numeric::eval_at(x_axis.expr, x_axis.env, x_axis.slot, t);
+        let y = numeric::eval_at(y_axis.expr, y_axis.env, y_axis.slot, t);
         if x.is_finite() && y.is_finite() && x.abs() < 1e6 && y.abs() < 1e6 {
             current.push([x, y]);
-        } else if current.len() >= 2 {
-            segments.push(std::mem::take(&mut current));
         } else {
-            current.clear();
+            flush_segment(&mut segments, &mut current);
         }
     }
-    if current.len() >= 2 {
-        segments.push(current);
-    }
+    flush_segment(&mut segments, &mut current);
     segments
 }
 
@@ -677,14 +679,7 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                     });
                 }
                 Err(e) => {
-                    curves.push(CurveOutput {
-                        id: spec.id.clone(),
-                        segments: Vec::new(),
-                        deriv_segments: Vec::new(),
-                        integral_poly: None,
-                        critical_points: Vec::new(),
-                        error: Some(e),
-                    });
+                    curves.push(CurveOutput::error(spec.id.clone(), e));
                 }
             },
             "polar" => match CompiledExpr::compile_cached(&spec.expr) {
@@ -704,14 +699,7 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                     });
                 }
                 Err(e) => {
-                    curves.push(CurveOutput {
-                        id: spec.id.clone(),
-                        segments: Vec::new(),
-                        deriv_segments: Vec::new(),
-                        integral_poly: None,
-                        critical_points: Vec::new(),
-                        error: Some(e),
-                    });
+                    curves.push(CurveOutput::error(spec.id.clone(), e));
                 }
             },
             "param" => {
@@ -725,7 +713,11 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                         let sy = first_slot(&cy, &["t", "x"]);
                         let t_min = spec.t_min.unwrap_or(0.0);
                         let t_max = spec.t_max.unwrap_or(TAU);
-                        let segments = sample_param(&cx, &mut env_x, sx, &cy, &mut env_y, sy, t_min, t_max, input.samples);
+                        let segments = sample_param(
+                            ParamAxis { expr: &cx, env: &mut env_x, slot: sx },
+                            ParamAxis { expr: &cy, env: &mut env_y, slot: sy },
+                            ParamRange { t_min, t_max, samples: input.samples },
+                        );
                         curves.push(CurveOutput {
                             id: spec.id.clone(),
                             segments,
@@ -736,14 +728,7 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                         });
                     }
                     (Err(e), _) | (_, Err(e)) => {
-                        curves.push(CurveOutput {
-                            id: spec.id.clone(),
-                            segments: Vec::new(),
-                            deriv_segments: Vec::new(),
-                            integral_poly: None,
-                            critical_points: Vec::new(),
-                            error: Some(e),
-                        });
+                        curves.push(CurveOutput::error(spec.id.clone(), e));
                     }
                 }
             }
@@ -769,29 +754,24 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                     });
                 }
                 Err(e) => {
-                    curves.push(CurveOutput {
-                        id: spec.id.clone(),
-                        segments: Vec::new(),
-                        deriv_segments: Vec::new(),
-                        integral_poly: None,
-                        critical_points: Vec::new(),
-                        error: Some(e),
-                    });
+                    curves.push(CurveOutput::error(spec.id.clone(), e));
                 }
             },
             other => {
-                curves.push(CurveOutput {
-                    id: spec.id.clone(),
-                    segments: Vec::new(),
-                    deriv_segments: Vec::new(),
-                    integral_poly: None,
-                    critical_points: Vec::new(),
-                    error: Some(format!("Unknown mode '{}'", other)),
-                });
+                curves.push(CurveOutput::error(
+                    spec.id.clone(),
+                    format!("Unknown mode '{}'", other),
+                ));
             }
         }
     }
 
+    let bounds = PlotBounds {
+        x_min: input.x_min,
+        x_max: input.x_max,
+        y_min: input.y_min,
+        y_max: input.y_max,
+    };
     let mut intersections = Vec::new();
     if !input.interactive {
         for i in 0..compiled_carts.len() {
@@ -801,18 +781,9 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                 let mut ea = env_a.clone();
                 let mut eb = env_b.clone();
                 let mut found = numeric::find_intersections(
-                    id_a,
-                    expr_a,
-                    &mut ea,
-                    *slot_a,
-                    id_b,
-                    expr_b,
-                    &mut eb,
-                    *slot_b,
-                    input.x_min,
-                    input.x_max,
-                    input.y_min,
-                    input.y_max,
+                    CurveRef { id: id_a, expr: expr_a, env: &mut ea, slot: *slot_a },
+                    CurveRef { id: id_b, expr: expr_b, env: &mut eb, slot: *slot_b },
+                    bounds,
                 );
                 intersections.append(&mut found);
             }
@@ -1039,4 +1010,167 @@ pub fn eval_table(input: EvalTableInput) -> EvalTableOutput {
     }
 
     EvalTableOutput { ok: true, rows }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(id: &str, expr: &str, mode: &str) -> ExprSpec {
+        ExprSpec {
+            id: id.to_string(),
+            expr: expr.to_string(),
+            mode: mode.to_string(),
+            expr_y: String::new(),
+            show_deriv: false,
+            integral: None,
+            t_min: None,
+            t_max: None,
+        }
+    }
+
+    #[test]
+    fn test_discontinuity_splitting_cartesian() {
+        let out = eval_2d(Eval2dInput {
+            exprs: vec![
+                spec("tan", "tan(x)", "cart"),
+                spec("inv", "1/x", "cart"),
+                spec("step", "5*floor(x)", "cart"),
+            ],
+            params: HashMap::new(),
+            x_min: -4.0,
+            x_max: 4.0,
+            y_min: -5.0,
+            y_max: 5.0,
+            samples: 300,
+            interactive: false,
+        });
+        assert!(out.ok);
+        assert!(out.curves[0].segments.len() >= 3);
+        assert!(out.curves[1].segments.len() >= 2);
+        assert!(out.curves[2].segments.len() >= 4);
+    }
+
+    #[test]
+    fn test_polar_and_parametric_sampling() {
+        let mut param_spec = spec("circle", "cos(t)", "param");
+        param_spec.expr_y = "sin(t)".to_string();
+
+        let out = eval_2d(Eval2dInput {
+            exprs: vec![spec("polar_circle", "2", "polar"), param_spec],
+            params: HashMap::new(),
+            x_min: -3.0,
+            x_max: 3.0,
+            y_min: -3.0,
+            y_max: 3.0,
+            samples: 120,
+            interactive: false,
+        });
+        assert!(out.ok);
+        assert_eq!(out.curves[0].segments.len(), 1);
+        for pt in &out.curves[0].segments[0] {
+            let r = (pt[0] * pt[0] + pt[1] * pt[1]).sqrt();
+            assert!((r - 2.0).abs() < 1e-9);
+        }
+        assert_eq!(out.curves[1].segments.len(), 1);
+        for pt in &out.curves[1].segments[0] {
+            let r = (pt[0] * pt[0] + pt[1] * pt[1]).sqrt();
+            assert!((r - 1.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn test_marching_squares_circle_and_hyperbola() {
+        let circle = CompiledExpr::compile("x^2 + y^2 - 1").unwrap();
+        let segs = sample_implicit(&circle, &HashMap::new(), -2.0, 2.0, -2.0, 2.0, 64);
+        assert_eq!(segs.len(), 1);
+        assert!(segs[0].len() > 20);
+        for pt in &segs[0] {
+            let r = (pt[0] * pt[0] + pt[1] * pt[1]).sqrt();
+            assert!((r - 1.0).abs() < 0.08);
+        }
+
+        let hyperbola = CompiledExpr::compile("x*y - 0.25").unwrap();
+        let hsegs = sample_implicit(&hyperbola, &HashMap::new(), -2.0, 2.0, -2.0, 2.0, 64);
+        assert_eq!(hsegs.len(), 2);
+        let total_pts: usize = hsegs.iter().map(Vec::len).sum();
+        assert!(total_pts > 20);
+    }
+
+    #[test]
+    fn test_eval2d_curve_error_outputs() {
+        let mut bad_param = spec("p_err", "cos(t)", "param");
+        bad_param.expr_y = "sin(".to_string();
+
+        let out = eval_2d(Eval2dInput {
+            exprs: vec![
+                spec("c_err", "2+*3", "cart"),
+                spec("pol_err", "", "polar"),
+                bad_param,
+                spec("imp_err", "(x+y", "implicit"),
+                spec("unk", "x", "bogus"),
+            ],
+            params: HashMap::new(),
+            x_min: -2.0,
+            x_max: 2.0,
+            y_min: -2.0,
+            y_max: 2.0,
+            samples: 100,
+            interactive: false,
+        });
+        assert!(out.ok);
+        for curve in &out.curves {
+            assert!(curve.error.is_some(), "expected error for {}", curve.id);
+            assert!(curve.segments.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_trace2d_modes_and_snapping() {
+        let cart = trace_2d(Trace2dInput {
+            expr: "x^2".to_string(),
+            mode: "cart".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
+            x: 1.98,
+            x_min: -5.0,
+            x_max: 5.0,
+            snap_points: vec![CriticalPoint { kind: "root".into(), x: 2.0, y: 4.0 }],
+            snap_radius: 0.1,
+        })
+        .unwrap();
+        assert_eq!(cart.x, 2.0);
+        assert_eq!(cart.y, 4.0);
+        assert!((cart.dy.unwrap() - 4.0).abs() < 1e-4);
+        assert!(cart.snapped.is_some());
+
+        let param = trace_2d(Trace2dInput {
+            expr: "t".to_string(),
+            mode: "param".to_string(),
+            expr_y: "t^2".to_string(),
+            params: HashMap::new(),
+            x: 3.0,
+            x_min: 0.0,
+            x_max: 5.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        })
+        .unwrap();
+        assert!((param.x - 3.0).abs() < 1e-12);
+        assert!((param.y - 9.0).abs() < 1e-12);
+        assert!((param.dy.unwrap() - 6.0).abs() < 1e-4);
+
+        let err = trace_2d(Trace2dInput {
+            expr: "x".to_string(),
+            mode: "implicit".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
+            x: 0.0,
+            x_min: -1.0,
+            x_max: 1.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        });
+        assert!(err.is_err());
+    }
 }

@@ -143,4 +143,31 @@ class RustModelsTest {
         assertFalse(parsedErr.ok)
         assertEquals("Invalid evalTable payload", parsedErr.error)
     }
+
+    @Test
+    fun parseControlOutput_preservesNaNAtSingularities() {
+        val nyqJson = """
+        {
+          "ok": true,
+          "bode": {"freq": [1.0], "magDb": [-300.0], "phaseDeg": [null]},
+          "nyquist": {
+            "freq": [0.5, 1.0],
+            "re": [1.33, null],
+            "im": [0.0, null],
+            "points": [[1.33, 0.0], [null, null]]
+          },
+          "phase": null
+        }
+        """.trimIndent()
+        val ctrl = RustBridge.parseControlOutput(nyqJson)
+        assertTrue(ctrl.ok)
+        assertTrue(ctrl.bode!!.phaseDeg[0].isNaN())
+        val nyq = ctrl.nyquist!!
+        assertEquals(1.33, nyq.points[0].x, 1e-12)
+        assertEquals(0.0, nyq.points[0].y, 1e-12)
+        assertTrue(nyq.re[1].isNaN())
+        assertTrue(nyq.im[1].isNaN())
+        assertTrue(nyq.points[1].x.isNaN())
+        assertTrue(nyq.points[1].y.isNaN())
+    }
 }
