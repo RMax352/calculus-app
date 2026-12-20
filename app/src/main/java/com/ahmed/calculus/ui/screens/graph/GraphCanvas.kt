@@ -61,6 +61,7 @@ import com.ahmed.calculus.core.rust.Eval3dResult
 import com.ahmed.calculus.core.rust.NyquistData
 import com.ahmed.calculus.core.rust.PhaseData
 import com.ahmed.calculus.core.rust.Point2D
+import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -104,7 +105,8 @@ fun GraphCanvas(
     val currentOnTraceScreen by rememberUpdatedState(onTraceScreen)
     val currentOnTap2d by rememberUpdatedState(onTap2d)
 
-    val bgColor = MaterialTheme.colorScheme.surface
+    val tokens = LocalCalculusDesignTokens.current
+    val bgColor = tokens.graphBackdropContainer
     val gridMajorColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
     val gridMinorColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)
     val axisColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
@@ -146,7 +148,9 @@ fun GraphCanvas(
     }
     val polarRingStroke = remember { Stroke(width = 1.1f) }
     val colorById = remember(state.curves) { state.curves.associate { it.id to Color(it.colorArgb) } }
-    val gridLabelStyle = remember(labelColor) { TextStyle(color = labelColor, fontSize = 10.sp) }
+    val gridLabelStyle = remember(labelColor, tokens.graphAxisLabelStyle) {
+        tokens.graphAxisLabelStyle.copy(color = labelColor)
+    }
     val tickLabelCache = remember(textMeasurer) { BoundedTickLabelCache(128) }
 
     val canvasSizeHolder = remember { object { var size = IntSize.Zero } }
@@ -357,7 +361,10 @@ fun GraphCanvas(
                         gridMinor = gridMinorColor,
                         axisColor = axisColor,
                         labelColor = labelColor,
-                        snapAccent = tertiaryColor
+                        axisLabelStyle = tokens.graphAxisLabelStyle,
+                        snapAccent = tertiaryColor,
+                        fallbackCurveColor = tokens.graphCurveFallback,
+                        traceDotColor = tokens.graphTraceDot
                     )
                 }
                 GraphMode.THREE_D -> {
@@ -366,9 +373,10 @@ fun GraphCanvas(
                         textMeasurer = textMeasurer,
                         axisColor = axisColor,
                         labelColor = labelColor,
-                        lowColor = Color(0xFF005B41),
-                        midColor = Color(0xFF10B981),
-                        highColor = Color(0xFFF59E0B),
+                        axisLabelStyle = tokens.graph3dAxisLabelStyle,
+                        lowColor = tokens.graph3dLow,
+                        midColor = tokens.graph3dMid,
+                        highColor = tokens.graph3dHigh,
                         buffers = buffers3d
                     )
                 }
@@ -380,6 +388,7 @@ fun GraphCanvas(
                             gridColor = gridMajorColor,
                             axisColor = axisColor,
                             labelColor = labelColor,
+                            axisLabelStyle = tokens.graphAxisLabelStyle,
                             magColor = primaryColor,
                             phaseColor = secondaryColor
                         )
@@ -395,6 +404,7 @@ fun GraphCanvas(
                             gridColor = gridMajorColor,
                             axisColor = axisColor,
                             labelColor = labelColor,
+                            axisLabelStyle = tokens.graphAxisLabelStyle,
                             curveColor = primaryColor,
                             criticalColor = errorColor
                         )
@@ -411,6 +421,7 @@ fun GraphCanvas(
                             gridMinor = gridMinorColor,
                             axisColor = axisColor,
                             labelColor = labelColor,
+                            axisLabelStyle = tokens.graphAxisLabelStyle,
                             vectorColor = secondaryColor.copy(alpha = 0.6f),
                             trajColor = primaryColor
                         )
@@ -624,6 +635,7 @@ private fun DrawScope.drawCartesianGrid(
     gridMinor: Color,
     axisColor: Color,
     labelColor: Color,
+    axisLabelStyle: TextStyle,
     polarRings: Boolean = false
 ) {
     val (xStep, yStep) = computeGridSteps(vp, size.width, size.height)
@@ -736,7 +748,10 @@ private fun DrawScope.draw2dScene(
     gridMinor: Color,
     axisColor: Color,
     labelColor: Color,
-    snapAccent: Color
+    axisLabelStyle: TextStyle,
+    snapAccent: Color,
+    fallbackCurveColor: Color,
+    traceDotColor: Color
 ) {
     val vp = state.viewport
     drawCartesianGrid(
@@ -749,13 +764,14 @@ private fun DrawScope.draw2dScene(
         gridMinor = gridMinor,
         axisColor = axisColor,
         labelColor = labelColor,
+        axisLabelStyle = axisLabelStyle,
         polarRings = state.mode == GraphMode.POLAR
     )
 
     val eval = state.eval2dResult ?: return
 
     for (curve in eval.curves) {
-        val color = colorById[curve.id] ?: Color(0xFF10B981)
+        val color = colorById[curve.id] ?: fallbackCurveColor
 
         // Integral shaded polygon
         val poly = curve.integralPoly
@@ -839,7 +855,7 @@ private fun DrawScope.draw2dScene(
             strokeWidth = 1.5f,
             pathEffect = crosshairDash
         )
-        val dotColor = if (trace.snapped != null) snapAccent else Color(0xFFFFA451)
+        val dotColor = if (trace.snapped != null) snapAccent else traceDotColor
         drawCircle(color = dotColor.copy(alpha = 0.28f), radius = 14.dp.toPx(), center = tp)
         drawCircle(color = dotColor, radius = 6.dp.toPx(), center = tp)
         drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = tp)
@@ -1082,6 +1098,7 @@ private fun DrawScope.draw3dScene(
     textMeasurer: TextMeasurer,
     axisColor: Color,
     labelColor: Color,
+    axisLabelStyle: TextStyle,
     lowColor: Color,
     midColor: Color,
     highColor: Color,
@@ -1111,7 +1128,7 @@ private fun DrawScope.draw3dScene(
     val xEnd = projectAxis(1.2f, 0f, 0f)
     val yEnd = projectAxis(0f, 1.2f, 0f)
     val zEnd = projectAxis(0f, 0f, 1.2f)
-    val labelStyle = TextStyle(color = labelColor, fontSize = 11.sp)
+    val labelStyle = axisLabelStyle.copy(color = labelColor)
 
     drawLine(axisColor.copy(alpha = 0.55f), origin, xEnd, 2f)
     drawLine(axisColor.copy(alpha = 0.55f), origin, yEnd, 2f)
@@ -1174,6 +1191,7 @@ private fun DrawScope.drawBodeScene(
     gridColor: Color,
     axisColor: Color,
     labelColor: Color,
+    axisLabelStyle: TextStyle,
     magColor: Color,
     phaseColor: Color
 ) {
@@ -1190,7 +1208,7 @@ private fun DrawScope.drawBodeScene(
     val phTop = padT + magH + gap
     val phH = totalH * 0.5f
 
-    val labelStyle = TextStyle(color = labelColor, fontSize = 10.sp)
+    val labelStyle = axisLabelStyle.copy(color = labelColor)
 
     // Log frequency bounds 10^-2 to 10^3
     val freqs = bode?.freq.orEmpty()
@@ -1317,6 +1335,7 @@ private fun DrawScope.drawNyquistScene(
     gridColor: Color,
     axisColor: Color,
     labelColor: Color,
+    axisLabelStyle: TextStyle,
     curveColor: Color,
     criticalColor: Color
 ) {
@@ -1334,7 +1353,8 @@ private fun DrawScope.drawNyquistScene(
         gridMajor = gridColor,
         gridMinor = gridColor.copy(alpha = 0.35f),
         axisColor = axisColor,
-        labelColor = labelColor
+        labelColor = labelColor,
+        axisLabelStyle = axisLabelStyle
     )
 
     // (-1, 0) Nyquist critical point
@@ -1343,7 +1363,7 @@ private fun DrawScope.drawNyquistScene(
     drawLine(criticalColor, Offset(crit.x - d, crit.y - d), Offset(crit.x + d, crit.y + d), strokeWidth = 2.5f)
     drawLine(criticalColor, Offset(crit.x - d, crit.y + d), Offset(crit.x + d, crit.y - d), strokeWidth = 2.5f)
     drawText(
-        textMeasurer.measure("(-1,0)", TextStyle(color = criticalColor, fontSize = 10.sp)),
+        textMeasurer.measure("(-1,0)", axisLabelStyle.copy(color = criticalColor)),
         topLeft = Offset(crit.x + 6f, crit.y + 4f)
     )
 
@@ -1374,6 +1394,7 @@ private fun DrawScope.drawPhaseScene(
     gridMinor: Color,
     axisColor: Color,
     labelColor: Color,
+    axisLabelStyle: TextStyle,
     vectorColor: Color,
     trajColor: Color
 ) {
@@ -1386,7 +1407,8 @@ private fun DrawScope.drawPhaseScene(
         gridMajor = gridMajor,
         gridMinor = gridMinor,
         axisColor = axisColor,
-        labelColor = labelColor
+        labelColor = labelColor,
+        axisLabelStyle = axisLabelStyle
     )
     if (phase == null) return
 

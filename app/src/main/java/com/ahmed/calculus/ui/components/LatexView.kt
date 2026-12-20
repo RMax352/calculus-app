@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -353,16 +354,18 @@ fun MixedLatexText(
     modifier: Modifier = Modifier,
     color: Color = LocalContentColor.current,
     textSizeSp: Float = 14f,
-    mathSizeSp: Float = 15f
+    mathSizeSp: Float = 15f,
+    textStyle: TextStyle? = null
 ) {
     if (text.isBlank()) return
+    val resolvedStyle = textStyle ?: LocalTextStyle.current.copy(fontSize = textSizeSp.sp)
     val parts = remember(text) { splitInlineLatex(text) }
     if (parts.size == 1 && !parts[0].second) {
         Text(
             text = parts[0].first,
             modifier = modifier,
             color = color,
-            style = LocalTextStyle.current.copy(fontSize = textSizeSp.sp)
+            style = resolvedStyle
         )
         return
     }
@@ -385,7 +388,7 @@ fun MixedLatexText(
                 Text(
                     text = content.trim(),
                     color = color,
-                    style = LocalTextStyle.current.copy(fontSize = textSizeSp.sp)
+                    style = resolvedStyle
                 )
             }
         }

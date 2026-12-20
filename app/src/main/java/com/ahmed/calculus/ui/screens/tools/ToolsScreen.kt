@@ -97,6 +97,7 @@ import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
 import com.ahmed.calculus.ui.components.StepsBottomSheet
+import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -712,17 +713,18 @@ private fun ToolHubCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val tokens = LocalCalculusDesignTokens.current
     Surface(
         onClick = onClick,
         modifier = modifier.height(126.dp),
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        shape = RoundedCornerShape(tokens.toolCardCornerRadius),
+        color = tokens.toolCardContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
     ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(14.dp),
+                .padding(tokens.toolCardPadding),
             verticalArrangement = Arrangement.SpaceBetween
         ) {
             Surface(
@@ -2623,7 +2625,7 @@ private fun RichToolResultCard(
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,
                         contentDescription = verif,
-                        tint = MaterialTheme.colorScheme.tertiary,
+                        tint = LocalCalculusDesignTokens.current.verificationAccent,
                         modifier = Modifier.size(18.dp)
                     )
                 }
@@ -2825,7 +2827,7 @@ private fun ToolMathKeypadDock(
                     .horizontalScroll(rememberScrollState())
             ) {
                 LatexView(
-                    tex = state.activeEditorLatex.ifBlank { "\\fgcolor{#FFA451}{\\vert}" },
+                    tex = state.activeEditorLatex.ifBlank { LocalCalculusDesignTokens.current.latexCursorTex },
                     textSizeSp = 18f,
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -2981,6 +2983,7 @@ private fun InlineNumericPad(
     onDigit: (String) -> Unit,
     onAction: () -> Unit
 ) {
+    val tokens = LocalCalculusDesignTokens.current
     val decKey = decimalSeparator.char.toString()
     val rows = listOf(
         listOf("7", "8", "9", "DEL"),
@@ -3001,10 +3004,10 @@ private fun InlineNumericPad(
                         onClick = { if (isAction) onAction() else onDigit(key) },
                         modifier = Modifier
                             .weight(weight)
-                            .height(44.dp),
+                            .height(tokens.minKeyHeight),
                         shape = RoundedCornerShape(12.dp),
                         color = if (isAction) {
-                            MaterialTheme.colorScheme.primary
+                            tokens.evaluateActionContainer
                         } else {
                             MaterialTheme.colorScheme.surfaceContainerHigh
                         }
@@ -3021,7 +3024,7 @@ private fun InlineNumericPad(
                                     text = if (isAction) actionLabel else key,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = if (isAction) {
-                                        MaterialTheme.colorScheme.onPrimary
+                                        tokens.onEvaluateActionContainer
                                     } else {
                                         MaterialTheme.colorScheme.onSurface
                                     }

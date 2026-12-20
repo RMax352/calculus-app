@@ -96,6 +96,7 @@ import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
+import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -532,8 +533,9 @@ fun GraphScreen(
                                         .padding(horizontal = 10.dp, vertical = 6.dp)
                                         .horizontalScroll(rememberScrollState())
                                 ) {
+                                    val tokens = LocalCalculusDesignTokens.current
                                     LatexView(
-                                        tex = state.editorLatex.ifBlank { "\\fgcolor{#FFA451}{\\vert}" },
+                                        tex = state.editorLatex.ifBlank { tokens.latexCursorTex },
                                         textSizeSp = 18f,
                                         color = MaterialTheme.colorScheme.onSurface
                                     )

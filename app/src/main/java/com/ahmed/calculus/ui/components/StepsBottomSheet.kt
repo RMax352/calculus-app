@@ -76,6 +76,7 @@ import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.core.sympy.SympyStep
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
+import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -112,10 +113,11 @@ fun StepsBottomSheet(
         }
     }
 
+    val tokens = LocalCalculusDesignTokens.current
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerLow,
+        containerColor = tokens.sheetContainer,
         contentColor = MaterialTheme.colorScheme.onSurface
     ) {
         Column(
@@ -290,7 +292,7 @@ fun StepsBottomSheet(
                                     Icon(
                                         imageVector = Icons.Rounded.CheckCircle,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = tokens.verificationAccent,
                                         modifier = Modifier.size(18.dp)
                                     )
                                     MixedLatexText(
@@ -534,14 +536,15 @@ private fun DidacticStepCard(
         rawList.filter { it.isNotBlank() }
     }
 
+    val tokens = LocalCalculusDesignTokens.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        border = BorderStroke(1.dp, LocalCalculusColors.current.subtleBorder)
+        shape = RoundedCornerShape(tokens.didacticCardCornerRadius),
+        color = tokens.didacticCardContainer,
+        border = BorderStroke(1.dp, tokens.subtleBorder)
     ) {
         Column(
-            modifier = Modifier.padding(14.dp),
+            modifier = Modifier.padding(tokens.didacticCardPadding),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             // Number badge + semantic step.rule
@@ -568,8 +571,7 @@ private fun DidacticStepCard(
                 }
                 Text(
                     text = ruleTitle,
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.titleMedium,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.weight(1f)
                 )
@@ -580,8 +582,8 @@ private fun DidacticStepCard(
                 MixedLatexText(
                     text = layman,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textSizeSp = 14f,
-                    mathSizeSp = 15f
+                    textStyle = MaterialTheme.typography.bodyLarge,
+                    mathSizeSp = 16f
                 )
             }
 
