@@ -309,7 +309,9 @@ fun CalculatorScreen(
                             tex = uiState.exprLatex,
                             textSizeSp = 28f * settings.fontScale,
                             color = MaterialTheme.colorScheme.onSurface,
-                            displayMode = true
+                            displayMode = true,
+                            keepPreviousWhileLoading = true,
+                            cacheable = false
                         )
                     }
 
