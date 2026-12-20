@@ -284,4 +284,195 @@ class ExprBufferTest {
         assertTrue(secondOrder.toLatex(showCursor = false).contains("y''"))
         assertNull(secondOrder.toRustExpr())
     }
+
+    @Test
+    fun backspaceUnwrapPreservesNestedSlotsForFuncPowFracAndCommand() {
+        // 1. Unwrap Func("sin", [Frac(x, 2)]) at start of arg -> promoted Frac slots stay registered
+        val funcBuf = ExprBuffer()
+        funcBuf.insertFunction("sin")
+        funcBuf.insertFraction()
+        funcBuf.insertVar("x")
+        funcBuf.moveDown()
+        funcBuf.insertDigit('2')
+        // Navigate to index 0 of sin's arg slot:
+        // end of den -> start of den -> end of num -> start of num -> start of arg
+        assertTrue(funcBuf.moveLeft()) // before '2'
+        assertTrue(funcBuf.moveLeft()) // after 'x'
+        assertTrue(funcBuf.moveLeft()) // before 'x'
+        assertTrue(funcBuf.moveLeft()) // index 0 of sin.arg (before Frac)
+        assertTrue(funcBuf.backspace()) // unwrap sin, promoting Frac(x, 2)
+        assertEquals("((x)/(2))", funcBuf.toRustExpr())
+        // Enter promoted Frac's numerator and edit it; must NOT fall back to root
+        assertTrue(funcBuf.moveRight())
+        funcBuf.insertDigit('3')
+        assertEquals("((3x)/(2))", funcBuf.toRustExpr())
+        assertEquals("\\frac{3x}{2}", funcBuf.toLatex(showCursor = false))
+
+        // 2. Unwrap Pow(base=[Frac(x, 2)], exp=[]) from inside empty exp -> promoted Frac stays editable
+        val powInsideBuf = ExprBuffer()
+        powInsideBuf.insertFraction()
+        powInsideBuf.insertVar("x")
+        powInsideBuf.moveDown()
+        powInsideBuf.insertDigit('2')
+        assertTrue(powInsideBuf.moveRight()) // exit Frac to root after Frac
+        powInsideBuf.insertPower() // absorbs Frac into base, cursor in empty exp
+        assertTrue(powInsideBuf.backspace()) // unwrap Pow from inside empty exp
+        assertEquals("((x)/(2))", powInsideBuf.toRustExpr())
+        // Cursor is right after promoted Frac; moveLeft enters den at end
+        assertTrue(powInsideBuf.moveLeft())
+        powInsideBuf.insertDigit('5')
+        assertEquals("((x)/(25))", powInsideBuf.toRustExpr())
+
+        // 3. Unwrap Pow(base=[Frac(x, 2)], exp=[]) from outside after Pow -> promoted Frac stays editable
+        val powOutsideBuf = ExprBuffer()
+        powOutsideBuf.insertFraction()
+        powOutsideBuf.insertVar("x")
+        powOutsideBuf.moveDown()
+        powOutsideBuf.insertDigit('2')
+        assertTrue(powOutsideBuf.moveRight()) // exit Frac
+        powOutsideBuf.insertPower() // cursor in empty exp
+        assertTrue(powOutsideBuf.moveRight()) // exit Pow to root after Pow
+        assertTrue(powOutsideBuf.backspace()) // unwrap Pow from outside
+        assertEquals("((x)/(2))", powOutsideBuf.toRustExpr())
+        assertTrue(powOutsideBuf.moveLeft()) // enter promoted Frac's den
+        powOutsideBuf.insertDigit('9')
+        assertEquals("((x)/(29))", powOutsideBuf.toRustExpr())
+
+        // 4. Unwrap Frac(num=[], den=[Func("sin", [x])]) at index 0 of empty num -> promoted Func stays editable
+        val fracBuf = ExprBuffer()
+        fracBuf.insertFraction()
+        assertTrue(fracBuf.moveDown()) // into den
+        fracBuf.insertFunction("sin")
+        fracBuf.insertVar("x")
+        assertTrue(fracBuf.moveUp()) // move to empty num at index 0
+        assertTrue(fracBuf.backspace()) // unwrap Frac, promoting sin(x)
+        assertEquals("sin(x)", fracBuf.toRustExpr())
+        assertTrue(fracBuf.moveRight()) // enter promoted sin's arg
+        fracBuf.insertDigit('2')
+        assertEquals("sin(2x)", fracBuf.toRustExpr())
+
+        // 5. Unwrap Command("factor", [Pow(x, 2) - 9]) at index 0 of body -> promoted Pow stays editable
+        val cmdBuf = ExprBuffer()
+        cmdBuf.setExpression("factor x^2-9")
+        while (cmdBuf.moveLeft()) {
+            if (cmdBuf.cursor.slotId != cmdBuf.root.id && cmdBuf.cursor.index == 0 &&
+                cmdBuf.root.nodes.firstOrNull() is MathNode.Command &&
+                cmdBuf.cursor.slotId == (cmdBuf.root.nodes[0] as MathNode.Command).body.id
+            ) {
+                break
+            }
+        }
+        assertTrue(cmdBuf.backspace()) // unwrap Command("factor")
+        assertEquals("x^2-9", cmdBuf.toRustExpr())
+        assertTrue(cmdBuf.moveRight()) // enter promoted Pow.base
+        cmdBuf.insertDigit('4')
+        assertEquals("4x^2-9", cmdBuf.toRustExpr())
+        assertEquals("{4x}^{2}-9", cmdBuf.toLatex(showCursor = false))
+    }
+
+    @Test
+    fun setExpressionRoundTripsBuiltInCommandsAndMatrixBrackets() {
+        val buf = ExprBuffer()
+
+        buf.setExpression("factor x^2-9")
+        assertEquals("factor x^2-9", buf.toSympyCmd())
+        assertNull(buf.toRustExpr())
+        assertEquals("\\operatorname{factor}\\,{x}^{2}-9", buf.toLatex(showCursor = false))
+
+        buf.setExpression("expand (x+1)^4")
+        assertEquals("expand ((x+1))^4", buf.toSympyCmd())
+        assertNull(buf.toRustExpr())
+        assertTrue(buf.toLatex(showCursor = false).startsWith("\\operatorname{expand}\\,"))
+
+        buf.setExpression("laplace e^(3*t)")
+        assertEquals("laplace e^(3*t)", buf.toSympyCmd())
+        assertNull(buf.toRustExpr())
+        assertEquals("\\operatorname{laplace}\\,{e}^{3\\times t}", buf.toLatex(showCursor = false))
+
+        buf.setExpression("laplace sin(2*t)")
+        assertEquals("laplace sin(2*t)", buf.toSympyCmd())
+        assertNull(buf.toRustExpr())
+        assertEquals("\\operatorname{laplace}\\,\\sin\\left(2\\times t\\right)", buf.toLatex(showCursor = false))
+
+        buf.setExpression("det [[2,1],[3,4]]")
+        assertEquals("det [[2,1],[3,4]]", buf.toSympyCmd())
+        assertNull(buf.toRustExpr())
+        assertEquals("\\operatorname{det}\\,[[2, 1], [3, 4]]", buf.toLatex(showCursor = false))
+
+        buf.setExpression("[[2,1],[1,2]]")
+        assertEquals("[[2,1],[1,2]]", buf.toSympyCmd())
+        assertNull(buf.toRustExpr())
+        assertEquals("[[2, 1], [1, 2]]", buf.toLatex(showCursor = false))
+
+        // Additional symbolic command prefixes
+        buf.setExpression("ilaplace 1/(s-1)")
+        assertEquals("ilaplace 1/(s-1)", buf.toSympyCmd())
+        assertNull(buf.toRustExpr())
+
+        buf.setExpression("inv [[1,2],[3,4]]")
+        assertEquals("inv [[1,2],[3,4]]", buf.toSympyCmd())
+        assertNull(buf.toRustExpr())
+
+        buf.setExpression("simplify (x^2-1)/(x-1)")
+        assertEquals("simplify (x^2-1)/(x-1)", buf.toSympyCmd())
+        assertNull(buf.toRustExpr())
+
+        buf.setExpression("solve x^2-4=0")
+        assertEquals("solve x^2-4=0", buf.toSympyCmd())
+        assertNull(buf.toRustExpr())
+    }
+
+    @Test
+    fun negatedParenthesizedAndFunctionExponentsParseIntoSinglePow() {
+        val buf = ExprBuffer()
+
+        buf.setExpression("e^-(x+1)")
+        assertEquals(1, buf.root.nodes.size)
+        assertTrue(buf.root.nodes[0] is MathNode.Pow)
+        assertEquals("{e}^{-(x+1)}", buf.toLatex(showCursor = false))
+        assertEquals("e^(-(x+1))", buf.toRustExpr())
+        assertEquals("e^(-(x+1))", buf.toSympyCmd())
+
+        buf.setExpression("e^-(x+1)+2")
+        assertEquals("e^(-(x+1))+2", buf.toRustExpr())
+        assertEquals("e^(-(x+1))+2", buf.toSympyCmd())
+        assertEquals("{e}^{-(x+1)}+2", buf.toLatex(showCursor = false))
+
+        buf.setExpression("e^-sin(x)")
+        assertEquals(1, buf.root.nodes.size)
+        assertTrue(buf.root.nodes[0] is MathNode.Pow)
+        assertEquals("{e}^{-\\sin\\left(x\\right)}", buf.toLatex(showCursor = false))
+        assertEquals("e^(-sin(x))", buf.toRustExpr())
+        assertEquals("e^(-sin(x))", buf.toSympyCmd())
+
+        // Unclosed paren after ^-( must consume to end without throwing
+        buf.setExpression("e^-(x+1")
+        assertEquals(1, buf.root.nodes.size)
+        assertTrue(buf.root.nodes[0] is MathNode.Pow)
+        assertEquals("e^(-(x+1)", buf.toSympyCmd())
+    }
+
+    @Test
+    fun extractPrecedingOperandRejectsCommandAndUnmatchedBrackets() {
+        val cmdBuf = ExprBuffer()
+        cmdBuf.setExpression("factor x^2-9")
+        cmdBuf.insertPower()
+        // Command must not be absorbed into Pow.base; root has [Command, Pow]
+        assertEquals(2, cmdBuf.root.nodes.size)
+        assertTrue(cmdBuf.root.nodes[0] is MathNode.Command)
+        val cmdPow = cmdBuf.root.nodes[1] as MathNode.Pow
+        assertTrue(cmdPow.base.isEmpty())
+
+        val openBracketBuf = ExprBuffer()
+        openBracketBuf.setExpression("[")
+        openBracketBuf.insertPower()
+        assertEquals(2, openBracketBuf.root.nodes.size)
+        assertTrue((openBracketBuf.root.nodes[1] as MathNode.Pow).base.isEmpty())
+
+        val unmatchedCloseBuf = ExprBuffer()
+        unmatchedCloseBuf.setExpression("1]")
+        unmatchedCloseBuf.insertPower()
+        assertEquals(3, unmatchedCloseBuf.root.nodes.size)
+        assertTrue((unmatchedCloseBuf.root.nodes[2] as MathNode.Pow).base.isEmpty())
+    }
 }

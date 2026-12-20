@@ -245,6 +245,23 @@ class ExprBuffer {
                 slot.nodes.subList(start, idx).clear()
                 start to slice
             }
+            is MathNode.Bracket -> {
+                if (prev.open) return null
+                var depth = 1
+                var start = idx - 2
+                while (start >= 0 && depth > 0) {
+                    val n = slot.nodes[start]
+                    if (n is MathNode.Bracket) {
+                        depth += if (n.open) -1 else 1
+                    }
+                    if (depth == 0) break
+                    start--
+                }
+                if (depth != 0 || start < 0) return null
+                val slice = slot.nodes.subList(start, idx).toList()
+                slot.nodes.subList(start, idx).clear()
+                start to slice
+            }
             is MathNode.Var,
             is MathNode.Const,
             is MathNode.Func,
@@ -255,6 +272,7 @@ class ExprBuffer {
             }
             is MathNode.Op,
             is MathNode.Pow,
+            is MathNode.Command,
             is MathNode.Deriv,
             is MathNode.Integral,
             is MathNode.Limit,
@@ -407,9 +425,7 @@ class ExprBuffer {
                 return true
             }
             if (prev is MathNode.Pow && prev.exp.isEmpty()) {
-                val baseNodes = prev.base.nodes.toList()
-                removeNodeAndSlots(slot, idx - 1)
-                slot.nodes.addAll(idx - 1, baseNodes)
+                val baseNodes = unwrapNodePromotingSlots(slot, idx - 1, listOf(prev.base))
                 cursor = Cursor(slot.id, idx - 1 + baseNodes.size)
                 return true
             }
@@ -425,9 +441,7 @@ class ExprBuffer {
         val siblings = pNode.childSlots()
         if (parent.childSlotIndex > 0) {
             if (pNode is MathNode.Pow && slot.id == pNode.exp.id && slot.isEmpty()) {
-                val baseNodes = pNode.base.nodes.toList()
-                removeNodeAndSlots(parent.parentSlot, parent.nodeIndex)
-                parent.parentSlot.nodes.addAll(parent.nodeIndex, baseNodes)
+                val baseNodes = unwrapNodePromotingSlots(parent.parentSlot, parent.nodeIndex, listOf(pNode.base))
                 cursor = Cursor(parent.parentSlot.id, parent.nodeIndex + baseNodes.size)
                 return true
             }
@@ -439,17 +453,13 @@ class ExprBuffer {
         // idx == 0 in the FIRST child slot of pNode: unwrap or delete pNode atomically.
         val otherSlots = siblings.drop(1)
         if (otherSlots.all { it.isEmpty() }) {
-            val unwrapped = slot.nodes.toList()
-            removeNodeAndSlots(parent.parentSlot, parent.nodeIndex)
-            parent.parentSlot.nodes.addAll(parent.nodeIndex, unwrapped)
+            unwrapNodePromotingSlots(parent.parentSlot, parent.nodeIndex, listOf(slot))
             cursor = Cursor(parent.parentSlot.id, parent.nodeIndex)
             return true
         }
         // Other slots are non-empty: if first slot is empty (e.g., empty numerator with non-empty den), unwrap other slots cleanly.
         if (slot.isEmpty()) {
-            val unwrapped = otherSlots.flatMap { it.nodes }
-            removeNodeAndSlots(parent.parentSlot, parent.nodeIndex)
-            parent.parentSlot.nodes.addAll(parent.nodeIndex, unwrapped)
+            unwrapNodePromotingSlots(parent.parentSlot, parent.nodeIndex, otherSlots)
             cursor = Cursor(parent.parentSlot.id, parent.nodeIndex)
             return true
         }
@@ -457,15 +467,36 @@ class ExprBuffer {
         return true
     }
 
+    private fun unwrapNodePromotingSlots(
+        parentSlot: Slot,
+        nodeIndex: Int,
+        promotedSlots: List<Slot>
+    ): List<MathNode> {
+        val removed = parentSlot.nodes.removeAt(nodeIndex)
+        val promotedIds = promotedSlots.mapTo(HashSet()) { it.id }
+        val promotedNodes = promotedSlots.flatMap { it.nodes }
+
+        for (child in removed.childSlots()) {
+            if (child.id !in promotedIds) {
+                child.nodes.forEach(::unregisterNodeSlots)
+            }
+            slotRegistry.remove(child.id)
+        }
+
+        parentSlot.nodes.addAll(nodeIndex, promotedNodes)
+        return promotedNodes
+    }
+
     private fun removeNodeAndSlots(parentSlot: Slot, index: Int) {
         val removed = parentSlot.nodes.removeAt(index)
-        fun unregister(node: MathNode) {
-            for (child in node.childSlots()) {
-                child.nodes.forEach(::unregister)
-                slotRegistry.remove(child.id)
-            }
+        unregisterNodeSlots(removed)
+    }
+
+    private fun unregisterNodeSlots(node: MathNode) {
+        for (child in node.childSlots()) {
+            child.nodes.forEach(::unregisterNodeSlots)
+            slotRegistry.remove(child.id)
         }
-        unregister(removed)
     }
 
     // -------------------------------------------------------------------------
@@ -534,6 +565,18 @@ class ExprBuffer {
                 cursor = Cursor(root.id, root.nodes.size)
                 return
             }
+
+        Regex(
+            """^\s*(factor|expand|ilaplace|laplace|det|inv|simplify|solve)\s+(.+)\s*$""",
+            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
+        ).matchEntire(trimmed)?.let { m ->
+            val cmdName = m.groupValues[1].lowercase()
+            val bodySlot = newSlot()
+            parseIntoSlot(m.groupValues[2].trim(), bodySlot)
+            root.nodes.add(MathNode.Command(cmdName, bodySlot))
+            cursor = Cursor(root.id, root.nodes.size)
+            return
+        }
 
         parseIntoSlot(trimmed, root)
         cursor = Cursor(root.id, root.nodes.size)
@@ -607,6 +650,14 @@ class ExprBuffer {
                 }
                 ch == ')' -> {
                     target.nodes.add(MathNode.Paren(false))
+                    i++
+                }
+                ch == '[' -> {
+                    target.nodes.add(MathNode.Bracket(true))
+                    i++
+                }
+                ch == ']' -> {
+                    target.nodes.add(MathNode.Bracket(false))
                     i++
                 }
                 ch == 'π' -> {
@@ -695,13 +746,17 @@ class ExprBuffer {
         if (s[i] == '-' && i + 1 < s.length) {
             var j = i + 1
             while (j < s.length && (s[j].isLetterOrDigit() || s[j] == '.')) j++
+            if (j < s.length && s[j] == '(') {
+                val end = findMatchingParen(s, j)
+                j = if (end > j) end + 1 else s.length
+            }
             return s.substring(i, j) to j
         }
         var j = i
         while (j < s.length && (s[j].isLetterOrDigit() || s[j] == '.')) j++
         if (j < s.length && s[j] == '(') {
             val end = findMatchingParen(s, j)
-            if (end > j) j = end + 1
+            j = if (end > j) end + 1 else s.length
         }
         return s.substring(i, j) to j
     }
@@ -770,6 +825,11 @@ class ExprBuffer {
         is MathNode.Const -> node.symbol.latex
         is MathNode.Op -> node.kind.latex
         is MathNode.Paren -> if (node.open) "(" else ")"
+        is MathNode.Bracket -> if (node.open) "[" else "]"
+        is MathNode.Command -> {
+            val bodyTex = slotToLatex(node.body, showCursor, cursorTex, isRoot = false)
+            "\\operatorname{${node.name}}\\,$bodyTex"
+        }
         is MathNode.Func -> {
             val inner = slotToLatex(node.arg, showCursor, cursorTex, isRoot = false)
             when (node.name) {
@@ -886,6 +946,8 @@ class ExprBuffer {
                 "(${wrapIfCompound(rad)}^(1/${wrapIfCompound(idx)}))"
             }
         }
+        is MathNode.Bracket,
+        is MathNode.Command,
         is MathNode.Deriv,
         is MathNode.Integral,
         is MathNode.Limit,
@@ -939,6 +1001,8 @@ class ExprBuffer {
         is MathNode.Const -> node.symbol.sympyText
         is MathNode.Op -> node.kind.sympyText
         is MathNode.Paren -> if (node.open) "(" else ")"
+        is MathNode.Bracket -> if (node.open) "[" else "]"
+        is MathNode.Command -> "${node.name} ${slotToSympy(node.body)}"
         is MathNode.Func -> "${node.name}(${slotToSympy(node.arg)})"
         is MathNode.Frac -> "((${slotToSympy(node.num)})/(${slotToSympy(node.den)}))"
         is MathNode.Pow -> {
