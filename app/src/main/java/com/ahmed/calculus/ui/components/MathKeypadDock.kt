@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.AppSettings
+import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 
 data class QuickKeypadToken(
     val label: String,
@@ -71,7 +72,7 @@ fun MathKeypadDock(
                     .horizontalScroll(rememberScrollState())
             ) {
                 LatexView(
-                    tex = editorLatex.ifBlank { "\\fgcolor{#FFA451}{\\vert}" },
+                    tex = editorLatex.ifBlank { LocalCalculusDesignTokens.current.latexCursorTex },
                     textSizeSp = 18f,
                     color = MaterialTheme.colorScheme.onSurface
                 )

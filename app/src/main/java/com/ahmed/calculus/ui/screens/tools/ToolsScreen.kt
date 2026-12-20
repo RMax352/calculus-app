@@ -2900,9 +2900,10 @@ private fun ClickableLatexField(
     fieldLabel: String = ""
 ) {
     val isPortuguese = LocalIsPortuguese.current
-    val (tex, spokenExpr) = remember(rawExpr, isActive, activeEditorLatex, isPortuguese) {
+    val tokens = LocalCalculusDesignTokens.current
+    val (tex, spokenExpr) = remember(rawExpr, isActive, activeEditorLatex, isPortuguese, tokens.latexCursorTex) {
         if (isActive) {
-            val active = activeEditorLatex.ifBlank { "\\fgcolor{#FFA451}{\\vert}" }
+            val active = activeEditorLatex.ifBlank { tokens.latexCursorTex }
             active to MathSpeechFormatter.fromLatex(activeEditorLatex.ifBlank { "\\square" }, isPortuguese)
         } else if (rawExpr.isBlank()) {
             "\\square" to MathSpeechFormatter.fromLatex("\\square", isPortuguese)
