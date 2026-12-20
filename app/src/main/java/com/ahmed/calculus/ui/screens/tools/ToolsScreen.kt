@@ -506,7 +506,6 @@ fun ToolsScreen(
                                 result = cleanRes,
                                 strings = strings,
                                 isPt = isPt,
-                                exportingPdf = exportingPdf,
                                 plotCandidate = plotExpr,
                                 calcCandidate = calcExpr,
                                 isExportingPdf = exportingPdf,
@@ -2174,7 +2173,7 @@ private fun OdeTransformSection(
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.OdeExpr,
                 activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditExpr,
-                fieldLabel = ops.firstOrNull { it.first == state.odeOp }?.second
+                fieldLabel = ops.firstOrNull { it.first == state.odeOp }?.second.orEmpty()
             )
 
             Button(
