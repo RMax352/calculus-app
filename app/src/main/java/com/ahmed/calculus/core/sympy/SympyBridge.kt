@@ -2,6 +2,7 @@ package com.ahmed.calculus.core.sympy
 
 import android.content.Context
 import com.ahmed.calculus.core.i18n.Translator
+import com.chaquo.python.Kwarg
 import com.chaquo.python.PyObject
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
@@ -60,7 +61,9 @@ class ChaquopySympyGateway : SympyPythonGateway {
         c: String,
         d: String,
         timeoutSeconds: Int
-    ): String = module().callAttr("run_limited", kind, a, b, c, d, timeoutSeconds).toString()
+    ): String = module().callAttr(
+        "run_limited", kind, a, b, c, d, timeoutSeconds, Kwarg("include_curves", false)
+    ).toString()
 
     override fun runSettings(payloadJson: String) {
         module().callAttr("run", "settings", payloadJson, "", "", "")
@@ -93,7 +96,9 @@ private class PyObjectSympyApiExecutor(
         c: String,
         d: String,
         timeoutSeconds: Int
-    ): String = moduleProvider().callAttr("run_limited", kind, a, b, c, d, timeoutSeconds).toString()
+    ): String = moduleProvider().callAttr(
+        "run_limited", kind, a, b, c, d, timeoutSeconds, Kwarg("include_curves", false)
+    ).toString()
 
     override fun callCancelAll() {
         moduleProvider().callAttr("cancel_all")
