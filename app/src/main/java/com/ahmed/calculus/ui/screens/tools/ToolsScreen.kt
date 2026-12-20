@@ -91,6 +91,7 @@ import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.AppSettings
+import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.components.LatexView
@@ -423,6 +424,7 @@ fun ToolsScreen(
                             state = state,
                             strings = strings,
                             isPt = isPt,
+                            decimalSeparator = settings.decimalSeparator,
                             onDigit = vm::appendStatsDigit,
                             onCommitValue = vm::commitStatsEntry,
                             onRemoveValue = vm::removeStatsValue,
@@ -434,6 +436,7 @@ fun ToolsScreen(
                             state = state,
                             strings = strings,
                             isPt = isPt,
+                            decimalSeparator = settings.decimalSeparator,
                             onSelectCategory = vm::selectUnitCategory,
                             onSelectFrom = vm::setUnitFrom,
                             onSelectTo = vm::setUnitTo,
@@ -446,8 +449,8 @@ fun ToolsScreen(
                             state = state,
                             strings = strings,
                             isPt = isPt,
-                            translator = translator,
                             lang = lang,
+                            translator = translator,
                             onSelectTopic = vm::selectPracticeTopic,
                             onSelectLevel = vm::selectPracticeLevel,
                             onNewProblem = { vm.generatePracticeProblem(sympyBridge, lang) },
@@ -475,7 +478,9 @@ fun ToolsScreen(
 
                     if (toolId != ToolId.PRACTICE) {
                         state.result?.let { res ->
-                            val cleanRes = translator?.translateSympyResult(res, lang) ?: res
+                            val cleanRes = remember(res, state.resultLang, lang, translator) {
+                                resolveLocalizedSympyResult(res, state.resultLang, lang, translator)
+                            }
                             val plotExpr = resolvePlotCandidate(toolId, state, cleanRes)
                             val calcExpr = resolveCalcCandidate(toolId, state, cleanRes)
                             RichToolResultCard(
@@ -485,12 +490,12 @@ fun ToolsScreen(
                                 plotCandidate = plotExpr,
                                 calcCandidate = calcExpr,
                                 onOpenSteps = {
-                                    stepsSheetResult = cleanRes
+                                    stepsSheetResult = res
                                     stepsSheetPlotExpr = plotExpr
                                 },
                                 onExportPdf = {
                                     scope.launch {
-                                        SolutionExporter.shareSolutionPdf(context, cleanRes, isPt)
+                                        SolutionExporter.shareSolutionPdf(context, res, isPt)
                                     }
                                 },
                                 onPlotInGraph = onPlotInGraph,
@@ -526,6 +531,7 @@ fun ToolsScreen(
         StepsBottomSheet(
             result = sheetRes,
             strings = strings,
+            settings = settings,
             graphableExpr = stepsSheetPlotExpr,
             onDismiss = { stepsSheetResult = null },
             onPlotInGraph = onPlotInGraph
@@ -2123,6 +2129,7 @@ private fun StatsSection(
     state: ToolsUiState,
     strings: UiStrings,
     isPt: Boolean,
+    decimalSeparator: DecimalSeparator,
     onDigit: (String) -> Unit,
     onCommitValue: () -> Unit,
     onRemoveValue: (Int) -> Unit,
@@ -2167,7 +2174,7 @@ private fun StatsSection(
                         InputChip(
                             selected = false,
                             onClick = { onRemoveValue(idx) },
-                            label = { Text(v) },
+                            label = { Text(v.replace('.', decimalSeparator.char)) },
                             trailingIcon = {
                                 if (state.statsValues.size > 1) {
                                     Icon(Icons.Rounded.Close, contentDescription = null, modifier = Modifier.size(14.dp))
@@ -2190,7 +2197,9 @@ private fun StatsSection(
                     modifier = Modifier.weight(1f)
                 ) {
                     Text(
-                        text = state.statsEntryBuffer.ifBlank { if (isPt) "Digite um valor..." else "Enter value..." },
+                        text = state.statsEntryBuffer
+                            .replace('.', decimalSeparator.char)
+                            .ifBlank { if (isPt) "Digite um valor..." else "Enter value..." },
                         style = MaterialTheme.typography.titleMedium,
                         color = if (state.statsEntryBuffer.isBlank()) {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -2212,6 +2221,7 @@ private fun StatsSection(
 
             InlineNumericPad(
                 actionLabel = strings.compute,
+                decimalSeparator = decimalSeparator,
                 onDigit = onDigit,
                 onAction = onCompute
             )
@@ -2229,6 +2239,7 @@ private fun UnitsSection(
     state: ToolsUiState,
     strings: UiStrings,
     isPt: Boolean,
+    decimalSeparator: DecimalSeparator,
     onSelectCategory: (UnitCategory) -> Unit,
     onSelectFrom: (String) -> Unit,
     onSelectTo: (String) -> Unit,
@@ -2289,7 +2300,7 @@ private fun UnitsSection(
                         )
                     } else {
                         Text(
-                            text = state.unitValue.ifBlank { "0" },
+                            text = state.unitValue.ifBlank { "0" }.replace('.', decimalSeparator.char),
                             style = MaterialTheme.typography.headlineSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -2335,6 +2346,7 @@ private fun UnitsSection(
 
             InlineNumericPad(
                 actionLabel = strings.compute,
+                decimalSeparator = decimalSeparator,
                 onDigit = onDigit,
                 onAction = onCompute
             )
@@ -2351,8 +2363,8 @@ private fun PracticeSection(
     state: ToolsUiState,
     strings: UiStrings,
     isPt: Boolean,
-    translator: Translator?,
     lang: String,
+    translator: Translator?,
     onSelectTopic: (String) -> Unit,
     onSelectLevel: (Int) -> Unit,
     onNewProblem: () -> Unit,
@@ -2411,6 +2423,51 @@ private fun PracticeSection(
                 Text(strings.practiceNewProblem)
             }
 
+            state.practiceError?.let { errMsg ->
+                val cleanErr = Translator.sanitizeZeroArabic(errMsg).ifBlank {
+                    if (isPt) "Não foi possível gerar um exercício agora. Tente novamente."
+                    else "Could not generate a practice problem right now. Please try again."
+                }
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.errorContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.ErrorOutline,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = if (isPt) "Erro ao gerar exercício" else "Error generating problem",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onErrorContainer
+                            )
+                        }
+                        Text(
+                            text = cleanErr,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onErrorContainer
+                        )
+                        FilledTonalButton(
+                            onClick = onNewProblem,
+                            enabled = !state.isLoading
+                        ) {
+                            Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(6.dp))
+                            Text(if (isPt) "Tentar novamente" else "Try again")
+                        }
+                    }
+                }
+            }
+
             if (state.practiceProblemExpr.isNotBlank()) {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -2421,11 +2478,21 @@ private fun PracticeSection(
                         modifier = Modifier.padding(12.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
+                        val localizedPrompt = remember(
+                            state.practiceProblemText,
+                            state.practiceProblemLang,
+                            lang,
+                            translator
+                        ) {
+                            resolveLocalizedPracticePrompt(
+                                problemText = state.practiceProblemText,
+                                problemLang = state.practiceProblemLang,
+                                targetLang = lang,
+                                translator = translator
+                            )
+                        }
                         Text(
-                            text = Translator.sanitizeZeroArabic(
-                                translator?.translateText(state.practiceProblemText, lang)
-                                    ?: state.practiceProblemText
-                            ),
+                            text = localizedPrompt,
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -2465,7 +2532,9 @@ private fun PracticeSection(
             }
 
             state.practiceCheckResult?.let { chk ->
-                val clean = translator?.translateSympyResult(chk, lang) ?: chk
+                val clean = remember(chk, state.practiceCheckLang, lang, translator) {
+                    resolveLocalizedSympyResult(chk, state.practiceCheckLang, lang, translator)
+                }
                 val isOk = clean.correct
                 Surface(
                     shape = RoundedCornerShape(12.dp),
@@ -2489,13 +2558,13 @@ private fun PracticeSection(
                                 fontWeight = FontWeight.Bold
                             )
                         }
-                        if (clean.expected.isNotBlank()) {
-                            val expTex = remember(clean.expected) {
+                        if (chk.expected.isNotBlank()) {
+                            val expTex = remember(chk.expected) {
                                 runCatching {
                                     val buf = ExprBuffer()
-                                    buf.setExpression(clean.expected)
+                                    buf.setExpression(chk.expected)
                                     buf.toLatex(showCursor = false)
-                                }.getOrElse { clean.expected }
+                                }.getOrElse { chk.expected }
                             }
                             LatexView(
                                 tex = expTex,
@@ -2908,14 +2977,16 @@ private fun DimensionStepper(
 @Composable
 private fun InlineNumericPad(
     actionLabel: String,
+    decimalSeparator: DecimalSeparator = DecimalSeparator.DOT,
     onDigit: (String) -> Unit,
     onAction: () -> Unit
 ) {
+    val decKey = decimalSeparator.char.toString()
     val rows = listOf(
         listOf("7", "8", "9", "DEL"),
         listOf("4", "5", "6", "AC"),
         listOf("1", "2", "3", "-"),
-        listOf("0", ".", "=")
+        listOf("0", decKey, "=")
     )
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         rows.forEach { row ->
@@ -3015,3 +3086,32 @@ private fun ClickableLatexField(
         }
     }
 }
+
+internal fun resolveLocalizedSympyResult(
+    result: SympyResult,
+    resultLang: String?,
+    targetLang: String,
+    translator: Translator?
+): SympyResult {
+    return if (resultLang == targetLang) {
+        result
+    } else {
+        translator?.translateSympyResult(result, targetLang) ?: result
+    }
+}
+
+internal fun resolveLocalizedPracticePrompt(
+    problemText: String,
+    problemLang: String?,
+    targetLang: String,
+    translator: Translator?
+): String {
+    return if (problemLang == targetLang) {
+        problemText
+    } else {
+        Translator.sanitizeZeroArabic(
+            translator?.translateText(problemText, targetLang) ?: problemText
+        )
+    }
+}
+

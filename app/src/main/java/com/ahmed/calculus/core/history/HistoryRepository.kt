@@ -7,8 +7,10 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
@@ -65,6 +67,7 @@ class HistoryRepository(
         .map { prefs ->
             decodeHistory(prefs[Keys.HISTORY_JSON].orEmpty())
         }
+        .flowOn(Dispatchers.Default)
 
     val favorites: Flow<List<HistoryItem>> = history.map { list ->
         list.filter { it.isFavorite }
@@ -96,14 +99,28 @@ class HistoryRepository(
                     graphableExpr = graphableExpr
                 )
             )
-            if (current.size > MAX_HISTORY_ITEMS) {
-                // Keep favorites if possible, trim oldest non-favorites first.
-                val trimmed = current.take(MAX_HISTORY_ITEMS)
-                prefs[Keys.HISTORY_JSON] = encodeHistory(trimmed)
-            } else {
-                prefs[Keys.HISTORY_JSON] = encodeHistory(current)
-            }
+            val trimmed = trimHistory(current, MAX_HISTORY_ITEMS)
+            prefs[Keys.HISTORY_JSON] = encodeHistory(trimmed)
         }
+    }
+
+    internal fun trimHistory(items: List<HistoryItem>, maxItems: Int = MAX_HISTORY_ITEMS): List<HistoryItem> {
+        if (items.size <= maxItems) return items
+        val mutable = items.toMutableList()
+        var excess = mutable.size - maxItems
+        var idx = mutable.lastIndex
+        while (excess > 0 && idx >= 0) {
+            if (!mutable[idx].isFavorite) {
+                mutable.removeAt(idx)
+                excess--
+            }
+            idx--
+        }
+        while (excess > 0 && mutable.isNotEmpty()) {
+            mutable.removeAt(mutable.lastIndex)
+            excess--
+        }
+        return mutable
     }
 
     suspend fun toggleFavorite(id: String) {

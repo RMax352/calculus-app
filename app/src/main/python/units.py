@@ -12,7 +12,15 @@ def dmul(a, k): return tuple(p * k for p in a)
 
 UNITS = {}
 def u(names, factor, dim):
-    val = factor if isinstance(factor, sp.Basic) else sp.Rational(factor)
+    if isinstance(factor, sp.Basic):
+        val = factor
+    elif isinstance(factor, int):
+        val = sp.Integer(factor)
+    elif isinstance(factor, str) and '/' in factor:
+        num, den = factor.split('/', 1)
+        val = sp.Rational(int(num), int(den))
+    else:
+        val = sp.Rational(factor)
     for n in names.split():
         UNITS[n] = (val, dim)
 # طول
@@ -90,22 +98,31 @@ def _unit_obj(name):
     f, d = UNITS[name]
     return Q(f, d, name)
 
-UNIT_RE = re.compile(r'(?<![A-Za-z])(' + '|'.join(sorted((re.escape(k) for k in UNITS), key=len, reverse=True)) + r')(?![A-Za-z])')
+_UNIT_ALT = '|'.join(sorted((re.escape(k) for k in UNITS), key=len, reverse=True))
+UNIT_RE = re.compile(r'(?<![A-Za-z])(' + _UNIT_ALT + r')(?![A-Za-z])')
+_LOOKS_LIKE_UNITS_RE = re.compile(r'\d\s*(?:' + _UNIT_ALT + r')(?![A-Za-z])')
 
 def looks_like_units(text):
     """رقم متبوع بوحدة معروفة (5 kN) أو تحويل 'to'."""
-    t = text
-    if re.search(r'\d\s*(?:' + '|'.join(sorted((re.escape(k) for k in UNITS), key=len, reverse=True)) + r')(?![A-Za-z])', t):
-        return True
-    return False
+    return bool(_LOOKS_LIKE_UNITS_RE.search(text))
 
 def evaluate(text):
     """يحسب تعبير فيه وحدات، مع 'to' للتحويل. يرجع dict."""
     from engine import norm, TR, S
     from sympy.parsing.sympy_parser import parse_expr
     raw = text
-    m = re.split(r'\s+(?:to|in|الى|إلى|ب)\s+', raw.strip(), maxsplit=1)
-    expr_txt = m[0]; target_txt = m[1] if len(m) > 1 else None
+    stripped = raw.strip()
+    m = re.split(r'\s*(?:->|→)\s*|\s+(?:to|الى|إلى|ب)\s+', stripped, maxsplit=1, flags=re.IGNORECASE)
+    if len(m) > 1:
+        expr_txt, target_txt = m[0], m[1]
+    else:
+        expr_txt, target_txt = stripped, None
+        for _im in re.finditer(r'\s+in\s+', stripped, flags=re.IGNORECASE):
+            _lhs = stripped[:_im.start()].strip()
+            _rhs = stripped[_im.end():].strip()
+            if _lhs and _rhs and not re.search(r'(?:^|[\s(+\-*/])\d+(?:\.\d+)?$', _lhs) and not re.match(r'^[+\-*/^]', _rhs):
+                expr_txt, target_txt = _lhs, _rhs
+                break
     def to_q(t):
         t = norm(t)
         t = re.sub(r'/\s*(\d+(?:\.\d+)?\s*[A-Za-zΩµ][A-Za-z0-9\^]*(?:\s*\*\s*[A-Za-zΩµ][A-Za-z0-9\^]*)*)', lambda m_: '/(' + m_.group(1) + ')', t)
@@ -118,6 +135,7 @@ def evaluate(text):
         t = re.sub(r'\)\s*\(', ')*(', t)
         t = re.sub(r'(\d)\s*\(', r'\1*(', t)
         _tt = t.replace(' ', '')
+        _tt = re.sub(r'(?<![A-Za-z0-9_])in(?![A-Za-z0-9_])', 'inch', _tt)
         if not re.fullmatch(r'[A-Za-z0-9_+\-*/().]+', _tt) or '__' in _tt or re.search(r'\.[A-Za-z_]', _tt):
             raise UnitError("مدخل الوحدات فيه رموز مش مسموحة.")
         for _w in re.findall(r'[A-Za-z_][A-Za-z0-9_]*', _tt):

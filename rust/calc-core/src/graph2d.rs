@@ -1,8 +1,9 @@
 use std::collections::HashMap;
 use std::f64::consts::TAU;
+use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
-use crate::numeric::{self, CriticalPoint, Intersection};
+use crate::numeric::{self, CriticalPoint, CurveRef, Intersection, PlotBounds};
 use crate::vm::CompiledExpr;
 
 #[derive(Debug, Deserialize)]
@@ -46,6 +47,8 @@ pub struct Eval2dInput {
     pub y_max: f64,
     #[serde(default = "default_samples")]
     pub samples: usize,
+    #[serde(default)]
+    pub interactive: bool,
 }
 
 fn default_samples() -> usize {
@@ -61,6 +64,19 @@ pub struct CurveOutput {
     pub integral_poly: Option<Vec<[f64; 2]>>,
     pub critical_points: Vec<CriticalPoint>,
     pub error: Option<String>,
+}
+
+impl CurveOutput {
+    pub fn error(id: impl Into<String>, error: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            segments: Vec::new(),
+            deriv_segments: Vec::new(),
+            integral_poly: None,
+            critical_points: Vec::new(),
+            error: Some(error.into()),
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -100,6 +116,34 @@ pub struct Trace2dOutput {
     pub snapped: Option<CriticalPoint>,
 }
 
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TableCurveSpec {
+    #[serde(default)]
+    pub id: String,
+    pub expr: String,
+    #[serde(default = "default_mode")]
+    pub mode: String,
+    #[serde(default)]
+    pub expr_y: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalTableInput {
+    pub exprs: Vec<TableCurveSpec>,
+    #[serde(default)]
+    pub params: HashMap<String, f64>,
+    pub values: Vec<f64>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EvalTableOutput {
+    pub ok: bool,
+    pub rows: Vec<Vec<String>>,
+}
+
 fn first_slot(expr: &CompiledExpr, candidates: &[&str]) -> Option<usize> {
     for c in candidates {
         if let Some(s) = expr.slot(c) {
@@ -107,6 +151,14 @@ fn first_slot(expr: &CompiledExpr, candidates: &[&str]) -> Option<usize> {
         }
     }
     None
+}
+
+fn flush_segment(segments: &mut Vec<Vec<[f64; 2]>>, current: &mut Vec<[f64; 2]>) {
+    if current.len() >= 2 {
+        segments.push(std::mem::take(current));
+    } else {
+        current.clear();
+    }
 }
 
 /// Adaptive 1D sampler with discontinuity and asymptote splitting.
@@ -155,11 +207,7 @@ where
                 push_interval(f, x0, y0, xm, ym, y_min, y_max, y_clip, jump_thresh, depth + 1, segments, current);
                 push_interval(f, xm, ym, x1, y1, y_min, y_max, y_clip, jump_thresh, depth + 1, segments, current);
             } else if !current.is_empty() {
-                if current.len() >= 2 {
-                    segments.push(std::mem::take(current));
-                } else {
-                    current.clear();
-                }
+                flush_segment(segments, current);
             }
             return;
         }
@@ -175,11 +223,7 @@ where
                 let is_between = ym.is_finite() && ym >= min_y && ym <= max_y;
                 if !is_between && depth >= 2 {
                     // Asymptote (e.g. tan(x), 1/x) where ym shoots outside [y0, y1]
-                    if current.len() >= 2 {
-                        segments.push(std::mem::take(current));
-                    } else {
-                        current.clear();
-                    }
+                    flush_segment(segments, current);
                     current.push([x1, y1]);
                     return;
                 }
@@ -188,11 +232,7 @@ where
                 return;
             } else {
                 // Discontinuity at max depth (e.g., floor(x), tan(x), 1/x)
-                if current.len() >= 2 {
-                    segments.push(std::mem::take(current));
-                } else {
-                    current.clear();
-                }
+                flush_segment(segments, current);
                 current.push([x1, y1]);
                 return;
             }
@@ -259,58 +299,51 @@ fn sample_polar(
             if let Some(prev) = current.last() {
                 let dist = ((x - prev[0]).powi(2) + (y - prev[1]).powi(2)).sqrt();
                 if dist > 100.0 && (r.abs() > 50.0) {
-                    if current.len() >= 2 {
-                        segments.push(std::mem::take(&mut current));
-                    } else {
-                        current.clear();
-                    }
+                    flush_segment(&mut segments, &mut current);
                 }
             }
             current.push([x, y]);
-        } else if current.len() >= 2 {
-            segments.push(std::mem::take(&mut current));
         } else {
-            current.clear();
+            flush_segment(&mut segments, &mut current);
         }
     }
-    if current.len() >= 2 {
-        segments.push(current);
-    }
+    flush_segment(&mut segments, &mut current);
     segments
 }
 
-#[allow(clippy::too_many_arguments)]
-fn sample_param(
-    expr_x: &CompiledExpr,
-    env_x: &mut [f64],
-    slot_x: Option<usize>,
-    expr_y: &CompiledExpr,
-    env_y: &mut [f64],
-    slot_y: Option<usize>,
+struct ParamAxis<'a> {
+    expr: &'a CompiledExpr,
+    env: &'a mut [f64],
+    slot: Option<usize>,
+}
+
+struct ParamRange {
     t_min: f64,
     t_max: f64,
     samples: usize,
+}
+
+fn sample_param(
+    x_axis: ParamAxis<'_>,
+    y_axis: ParamAxis<'_>,
+    range: ParamRange,
 ) -> Vec<Vec<[f64; 2]>> {
-    let n = samples.clamp(64, 4096);
-    let dt = (t_max - t_min) / (n as f64);
+    let n = range.samples.clamp(64, 4096);
+    let dt = (range.t_max - range.t_min) / (n as f64);
     let mut segments = Vec::new();
     let mut current: Vec<[f64; 2]> = Vec::new();
 
     for i in 0..=n {
-        let t = t_min + (i as f64) * dt;
-        let x = numeric::eval_at(expr_x, env_x, slot_x, t);
-        let y = numeric::eval_at(expr_y, env_y, slot_y, t);
+        let t = range.t_min + (i as f64) * dt;
+        let x = numeric::eval_at(x_axis.expr, x_axis.env, x_axis.slot, t);
+        let y = numeric::eval_at(y_axis.expr, y_axis.env, y_axis.slot, t);
         if x.is_finite() && y.is_finite() && x.abs() < 1e6 && y.abs() < 1e6 {
             current.push([x, y]);
-        } else if current.len() >= 2 {
-            segments.push(std::mem::take(&mut current));
         } else {
-            current.clear();
+            flush_segment(&mut segments, &mut current);
         }
     }
-    if current.len() >= 2 {
-        segments.push(current);
-    }
+    flush_segment(&mut segments, &mut current);
     segments
 }
 
@@ -349,28 +382,98 @@ pub fn sample_implicit(
     }
 
     #[inline]
-    fn interp(p1: [f64; 2], p2: [f64; 2], v1: f64, v2: f64) -> [f64; 2] {
+    fn interp_t(v1: f64, v2: f64) -> f64 {
         let denom = v2 - v1;
-        let t = if denom.abs() < 1e-15 {
+        if denom.abs() < 1e-15 {
             0.5
         } else {
             (-v1 / denom).clamp(0.0, 1.0)
-        };
-        [p1[0] + t * (p2[0] - p1[0]), p1[1] + t * (p2[1] - p1[1])]
+        }
     }
 
-    let mut segments = Vec::new();
-    for j in 0..n {
-        let y0 = y_min + (j as f64) * dy;
-        let y1 = y0 + dy;
-        for i in 0..n {
-            let x0 = x_min + (i as f64) * dx;
-            let x1 = x0 + dx;
+    #[inline]
+    fn pack_edge(kind: u8, col: usize, row: usize) -> u32 {
+        ((kind as u32) << 20) | ((row as u32) << 10) | (col as u32)
+    }
 
-            let v0 = vals[j * stride + i];           // bottom-left (0)
-            let v1 = vals[j * stride + (i + 1)];     // bottom-right (1)
+    struct EdgeNode {
+        pt: [f64; 2],
+        nbrs: [u32; 2],
+        deg: u8,
+    }
+
+    let mut edge_map: HashMap<u32, u32> = HashMap::with_capacity(n * 4);
+    let mut nodes: Vec<EdgeNode> = Vec::with_capacity(n * 4);
+
+    #[allow(clippy::too_many_arguments)]
+    fn get_or_insert_edge(
+        kind: u8,
+        col: usize,
+        row: usize,
+        stride: usize,
+        x_min: f64,
+        y_min: f64,
+        dx: f64,
+        dy: f64,
+        vals: &[f64],
+        edge_map: &mut HashMap<u32, u32>,
+        nodes: &mut Vec<EdgeNode>,
+    ) -> u32 {
+        let key = pack_edge(kind, col, row);
+        if let Some(&id) = edge_map.get(&key) {
+            return id;
+        }
+        let pt = if kind == 0 {
+            // Horizontal edge between (col, row) and (col + 1, row)
+            let v1 = vals[row * stride + col];
+            let v2 = vals[row * stride + (col + 1)];
+            let t = interp_t(v1, v2);
+            [x_min + ((col as f64) + t) * dx, y_min + (row as f64) * dy]
+        } else {
+            // Vertical edge between (col, row) and (col, row + 1)
+            let v1 = vals[row * stride + col];
+            let v2 = vals[(row + 1) * stride + col];
+            let t = interp_t(v1, v2);
+            [x_min + (col as f64) * dx, y_min + ((row as f64) + t) * dy]
+        };
+        let id = nodes.len() as u32;
+        nodes.push(EdgeNode {
+            pt,
+            nbrs: [u32::MAX; 2],
+            deg: 0,
+        });
+        edge_map.insert(key, id);
+        id
+    }
+
+    let mut add_seg = |e_a: (u8, usize, usize), e_b: (u8, usize, usize)| {
+        let id_a = get_or_insert_edge(
+            e_a.0, e_a.1, e_a.2, stride, x_min, y_min, dx, dy, &vals, &mut edge_map, &mut nodes,
+        );
+        let id_b = get_or_insert_edge(
+            e_b.0, e_b.1, e_b.2, stride, x_min, y_min, dx, dy, &vals, &mut edge_map, &mut nodes,
+        );
+        if id_a == id_b {
+            return;
+        }
+        let na = &mut nodes[id_a as usize];
+        if (na.deg as usize) < 2 {
+            na.nbrs[na.deg as usize] = id_b;
+            na.deg += 1;
+        }
+        let nb = &mut nodes[id_b as usize];
+        if (nb.deg as usize) < 2 {
+            nb.nbrs[nb.deg as usize] = id_a;
+            nb.deg += 1;
+        }
+    };
+
+    for j in 0..n {
+        for i in 0..n {
+            let v0 = vals[j * stride + i];             // bottom-left (0)
+            let v1 = vals[j * stride + (i + 1)];       // bottom-right (1)
             let v2 = vals[(j + 1) * stride + (i + 1)]; // top-right (2)
-            let v3 = vals[(j + 1) * stride + i];     // top-left (3)
+            let v3 = vals[(j + 1) * stride + i];       // top-left (3)
 
             if !v0.is_finite() || !v1.is_finite() || !v2.is_finite() || !v3.is_finite() {
                 continue;
@@ -386,49 +489,114 @@ pub fn sample_implicit(
                 continue;
             }
 
-            let p0 = [x0, y0];
-            let p1 = [x1, y0];
-            let p2 = [x1, y1];
-            let p3 = [x0, y1];
-
-            // Edges: 0=bottom(p0-p1), 1=right(p1-p2), 2=top(p2-p3), 3=left(p3-p0)
-            let e0 = || interp(p0, p1, v0, v1);
-            let e1 = || interp(p1, p2, v1, v2);
-            let e2 = || interp(p2, p3, v2, v3);
-            let e3 = || interp(p3, p0, v3, v0);
+            // Canonical grid edges: 0=horizontal (col, row), 1=vertical (col, row)
+            // Cell edges: e0=bottom(0,i,j), e1=right(1,i+1,j), e2=top(0,i,j+1), e3=left(1,i,j)
+            let e0 = (0u8, i, j);
+            let e1 = (1u8, i + 1, j);
+            let e2 = (0u8, i, j + 1);
+            let e3 = (1u8, i, j);
 
             match idx {
-                1 | 14 => segments.push(vec![e3(), e0()]),
-                2 | 13 => segments.push(vec![e0(), e1()]),
-                3 | 12 => segments.push(vec![e3(), e1()]),
-                4 | 11 => segments.push(vec![e1(), e2()]),
+                1 | 14 => add_seg(e3, e0),
+                2 | 13 => add_seg(e0, e1),
+                3 | 12 => add_seg(e3, e1),
+                4 | 11 => add_seg(e1, e2),
                 5 => {
                     let center = 0.25 * (v0 + v1 + v2 + v3);
                     if center > 0.0 {
-                        segments.push(vec![e3(), e2()]);
-                        segments.push(vec![e0(), e1()]);
+                        add_seg(e3, e2);
+                        add_seg(e0, e1);
                     } else {
-                        segments.push(vec![e3(), e0()]);
-                        segments.push(vec![e1(), e2()]);
+                        add_seg(e3, e0);
+                        add_seg(e1, e2);
                     }
                 }
-                6 | 9 => segments.push(vec![e0(), e2()]),
-                7 | 8 => segments.push(vec![e2(), e3()]),
+                6 | 9 => add_seg(e0, e2),
+                7 | 8 => add_seg(e2, e3),
                 10 => {
                     let center = 0.25 * (v0 + v1 + v2 + v3);
                     if center > 0.0 {
-                        segments.push(vec![e0(), e3()]);
-                        segments.push(vec![e2(), e1()]);
+                        add_seg(e0, e3);
+                        add_seg(e2, e1);
                     } else {
-                        segments.push(vec![e0(), e1()]);
-                        segments.push(vec![e2(), e3()]);
+                        add_seg(e0, e1);
+                        add_seg(e2, e3);
                     }
                 }
                 _ => {}
             }
         }
     }
-    segments
+
+    let mut visited = vec![false; nodes.len()];
+    let mut polylines: Vec<Vec<[f64; 2]>> = Vec::new();
+
+    // Pass 1: trace open polylines starting from degree-1 boundary/terminal nodes.
+    for start in 0..nodes.len() {
+        if visited[start] || nodes[start].deg != 1 {
+            continue;
+        }
+        let mut poly = Vec::new();
+        let mut prev = u32::MAX;
+        let mut curr = start as u32;
+        loop {
+            visited[curr as usize] = true;
+            let node = &nodes[curr as usize];
+            poly.push(node.pt);
+            let mut next = u32::MAX;
+            for &cand in node.nbrs.iter().take(node.deg as usize) {
+                if cand != prev && !visited[cand as usize] {
+                    next = cand;
+                    break;
+                }
+            }
+            if next == u32::MAX {
+                break;
+            }
+            prev = curr;
+            curr = next;
+        }
+        if poly.len() >= 2 {
+            polylines.push(poly);
+        }
+    }
+
+    // Pass 2: trace closed contour loops from remaining unvisited degree-2 nodes.
+    for start in 0..nodes.len() {
+        if visited[start] || nodes[start].deg == 0 {
+            continue;
+        }
+        let mut poly = Vec::new();
+        let mut prev = u32::MAX;
+        let mut curr = start as u32;
+        loop {
+            visited[curr as usize] = true;
+            let node = &nodes[curr as usize];
+            poly.push(node.pt);
+            let mut next = u32::MAX;
+            for &cand in node.nbrs.iter().take(node.deg as usize) {
+                if cand != prev && !visited[cand as usize] {
+                    next = cand;
+                    break;
+                }
+            }
+            if next == u32::MAX {
+                break;
+            }
+            prev = curr;
+            curr = next;
+        }
+        let last_node = &nodes[curr as usize];
+        let closes = (0..(last_node.deg as usize)).any(|k| last_node.nbrs[k] == start as u32);
+        if closes && poly.len() >= 3 {
+            poly.push(nodes[start].pt);
+        }
+        if poly.len() >= 2 {
+            polylines.push(poly);
+        }
+    }
+
+    polylines
 }
 
 fn build_integral_poly(
@@ -458,12 +626,13 @@ fn build_integral_poly(
 }
 
 pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
+    type CompiledCartCurve = (String, Arc<CompiledExpr>, Vec<f64>, Option<usize>);
     let mut curves = Vec::with_capacity(input.exprs.len());
-    let mut compiled_carts: Vec<(String, CompiledExpr, Vec<f64>, Option<usize>)> = Vec::new();
+    let mut compiled_carts: Vec<CompiledCartCurve> = Vec::new();
 
     for spec in &input.exprs {
         match spec.mode.as_str() {
-            "cart" => match CompiledExpr::compile(&spec.expr) {
+            "cart" => match CompiledExpr::compile_cached(&spec.expr) {
                 Ok(compiled) => {
                     let mut env = compiled.prepare_env(&input.params);
                     let x_slot = compiled.slot("x");
@@ -494,17 +663,23 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                         build_integral_poly(&compiled, &mut env, x_slot, rng.a, rng.b)
                     });
 
-                    let critical_points = numeric::find_critical_points(
-                        &compiled,
-                        &mut env,
-                        x_slot,
-                        input.x_min,
-                        input.x_max,
-                        input.y_min,
-                        input.y_max,
-                    );
+                    let critical_points = if input.interactive {
+                        Vec::new()
+                    } else {
+                        numeric::find_critical_points(
+                            &compiled,
+                            &mut env,
+                            x_slot,
+                            input.x_min,
+                            input.x_max,
+                            input.y_min,
+                            input.y_max,
+                        )
+                    };
 
-                    compiled_carts.push((spec.id.clone(), compiled, env, x_slot));
+                    if !input.interactive {
+                        compiled_carts.push((spec.id.clone(), compiled, env, x_slot));
+                    }
                     curves.push(CurveOutput {
                         id: spec.id.clone(),
                         segments,
@@ -515,17 +690,10 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                     });
                 }
                 Err(e) => {
-                    curves.push(CurveOutput {
-                        id: spec.id.clone(),
-                        segments: Vec::new(),
-                        deriv_segments: Vec::new(),
-                        integral_poly: None,
-                        critical_points: Vec::new(),
-                        error: Some(e),
-                    });
+                    curves.push(CurveOutput::error(spec.id.clone(), e));
                 }
             },
-            "polar" => match CompiledExpr::compile(&spec.expr) {
+            "polar" => match CompiledExpr::compile_cached(&spec.expr) {
                 Ok(compiled) => {
                     let mut env = compiled.prepare_env(&input.params);
                     let theta_slot = first_slot(&compiled, &["theta", "t", "x"]);
@@ -542,19 +710,12 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                     });
                 }
                 Err(e) => {
-                    curves.push(CurveOutput {
-                        id: spec.id.clone(),
-                        segments: Vec::new(),
-                        deriv_segments: Vec::new(),
-                        integral_poly: None,
-                        critical_points: Vec::new(),
-                        error: Some(e),
-                    });
+                    curves.push(CurveOutput::error(spec.id.clone(), e));
                 }
             },
             "param" => {
-                let res_x = CompiledExpr::compile(&spec.expr);
-                let res_y = CompiledExpr::compile(&spec.expr_y);
+                let res_x = CompiledExpr::compile_cached(&spec.expr);
+                let res_y = CompiledExpr::compile_cached(&spec.expr_y);
                 match (res_x, res_y) {
                     (Ok(cx), Ok(cy)) => {
                         let mut env_x = cx.prepare_env(&input.params);
@@ -563,7 +724,11 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                         let sy = first_slot(&cy, &["t", "x"]);
                         let t_min = spec.t_min.unwrap_or(0.0);
                         let t_max = spec.t_max.unwrap_or(TAU);
-                        let segments = sample_param(&cx, &mut env_x, sx, &cy, &mut env_y, sy, t_min, t_max, input.samples);
+                        let segments = sample_param(
+                            ParamAxis { expr: &cx, env: &mut env_x, slot: sx },
+                            ParamAxis { expr: &cy, env: &mut env_y, slot: sy },
+                            ParamRange { t_min, t_max, samples: input.samples },
+                        );
                         curves.push(CurveOutput {
                             id: spec.id.clone(),
                             segments,
@@ -574,18 +739,11 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                         });
                     }
                     (Err(e), _) | (_, Err(e)) => {
-                        curves.push(CurveOutput {
-                            id: spec.id.clone(),
-                            segments: Vec::new(),
-                            deriv_segments: Vec::new(),
-                            integral_poly: None,
-                            critical_points: Vec::new(),
-                            error: Some(e),
-                        });
+                        curves.push(CurveOutput::error(spec.id.clone(), e));
                     }
                 }
             }
-            "implicit" => match CompiledExpr::compile(&spec.expr) {
+            "implicit" => match CompiledExpr::compile_cached(&spec.expr) {
                 Ok(compiled) => {
                     let grid_n = (input.samples / 4).clamp(48, 160);
                     let segments = sample_implicit(
@@ -607,51 +765,39 @@ pub fn eval_2d(input: Eval2dInput) -> Eval2dOutput {
                     });
                 }
                 Err(e) => {
-                    curves.push(CurveOutput {
-                        id: spec.id.clone(),
-                        segments: Vec::new(),
-                        deriv_segments: Vec::new(),
-                        integral_poly: None,
-                        critical_points: Vec::new(),
-                        error: Some(e),
-                    });
+                    curves.push(CurveOutput::error(spec.id.clone(), e));
                 }
             },
             other => {
-                curves.push(CurveOutput {
-                    id: spec.id.clone(),
-                    segments: Vec::new(),
-                    deriv_segments: Vec::new(),
-                    integral_poly: None,
-                    critical_points: Vec::new(),
-                    error: Some(format!("Unknown mode '{}'", other)),
-                });
+                curves.push(CurveOutput::error(
+                    spec.id.clone(),
+                    format!("Unknown mode '{}'", other),
+                ));
             }
         }
     }
 
+    let bounds = PlotBounds {
+        x_min: input.x_min,
+        x_max: input.x_max,
+        y_min: input.y_min,
+        y_max: input.y_max,
+    };
     let mut intersections = Vec::new();
-    for i in 0..compiled_carts.len() {
-        for j in (i + 1)..compiled_carts.len() {
-            let (id_a, expr_a, env_a, slot_a) = &compiled_carts[i];
-            let (id_b, expr_b, env_b, slot_b) = &compiled_carts[j];
-            let mut ea = env_a.clone();
-            let mut eb = env_b.clone();
-            let mut found = numeric::find_intersections(
-                id_a,
-                expr_a,
-                &mut ea,
-                *slot_a,
-                id_b,
-                expr_b,
-                &mut eb,
-                *slot_b,
-                input.x_min,
-                input.x_max,
-                input.y_min,
-                input.y_max,
-            );
-            intersections.append(&mut found);
+    if !input.interactive {
+        for i in 0..compiled_carts.len() {
+            for j in (i + 1)..compiled_carts.len() {
+                let (id_a, expr_a, env_a, slot_a) = &compiled_carts[i];
+                let (id_b, expr_b, env_b, slot_b) = &compiled_carts[j];
+                let mut ea = env_a.clone();
+                let mut eb = env_b.clone();
+                let mut found = numeric::find_intersections(
+                    CurveRef { id: id_a, expr: expr_a, env: &mut ea, slot: *slot_a },
+                    CurveRef { id: id_b, expr: expr_b, env: &mut eb, slot: *slot_b },
+                    bounds,
+                );
+                intersections.append(&mut found);
+            }
         }
     }
 
@@ -668,7 +814,7 @@ pub fn trace_2d(input: Trace2dInput) -> Result<Trace2dOutput, String> {
 
     match input.mode.as_str() {
         "cart" => {
-            let expr = CompiledExpr::compile(&input.expr)?;
+            let expr = CompiledExpr::compile_cached(&input.expr)?;
             let mut env = expr.prepare_env(&input.params);
             let x_slot = expr.slot("x");
             let y = snapped
@@ -686,7 +832,7 @@ pub fn trace_2d(input: Trace2dInput) -> Result<Trace2dOutput, String> {
             })
         }
         "polar" => {
-            let expr = CompiledExpr::compile(&input.expr)?;
+            let expr = CompiledExpr::compile_cached(&input.expr)?;
             let mut env = expr.prepare_env(&input.params);
             let th_slot = first_slot(&expr, &["theta", "t", "x"]);
             let r = numeric::eval_at(&expr, &mut env, th_slot, eval_x);
@@ -701,8 +847,8 @@ pub fn trace_2d(input: Trace2dInput) -> Result<Trace2dOutput, String> {
             })
         }
         "param" => {
-            let cx = CompiledExpr::compile(&input.expr)?;
-            let cy = CompiledExpr::compile(&input.expr_y)?;
+            let cx = CompiledExpr::compile_cached(&input.expr)?;
+            let cy = CompiledExpr::compile_cached(&input.expr_y)?;
             let mut env_x = cx.prepare_env(&input.params);
             let mut env_y = cy.prepare_env(&input.params);
             let sx = first_slot(&cx, &["t", "x"]);
@@ -726,5 +872,316 @@ pub fn trace_2d(input: Trace2dInput) -> Result<Trace2dOutput, String> {
             })
         }
         other => Err(format!("Unsupported trace mode '{}'", other)),
+    }
+}
+
+fn format_table_value(v: f64) -> String {
+    if !v.is_finite() {
+        return "\u{2014}".to_string();
+    }
+    if v.abs() < 1e-11 {
+        return "0".to_string();
+    }
+    let av = v.abs();
+    if av >= 1e6 || av < 1e-4 {
+        format!("{:.4e}", v)
+    } else if (v - v.round()).abs() < 1e-9 && av < 1e9 {
+        format!("{}", v.round() as i64)
+    } else {
+        let s = format!("{:.4}", v);
+        let trimmed = s.trim_end_matches('0').trim_end_matches('.');
+        if trimmed == "-0" || trimmed.is_empty() {
+            "0".to_string()
+        } else {
+            trimmed.to_string()
+        }
+    }
+}
+
+enum CompiledTableCurve {
+    Cart {
+        expr: Arc<CompiledExpr>,
+        env: Vec<f64>,
+        x_slot: Option<usize>,
+    },
+    Polar {
+        expr: Arc<CompiledExpr>,
+        env: Vec<f64>,
+        slots: [Option<usize>; 3],
+    },
+    Param {
+        cx: Arc<CompiledExpr>,
+        env_x: Vec<f64>,
+        sx: Option<usize>,
+        cy: Arc<CompiledExpr>,
+        env_y: Vec<f64>,
+        sy: Option<usize>,
+    },
+    Invalid {
+        cols: usize,
+    },
+}
+
+pub fn eval_table(input: EvalTableInput) -> EvalTableOutput {
+    let n_rows = input.values.len().min(200);
+    let mut compiled_curves = Vec::with_capacity(input.exprs.len());
+    let mut total_cols = 0usize;
+
+    for spec in &input.exprs {
+        match spec.mode.as_str() {
+            "cart" => {
+                total_cols += 1;
+                match CompiledExpr::compile_cached(&spec.expr) {
+                    Ok(expr) => {
+                        let env = expr.prepare_env(&input.params);
+                        let x_slot = expr.slot("x");
+                        compiled_curves.push(CompiledTableCurve::Cart { expr, env, x_slot });
+                    }
+                    Err(_) => compiled_curves.push(CompiledTableCurve::Invalid { cols: 1 }),
+                }
+            }
+            "polar" => {
+                total_cols += 1;
+                match CompiledExpr::compile_cached(&spec.expr) {
+                    Ok(expr) => {
+                        let env = expr.prepare_env(&input.params);
+                        let slots = [expr.slot("theta"), expr.slot("t"), expr.slot("x")];
+                        compiled_curves.push(CompiledTableCurve::Polar { expr, env, slots });
+                    }
+                    Err(_) => compiled_curves.push(CompiledTableCurve::Invalid { cols: 1 }),
+                }
+            }
+            "param" => {
+                total_cols += 2;
+                match (
+                    CompiledExpr::compile_cached(&spec.expr),
+                    CompiledExpr::compile_cached(&spec.expr_y),
+                ) {
+                    (Ok(cx), Ok(cy)) => {
+                        let env_x = cx.prepare_env(&input.params);
+                        let env_y = cy.prepare_env(&input.params);
+                        let sx = first_slot(&cx, &["t", "x"]);
+                        let sy = first_slot(&cy, &["t", "x"]);
+                        compiled_curves.push(CompiledTableCurve::Param {
+                            cx,
+                            env_x,
+                            sx,
+                            cy,
+                            env_y,
+                            sy,
+                        });
+                    }
+                    _ => compiled_curves.push(CompiledTableCurve::Invalid { cols: 2 }),
+                }
+            }
+            _ => {
+                total_cols += 1;
+                compiled_curves.push(CompiledTableCurve::Invalid { cols: 1 });
+            }
+        }
+    }
+
+    let mut rows = Vec::with_capacity(n_rows);
+    for &p_val in &input.values[..n_rows] {
+        let mut cells = Vec::with_capacity(total_cols);
+        for curve in &mut compiled_curves {
+            match curve {
+                CompiledTableCurve::Cart { expr, env, x_slot } => {
+                    let y = numeric::eval_at(expr, env, *x_slot, p_val);
+                    cells.push(format_table_value(y));
+                }
+                CompiledTableCurve::Polar { expr, env, slots } => {
+                    for slot in slots.iter().flatten() {
+                        env[*slot] = p_val;
+                    }
+                    let r = expr.eval_f64(env);
+                    cells.push(format_table_value(r));
+                }
+                CompiledTableCurve::Param {
+                    cx,
+                    env_x,
+                    sx,
+                    cy,
+                    env_y,
+                    sy,
+                } => {
+                    let x = numeric::eval_at(cx, env_x, *sx, p_val);
+                    let y = numeric::eval_at(cy, env_y, *sy, p_val);
+                    cells.push(format_table_value(x));
+                    cells.push(format_table_value(y));
+                }
+                CompiledTableCurve::Invalid { cols } => {
+                    for _ in 0..*cols {
+                        cells.push("\u{2014}".to_string());
+                    }
+                }
+            }
+        }
+        rows.push(cells);
+    }
+
+    EvalTableOutput { ok: true, rows }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn spec(id: &str, expr: &str, mode: &str) -> ExprSpec {
+        ExprSpec {
+            id: id.to_string(),
+            expr: expr.to_string(),
+            mode: mode.to_string(),
+            expr_y: String::new(),
+            show_deriv: false,
+            integral: None,
+            t_min: None,
+            t_max: None,
+        }
+    }
+
+    #[test]
+    fn test_discontinuity_splitting_cartesian() {
+        let out = eval_2d(Eval2dInput {
+            exprs: vec![
+                spec("tan", "tan(x)", "cart"),
+                spec("inv", "1/x", "cart"),
+                spec("step", "5*floor(x)", "cart"),
+            ],
+            params: HashMap::new(),
+            x_min: -4.0,
+            x_max: 4.0,
+            y_min: -5.0,
+            y_max: 5.0,
+            samples: 300,
+            interactive: false,
+        });
+        assert!(out.ok);
+        assert!(out.curves[0].segments.len() >= 3);
+        assert!(out.curves[1].segments.len() >= 2);
+        assert!(out.curves[2].segments.len() >= 4);
+    }
+
+    #[test]
+    fn test_polar_and_parametric_sampling() {
+        let mut param_spec = spec("circle", "cos(t)", "param");
+        param_spec.expr_y = "sin(t)".to_string();
+
+        let out = eval_2d(Eval2dInput {
+            exprs: vec![spec("polar_circle", "2", "polar"), param_spec],
+            params: HashMap::new(),
+            x_min: -3.0,
+            x_max: 3.0,
+            y_min: -3.0,
+            y_max: 3.0,
+            samples: 120,
+            interactive: false,
+        });
+        assert!(out.ok);
+        assert_eq!(out.curves[0].segments.len(), 1);
+        for pt in &out.curves[0].segments[0] {
+            let r = (pt[0] * pt[0] + pt[1] * pt[1]).sqrt();
+            assert!((r - 2.0).abs() < 1e-9);
+        }
+        assert_eq!(out.curves[1].segments.len(), 1);
+        for pt in &out.curves[1].segments[0] {
+            let r = (pt[0] * pt[0] + pt[1] * pt[1]).sqrt();
+            assert!((r - 1.0).abs() < 1e-9);
+        }
+    }
+
+    #[test]
+    fn test_marching_squares_circle_and_hyperbola() {
+        let circle = CompiledExpr::compile("x^2 + y^2 - 1").unwrap();
+        let segs = sample_implicit(&circle, &HashMap::new(), -2.0, 2.0, -2.0, 2.0, 64);
+        assert_eq!(segs.len(), 1);
+        assert!(segs[0].len() > 20);
+        for pt in &segs[0] {
+            let r = (pt[0] * pt[0] + pt[1] * pt[1]).sqrt();
+            assert!((r - 1.0).abs() < 0.08);
+        }
+
+        let hyperbola = CompiledExpr::compile("x*y - 0.25").unwrap();
+        let hsegs = sample_implicit(&hyperbola, &HashMap::new(), -2.0, 2.0, -2.0, 2.0, 64);
+        assert_eq!(hsegs.len(), 2);
+        let total_pts: usize = hsegs.iter().map(Vec::len).sum();
+        assert!(total_pts > 20);
+    }
+
+    #[test]
+    fn test_eval2d_curve_error_outputs() {
+        let mut bad_param = spec("p_err", "cos(t)", "param");
+        bad_param.expr_y = "sin(".to_string();
+
+        let out = eval_2d(Eval2dInput {
+            exprs: vec![
+                spec("c_err", "2+*3", "cart"),
+                spec("pol_err", "", "polar"),
+                bad_param,
+                spec("imp_err", "(x+y", "implicit"),
+                spec("unk", "x", "bogus"),
+            ],
+            params: HashMap::new(),
+            x_min: -2.0,
+            x_max: 2.0,
+            y_min: -2.0,
+            y_max: 2.0,
+            samples: 100,
+            interactive: false,
+        });
+        assert!(out.ok);
+        for curve in &out.curves {
+            assert!(curve.error.is_some(), "expected error for {}", curve.id);
+            assert!(curve.segments.is_empty());
+        }
+    }
+
+    #[test]
+    fn test_trace2d_modes_and_snapping() {
+        let cart = trace_2d(Trace2dInput {
+            expr: "x^2".to_string(),
+            mode: "cart".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
+            x: 1.98,
+            x_min: -5.0,
+            x_max: 5.0,
+            snap_points: vec![CriticalPoint { kind: "root".into(), x: 2.0, y: 4.0 }],
+            snap_radius: 0.1,
+        })
+        .unwrap();
+        assert_eq!(cart.x, 2.0);
+        assert_eq!(cart.y, 4.0);
+        assert!((cart.dy.unwrap() - 4.0).abs() < 1e-4);
+        assert!(cart.snapped.is_some());
+
+        let param = trace_2d(Trace2dInput {
+            expr: "t".to_string(),
+            mode: "param".to_string(),
+            expr_y: "t^2".to_string(),
+            params: HashMap::new(),
+            x: 3.0,
+            x_min: 0.0,
+            x_max: 5.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        })
+        .unwrap();
+        assert!((param.x - 3.0).abs() < 1e-12);
+        assert!((param.y - 9.0).abs() < 1e-12);
+        assert!((param.dy.unwrap() - 6.0).abs() < 1e-4);
+
+        let err = trace_2d(Trace2dInput {
+            expr: "x".to_string(),
+            mode: "implicit".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
+            x: 0.0,
+            x_min: -1.0,
+            x_max: 1.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        });
+        assert!(err.is_err());
     }
 }

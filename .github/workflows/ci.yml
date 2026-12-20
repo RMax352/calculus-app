@@ -61,7 +61,11 @@ jobs:
             tests/laplace_suite.py \
             tests/la_suite.py \
             tests/ctrl_suite.py \
-            tests/lazy_import_suite.py
+            tests/lazy_import_suite.py \
+            tests/cross_layer_contract_suite.py \
+            tests/temp_conv_suite.py \
+            tests/auto_curves_cache_suite.py \
+            tests/bridge_fastpath_cancel_suite.py
 
   android-jvm-tests:
     name: Android Kotlin JVM Unit Tests
@@ -98,6 +102,14 @@ jobs:
           fi
           if grep -inE "okhttp|retrofit|ktor-client|volley|cronet|firebase|play-services|admob|android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)|android\.webkit" app/build.gradle; then
             echo "ERROR: Forbidden online dependency or WebView/network permission reference found in app/build.gradle"
+            exit 1
+          fi
+          if [ -e app/src/main/assets/index.html ]; then
+            echo "ERROR: Legacy WebView asset app/src/main/assets/index.html found"
+            exit 1
+          fi
+          if [ -e app/src/main/assets/katex ]; then
+            echo "ERROR: Legacy KaTeX asset app/src/main/assets/katex found"
             exit 1
           fi
           echo "Source & Gradle offline policy checks passed"
