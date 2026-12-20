@@ -142,7 +142,7 @@ class CalculatorViewModel internal constructor(
 
     fun onClear() {
         liveEvalJob?.cancel()
-        solveJob?.cancel()
+        cancelActiveSolve()
         overviewJob?.cancel()
         exprBuffer.clear()
         _uiState.value = CalculatorUiState(
@@ -200,7 +200,7 @@ class CalculatorViewModel internal constructor(
         val settingsSnap = currentSettings
         val ansSnap = lastAnsValue
 
-        solveJob?.cancel()
+        cancelActiveSolve()
         overviewJob?.cancel()
         solveJob = coroutineScope.launch {
             // Immediate Rust evaluation first when scalar-compatible
@@ -253,8 +253,6 @@ class CalculatorViewModel internal constructor(
                 lastAnsValue = parseFiniteDouble(res.decimal)
                     ?: parseFiniteDouble(res.result)
                     ?: immediateScalar?.takeIf { it.ok }?.value?.takeIf { it.isFinite() }
-                val commitVal = res.decimal.ifBlank { res.result }
-                launch { sympyBridge.commitAns(commitVal) }
                 launch {
                     historyRepository.addEntry(
                         expression = cmd,
@@ -282,7 +280,7 @@ class CalculatorViewModel internal constructor(
     fun runSuggestion(item: SuggestItem) {
         if (item.k.isBlank()) return
         val settingsSnap = currentSettings
-        solveJob?.cancel()
+        cancelActiveSolve()
         overviewJob?.cancel()
         solveJob = coroutineScope.launch {
             _uiState.update { it.copy(isSolving = true) }
@@ -349,6 +347,20 @@ class CalculatorViewModel internal constructor(
                 }
             }
         }
+    }
+
+    private fun cancelActiveSolve() {
+        val wasActive = solveJob?.isActive == true
+        solveJob?.cancel()
+        solveJob = null
+        if (wasActive) {
+            sympyBridge.cancelAll()
+        }
+    }
+
+    override fun onCleared() {
+        cancelActiveSolve()
+        super.onCleared()
     }
 
     private fun syncBufferState(clearSympyResult: Boolean, closeHistory: Boolean = false) {

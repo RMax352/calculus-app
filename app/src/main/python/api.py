@@ -1364,7 +1364,7 @@ def _uses_ans(a, b, c, d):
             return True
     return False
 
-def _cache_key(kind, a, b, c, d, include_curves=True):
+def _cache_key(kind, a="", b="", c="", d="", include_curves=True):
     ans_key = str(SESSION['ans']) if _uses_ans(a, b, c, d) else ''
     return (
         kind, a, b, c, d,
@@ -1557,13 +1557,13 @@ def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True):
     live = (kind == 'live')
     inner = 'smart' if live else kind
     if live and b in ('laplace', 'ilaplace', 'ftrans', 'iftrans', 'ztrans', 'iztrans'): inner = b; b = ''
-    if not live:
-        precompute_clean()
     key = _cache_key(inner, a, b, c, d, include_curves)
     cached = _cache_lookup(key, inner, live)
     if cached is not None:
         if inner != 'smart' and inner not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
         return cached
+    if not live:
+        precompute_clean()
     box = {}
     def w():
         _TL.live = live

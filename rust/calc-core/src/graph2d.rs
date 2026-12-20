@@ -1,4 +1,4 @@
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::f64::consts::TAU;
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
@@ -544,8 +544,7 @@ pub fn sample_implicit(
             let node = &nodes[curr as usize];
             poly.push(node.pt);
             let mut next = u32::MAX;
-            for k in 0..(node.deg as usize) {
-                let cand = node.nbrs[k];
+            for &cand in node.nbrs.iter().take(node.deg as usize) {
                 if cand != prev && !visited[cand as usize] {
                     next = cand;
                     break;
@@ -575,8 +574,7 @@ pub fn sample_implicit(
             let node = &nodes[curr as usize];
             poly.push(node.pt);
             let mut next = u32::MAX;
-            for k in 0..(node.deg as usize) {
-                let cand = node.nbrs[k];
+            for &cand in node.nbrs.iter().take(node.deg as usize) {
                 if cand != prev && !visited[cand as usize] {
                     next = cand;
                     break;

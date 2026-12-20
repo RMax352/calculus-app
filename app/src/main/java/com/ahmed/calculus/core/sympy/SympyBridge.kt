@@ -13,6 +13,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -266,6 +267,7 @@ class SympyBridge internal constructor(
                 syncPendingAngleLocked()
                 gateway.runLimited(kind, a, b, c, d, timeoutSeconds)
             }
+            ensureActive()
             val translator = translatorDeferred.await()
             val parsed = SympyResult.fromJson(rawJson)
             translator.translateSympyResult(parsed, lang)

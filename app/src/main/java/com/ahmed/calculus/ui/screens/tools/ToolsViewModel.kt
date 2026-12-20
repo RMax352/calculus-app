@@ -597,7 +597,7 @@ class ToolsViewModel : ViewModel() {
                 result = "$v ${state.unitTo}",
                 latex = "$v\\,\\text{${state.unitTo}}"
             )
-            activeJob?.cancel()
+            cancelActiveSolve(sympyBridge)
             requestToken++
             toolResults[ToolId.UNITS] = res
             _uiState.update { it.copy(isLoading = false, result = res) }
@@ -667,13 +667,22 @@ class ToolsViewModel : ViewModel() {
         ToolId.PRACTICE -> ToolsPayloadBuilder.buildPracticeGenerate(state.practiceTopic, state.practiceLevel)
     }
 
+    private fun cancelActiveSolve(sympyBridge: SympyBridge) {
+        val wasActive = activeJob?.isActive == true
+        activeJob?.cancel()
+        activeJob = null
+        if (wasActive) {
+            sympyBridge.cancelAll()
+        }
+    }
+
     private fun executePayload(
         sympyBridge: SympyBridge,
         targetTool: ToolId,
         payload: SympyPayload,
         lang: String
     ) {
-        activeJob?.cancel()
+        cancelActiveSolve(sympyBridge)
         val token = ++requestToken
         activeJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
@@ -1339,7 +1348,7 @@ class ToolsViewModel : ViewModel() {
     fun generatePracticeProblem(sympyBridge: SympyBridge, lang: String) {
         val state = _uiState.value
         val payload = ToolsPayloadBuilder.buildPracticeGenerate(state.practiceTopic, state.practiceLevel)
-        activeJob?.cancel()
+        cancelActiveSolve(sympyBridge)
         val token = ++requestToken
         activeJob = viewModelScope.launch {
             _uiState.update {
@@ -1404,7 +1413,7 @@ class ToolsViewModel : ViewModel() {
             problemExpr = state.practiceProblemExpr,
             userAnswer = state.practiceUserAnswer
         )
-        activeJob?.cancel()
+        cancelActiveSolve(sympyBridge)
         val token = ++requestToken
         activeJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
