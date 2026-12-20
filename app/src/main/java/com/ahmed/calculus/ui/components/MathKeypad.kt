@@ -7,7 +7,6 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Backspace
@@ -33,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -48,12 +47,12 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.ahmed.calculus.core.expr.ConstKind
@@ -65,30 +64,45 @@ import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.settings.KeyShapeStyle
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
 
-private enum class KeyRole {
+internal const val MICRO_LABEL_ALPHA = 0.65f
+internal const val CURSOR_UP_MICRO_HINT = "▲"
+internal const val CURSOR_DOWN_MICRO_HINT = "▼"
+
+internal enum class KeyRole {
     DIGIT,
     OPERATOR,
     CLEAR,
     EQUAL
 }
 
-private enum class CalcDrawerTab {
+internal enum class CalcDrawerTab {
     ALGEBRA,
     TRIG,
-    CALCULUS
+    CALCULUS;
+
+    fun label(strings: UiStrings): String = when (this) {
+        ALGEBRA -> strings.keypadTabAlgebra
+        TRIG -> strings.keypadTabTrig
+        CALCULUS -> strings.keypadTabCalculus
+    }
 }
 
-private enum class GraphDrawerTab {
+internal enum class GraphDrawerTab {
     FUNCTIONS,
-    TRIG_CONST
+    TRIG_CONST;
+
+    fun label(strings: UiStrings): String = when (this) {
+        FUNCTIONS -> strings.keypadTabFunctions
+        TRIG_CONST -> strings.keypadTabTrigConst
+    }
 }
 
-private data class KeyVariant(
+internal data class KeyVariant(
     val label: String,
     val tokens: List<MathKeyToken>
 )
 
-private sealed interface DrawerKeySpec {
+internal sealed interface DrawerKeySpec {
     data class Action(
         val label: String,
         val tokens: List<MathKeyToken>,
@@ -102,6 +116,70 @@ private sealed interface DrawerKeySpec {
         val onToggle: () -> Unit
     ) : DrawerKeySpec
 }
+
+internal data class KeypadLayoutMetrics(
+    val rowSpacing: Dp,
+    val colSpacing: Dp,
+    val drawerGap: Dp,
+    val primaryKeyHeight: Dp,
+    val drawerKeyHeight: Dp = 48.dp,
+    val layerControlBarHeight: Dp = 48.dp,
+    val tabButtonHeight: Dp = 48.dp,
+    val controlIconPillWidth: Dp = 48.dp,
+    val controlIconPillHeight: Dp = 48.dp,
+    val variantChipMinWidth: Dp = 48.dp,
+    val variantChipHeight: Dp = 48.dp
+)
+
+internal fun keypadLayoutMetricsFor(
+    style: KeyShapeStyle,
+    isDrawerOpen: Boolean
+): KeypadLayoutMetrics = when (style) {
+    KeyShapeStyle.COMPACT -> KeypadLayoutMetrics(
+        rowSpacing = 4.dp,
+        colSpacing = 4.dp,
+        drawerGap = 4.dp,
+        primaryKeyHeight = 48.dp
+    )
+    KeyShapeStyle.GEOMETRIC, KeyShapeStyle.ROUNDED -> KeypadLayoutMetrics(
+        rowSpacing = 6.dp,
+        colSpacing = 8.dp,
+        drawerGap = 6.dp,
+        primaryKeyHeight = if (isDrawerOpen) 48.dp else 54.dp
+    )
+}
+
+internal fun keypadButtonTextStyle(role: KeyRole, typography: Typography): TextStyle = when (role) {
+    KeyRole.DIGIT -> typography.headlineMedium.copy(
+        fontWeight = FontWeight.Medium,
+        fontFeatureSettings = "tnum"
+    )
+    KeyRole.EQUAL -> typography.displaySmall.copy(
+        fontWeight = FontWeight.Bold,
+        fontFeatureSettings = "tnum"
+    )
+    KeyRole.CLEAR -> typography.titleMedium.copy(
+        fontWeight = FontWeight.Bold
+    )
+    KeyRole.OPERATOR -> typography.headlineSmall.copy(
+        fontWeight = FontWeight.Medium
+    )
+}
+
+internal fun drawerKeyTextStyle(
+    label: String,
+    isEmphasized: Boolean,
+    typography: Typography
+): TextStyle {
+    val base = if (label.length >= 4) typography.labelMedium else typography.labelLarge
+    return base.copy(fontWeight = if (isEmphasized) FontWeight.Bold else FontWeight.SemiBold)
+}
+
+internal fun layerTabTextStyle(selected: Boolean, typography: Typography): TextStyle =
+    typography.labelMedium.copy(fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+
+internal fun variantChipTextStyle(typography: Typography): TextStyle =
+    typography.labelLarge.copy(fontWeight = FontWeight.Bold)
 
 private fun trigFuncName(base: String, inv: Boolean, hyp: Boolean): String = when {
     inv && hyp -> "a${base}h"    // asinh, acosh, atanh
@@ -135,12 +213,10 @@ fun MathKeypad(
     val hasDrawerMode = showCalculusStrip || showGraphKeys
     val isDrawerOpen = hasDrawerMode && drawerExpanded
 
-    val rowSpacing = if (keyShapeStyle == KeyShapeStyle.COMPACT) 5.dp else 6.dp
-    val colSpacing = if (keyShapeStyle == KeyShapeStyle.COMPACT) 6.dp else 8.dp
-    val keyHeight = when (keyShapeStyle) {
-        KeyShapeStyle.COMPACT -> 43.dp
-        KeyShapeStyle.GEOMETRIC, KeyShapeStyle.ROUNDED -> if (isDrawerOpen) 48.dp else 54.dp
-    }
+    val metrics = keypadLayoutMetricsFor(keyShapeStyle, isDrawerOpen)
+    val rowSpacing = metrics.rowSpacing
+    val colSpacing = metrics.colSpacing
+    val keyHeight = metrics.primaryKeyHeight
 
     val currentHapticsEnabled by rememberUpdatedState(hapticsEnabled)
     val currentOnInsertToken by rememberUpdatedState(onInsertToken)
@@ -188,19 +264,13 @@ fun MathKeypad(
         verticalArrangement = Arrangement.spacedBy(rowSpacing)
     ) {
         if (showCalculusStrip) {
-            val tabLabels = remember(strings) {
-                CalcDrawerTab.entries.map { tab ->
-                    when (tab) {
-                        CalcDrawerTab.ALGEBRA -> strings.keypadTabAlgebra
-                        CalcDrawerTab.TRIG -> strings.keypadTabTrig
-                        CalcDrawerTab.CALCULUS -> strings.keypadTabCalculus
-                    }
-                }
-            }
+            val tabLabels = remember(strings) { CalcDrawerTab.entries.map { it.label(strings) } }
             LayerControlBar(
                 tabs = tabLabels,
                 selectedIndex = activeCalcTab.ordinal,
                 drawerExpanded = drawerExpanded,
+                strings = strings,
+                metrics = metrics,
                 onSelectTab = { idx ->
                     emitHaptic(false)
                     activeCalcTab = CalcDrawerTab.entries[idx]
@@ -239,23 +309,19 @@ fun MathKeypad(
                 ScientificDrawerGrid(
                     rows = rows,
                     style = keyShapeStyle,
+                    metrics = metrics,
                     hapticsEnabled = hapticsEnabled,
                     onExecuteTokens = sendTokens
                 )
             }
         } else if (showGraphKeys) {
-            val tabLabels = remember(strings) {
-                GraphDrawerTab.entries.map { tab ->
-                    when (tab) {
-                        GraphDrawerTab.FUNCTIONS -> strings.keypadTabFunctions
-                        GraphDrawerTab.TRIG_CONST -> strings.keypadTabTrigConst
-                    }
-                }
-            }
+            val tabLabels = remember(strings) { GraphDrawerTab.entries.map { it.label(strings) } }
             LayerControlBar(
                 tabs = tabLabels,
                 selectedIndex = activeGraphTab.ordinal,
                 drawerExpanded = drawerExpanded,
+                strings = strings,
+                metrics = metrics,
                 onSelectTab = { idx ->
                     emitHaptic(false)
                     activeGraphTab = GraphDrawerTab.entries[idx]
@@ -286,6 +352,7 @@ fun MathKeypad(
                 ScientificDrawerGrid(
                     rows = rows,
                     style = keyShapeStyle,
+                    metrics = metrics,
                     hapticsEnabled = hapticsEnabled,
                     onExecuteTokens = sendTokens
                 )
@@ -474,7 +541,7 @@ fun MathKeypad(
             )
             KeypadIconButton(
                 icon = Icons.AutoMirrored.Rounded.Backspace,
-                contentDescription = "Backspace",
+                contentDescription = strings.keypadBackspaceDesc,
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
@@ -504,7 +571,7 @@ fun MathKeypad(
     }
 }
 
-private fun buildCalculusDrawerRows(
+internal fun buildCalculusDrawerRows(
     tab: CalcDrawerTab,
     invActive: Boolean,
     hypActive: Boolean,
@@ -677,11 +744,6 @@ private fun buildCalculusDrawerRows(
                 )
             ),
             DrawerKeySpec.Action(
-                label = "∫ₐᵇ",
-                tokens = listOf(MathKeyToken.Integral(definite = true, variable = "x")),
-                accent = true
-            ),
-            DrawerKeySpec.Action(
                 label = "lim",
                 tokens = listOf(MathKeyToken.Limit("x")),
                 accent = true
@@ -689,6 +751,11 @@ private fun buildCalculusDrawerRows(
             DrawerKeySpec.Action(
                 label = "∑",
                 tokens = listOf(MathKeyToken.Sum("n")),
+                accent = true
+            ),
+            DrawerKeySpec.Action(
+                label = "ⁿ√",
+                tokens = listOf(MathKeyToken.Sqrt(withIndex = true)),
                 accent = true
             )
         ),
@@ -717,7 +784,7 @@ private fun buildCalculusDrawerRows(
     )
 }
 
-private fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>> = when (tab) {
+internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>> = when (tab) {
     GraphDrawerTab.FUNCTIONS -> listOf(
         listOf(
             DrawerKeySpec.Action(
@@ -870,6 +937,8 @@ private fun LayerControlBar(
     tabs: List<String>,
     selectedIndex: Int,
     drawerExpanded: Boolean,
+    strings: UiStrings,
+    metrics: KeypadLayoutMetrics,
     onSelectTab: (Int) -> Unit,
     onMoveLeft: () -> Unit,
     onMoveUp: () -> Unit,
@@ -883,8 +952,8 @@ private fun LayerControlBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(36.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+            .height(metrics.layerControlBarHeight),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Segmented M3E tabs on left
@@ -899,7 +968,7 @@ private fun LayerControlBar(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(2.dp),
+                    .padding(horizontal = 2.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -911,20 +980,20 @@ private fun LayerControlBar(
                         onClick = { onSelectTab(index) },
                         modifier = Modifier
                             .weight(1f)
-                            .fillMaxHeight(),
+                            .height(metrics.tabButtonHeight),
                         shape = RoundedCornerShape(16.dp),
                         color = bg,
                         contentColor = fg
                     ) {
                         Box(
                             contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 4.dp)
+                            modifier = Modifier.padding(horizontal = 2.dp)
                         ) {
                             Text(
                                 text = label,
-                                fontSize = 12.5.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                style = layerTabTextStyle(selected, MaterialTheme.typography),
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
@@ -936,19 +1005,29 @@ private fun LayerControlBar(
         // Cursor ◀ ▶ + drawer collapse toggle ▾/▴ on right
         ControlIconPill(
             icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-            contentDescription = "Move cursor left",
+            contentDescription = strings.keypadCursorLeftDesc,
+            onLongClickLabel = strings.keypadCursorUpDesc,
+            microHint = CURSOR_UP_MICRO_HINT,
+            width = metrics.controlIconPillWidth,
+            height = metrics.controlIconPillHeight,
             onClick = onMoveLeft,
             onLongClick = onMoveUp
         )
         ControlIconPill(
             icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = "Move cursor right",
+            contentDescription = strings.keypadCursorRightDesc,
+            onLongClickLabel = strings.keypadCursorDownDesc,
+            microHint = CURSOR_DOWN_MICRO_HINT,
+            width = metrics.controlIconPillWidth,
+            height = metrics.controlIconPillHeight,
             onClick = onMoveRight,
             onLongClick = onMoveDown
         )
         ControlIconPill(
             icon = if (drawerExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-            contentDescription = if (drawerExpanded) "Collapse scientific drawer" else "Expand scientific drawer",
+            contentDescription = if (drawerExpanded) strings.keypadCollapseDrawerDesc else strings.keypadExpandDrawerDesc,
+            width = metrics.controlIconPillWidth,
+            height = metrics.controlIconPillHeight,
             selected = !drawerExpanded,
             onClick = onToggleDrawer
         )
@@ -960,7 +1039,11 @@ private fun LayerControlBar(
 private fun ControlIconPill(
     icon: ImageVector,
     contentDescription: String,
+    width: Dp,
+    height: Dp,
     selected: Boolean = false,
+    microHint: String? = null,
+    onLongClickLabel: String? = null,
     onClick: () -> Unit,
     onLongClick: (() -> Unit)? = null
 ) {
@@ -971,22 +1054,37 @@ private fun ControlIconPill(
 
     Surface(
         modifier = Modifier
-            .size(width = 36.dp, height = 36.dp)
+            .size(width = width, height = height)
             .clip(shape)
             .combinedClickable(
                 onClick = onClick,
-                onLongClick = onLongClick
+                onLongClick = onLongClick,
+                onLongClickLabel = onLongClickLabel
             ),
         shape = shape,
         color = bg,
         contentColor = fg,
         border = BorderStroke(1.dp, LocalCalculusColors.current.subtleBorder)
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (microHint != null) {
+                Text(
+                    text = microHint,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .padding(top = 2.dp, end = 4.dp),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = fg.copy(alpha = MICRO_LABEL_ALPHA),
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
             Icon(
                 imageVector = icon,
                 contentDescription = contentDescription,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(20.dp)
             )
         }
     }
@@ -996,10 +1094,11 @@ private fun ControlIconPill(
 private fun ScientificDrawerGrid(
     rows: List<List<DrawerKeySpec>>,
     style: KeyShapeStyle,
+    metrics: KeypadLayoutMetrics,
     hapticsEnabled: Boolean,
     onExecuteTokens: (tokens: List<MathKeyToken>, fromVariant: Boolean) -> Unit
 ) {
-    val gap = if (style == KeyShapeStyle.COMPACT) 5.dp else 6.dp
+    val gap = metrics.drawerGap
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -1014,6 +1113,7 @@ private fun ScientificDrawerGrid(
                     DrawerKeyButton(
                         spec = spec,
                         style = style,
+                        metrics = metrics,
                         hapticsEnabled = hapticsEnabled,
                         modifier = Modifier.weight(1f),
                         onExecuteTokens = onExecuteTokens
@@ -1029,6 +1129,7 @@ private fun ScientificDrawerGrid(
 private fun DrawerKeyButton(
     spec: DrawerKeySpec,
     style: KeyShapeStyle,
+    metrics: KeypadLayoutMetrics,
     hapticsEnabled: Boolean,
     modifier: Modifier = Modifier,
     onExecuteTokens: (tokens: List<MathKeyToken>, fromVariant: Boolean) -> Unit
@@ -1077,7 +1178,7 @@ private fun DrawerKeyButton(
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
+                .height(metrics.drawerKeyHeight)
                 .clip(shape)
                 .combinedClickable(
                     onClick = {
@@ -1104,28 +1205,37 @@ private fun DrawerKeyButton(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (variants.isNotEmpty()) {
-                    Box(
+                    Text(
+                        text = variants.first().label,
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(top = 5.dp, end = 6.dp)
-                            .size(4.dp)
-                            .clip(CircleShape)
-                            .background(scheme.primary.copy(alpha = 0.78f))
+                            .padding(top = 2.dp, end = 5.dp),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = fg.copy(alpha = MICRO_LABEL_ALPHA),
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Clip
                     )
                 }
                 Text(
                     text = label,
-                    modifier = Modifier.align(Alignment.Center),
-                    fontSize = if (label.length >= 4) 13.sp else 14.5.sp,
-                    fontWeight = if (isActiveToggle || isAccent) FontWeight.Bold else FontWeight.SemiBold,
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(top = if (variants.isNotEmpty()) 6.dp else 0.dp),
+                    style = drawerKeyTextStyle(
+                        label = label,
+                        isEmphasized = isActiveToggle || isAccent,
+                        typography = MaterialTheme.typography
+                    ),
                     maxLines = 1,
+                    softWrap = false,
                     overflow = TextOverflow.Clip
                 )
             }
         }
 
         if (showVariantsPopup && variants.isNotEmpty()) {
-            val popupOffsetY = with(density) { (-46).dp.roundToPx() }
+            val popupOffsetY = with(density) { (-62).dp.roundToPx() }
             Popup(
                 alignment = Alignment.TopCenter,
                 offset = IntOffset(0, popupOffsetY),
@@ -1157,16 +1267,16 @@ private fun DrawerKeyButton(
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .widthIn(min = 38.dp)
-                                        .height(34.dp)
-                                        .padding(horizontal = 10.dp),
+                                        .widthIn(min = metrics.variantChipMinWidth)
+                                        .height(metrics.variantChipHeight)
+                                        .padding(horizontal = 12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
                                         text = variant.label,
-                                        fontSize = 14.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1
+                                        style = variantChipTextStyle(MaterialTheme.typography),
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                 }
                             }
@@ -1220,18 +1330,9 @@ private fun KeypadButton(
             } else {
                 Text(
                     text = label,
-                    fontSize = when (role) {
-                        KeyRole.DIGIT -> 21.sp
-                        KeyRole.EQUAL -> 25.sp
-                        KeyRole.CLEAR -> 16.5.sp
-                        KeyRole.OPERATOR -> 20.sp
-                    },
-                    fontWeight = if (role == KeyRole.EQUAL || role == KeyRole.CLEAR) {
-                        FontWeight.Bold
-                    } else {
-                        FontWeight.Medium
-                    },
-                    maxLines = 1
+                    style = keypadButtonTextStyle(role, MaterialTheme.typography),
+                    maxLines = 1,
+                    softWrap = false
                 )
             }
         }
@@ -1279,17 +1380,17 @@ private val DrawerShapeCompact = RoundedCornerShape(10.dp)
 private val DrawerShapeGeometric = RoundedCornerShape(13.dp)
 private val DrawerShapeRounded = RoundedCornerShape(20.dp)
 
-private val KeyShapeCompact = RoundedCornerShape(12.dp)
+private val KeyShapeCompact = RoundedCornerShape(10.dp)
 private val KeyShapeGeometricDigit = RoundedCornerShape(16.dp)
 private val KeyShapePill = RoundedCornerShape(28.dp)
 
-private fun drawerKeyShapeFor(style: KeyShapeStyle): RoundedCornerShape = when (style) {
+internal fun drawerKeyShapeFor(style: KeyShapeStyle): RoundedCornerShape = when (style) {
     KeyShapeStyle.COMPACT -> DrawerShapeCompact
     KeyShapeStyle.GEOMETRIC -> DrawerShapeGeometric
     KeyShapeStyle.ROUNDED -> DrawerShapeRounded
 }
 
-private fun keyShapeFor(
+internal fun keyShapeFor(
     role: KeyRole,
     style: KeyShapeStyle
 ): RoundedCornerShape = when (style) {

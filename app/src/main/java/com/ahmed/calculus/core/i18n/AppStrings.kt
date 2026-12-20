@@ -98,7 +98,14 @@ data class UiStrings(
     val settingsAbout: String,
     val settingsAboutOffline: String,
     val settingsDarkEmeraldPaletteNote: String,
-    val pdfExportError: String
+    val pdfExportError: String,
+    val keypadBackspaceDesc: String,
+    val keypadCursorLeftDesc: String,
+    val keypadCursorRightDesc: String,
+    val keypadCursorUpDesc: String,
+    val keypadCursorDownDesc: String,
+    val keypadCollapseDrawerDesc: String,
+    val keypadExpandDrawerDesc: String
 )
 
 object AppStrings {
@@ -200,7 +207,14 @@ object AppStrings {
         settingsAbout = "Sobre",
         settingsAboutOffline = "100% Offline — zero permissões de rede, zero telemetria. Motores locais Rust + SymPy.",
         settingsDarkEmeraldPaletteNote = "Esmeralda Escuro usa uma paleta fixa; Cor Dinâmica e Paleta de Cores ficam desativadas.",
-        pdfExportError = "Não foi possível exportar o PDF."
+        pdfExportError = "Não foi possível exportar o PDF.",
+        keypadBackspaceDesc = "Apagar",
+        keypadCursorLeftDesc = "Mover cursor para a esquerda",
+        keypadCursorRightDesc = "Mover cursor para a direita",
+        keypadCursorUpDesc = "Mover cursor para cima",
+        keypadCursorDownDesc = "Mover cursor para baixo",
+        keypadCollapseDrawerDesc = "Recolher painel científico",
+        keypadExpandDrawerDesc = "Expandir painel científico"
     )
 
     val En = UiStrings(
@@ -301,7 +315,14 @@ object AppStrings {
         settingsAbout = "About",
         settingsAboutOffline = "100% Offline — zero network permissions, zero telemetry. Local Rust + SymPy engines.",
         settingsDarkEmeraldPaletteNote = "Dark Emerald uses a fixed palette; Dynamic Color and Seed Palette are disabled.",
-        pdfExportError = "Could not export PDF."
+        pdfExportError = "Could not export PDF.",
+        keypadBackspaceDesc = "Backspace",
+        keypadCursorLeftDesc = "Move cursor left",
+        keypadCursorRightDesc = "Move cursor right",
+        keypadCursorUpDesc = "Move cursor up",
+        keypadCursorDownDesc = "Move cursor down",
+        keypadCollapseDrawerDesc = "Collapse scientific drawer",
+        keypadExpandDrawerDesc = "Expand scientific drawer"
     )
 
     fun forLanguage(langCode: String): UiStrings =
