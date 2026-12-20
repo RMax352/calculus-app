@@ -104,8 +104,18 @@ def evaluate(text):
     from engine import norm, TR, S
     from sympy.parsing.sympy_parser import parse_expr
     raw = text
-    m = re.split(r'\s+(?:to|in|الى|إلى|ب)\s+', raw.strip(), maxsplit=1)
-    expr_txt = m[0]; target_txt = m[1] if len(m) > 1 else None
+    stripped = raw.strip()
+    m = re.split(r'\s*(?:->|→)\s*|\s+(?:to|الى|إلى|ب)\s+', stripped, maxsplit=1, flags=re.IGNORECASE)
+    if len(m) > 1:
+        expr_txt, target_txt = m[0], m[1]
+    else:
+        expr_txt, target_txt = stripped, None
+        for _im in re.finditer(r'\s+in\s+', stripped, flags=re.IGNORECASE):
+            _lhs = stripped[:_im.start()].strip()
+            _rhs = stripped[_im.end():].strip()
+            if _lhs and _rhs and not re.search(r'(?:^|[\s(+\-*/])\d+(?:\.\d+)?$', _lhs) and not re.match(r'^[+\-*/^]', _rhs):
+                expr_txt, target_txt = _lhs, _rhs
+                break
     def to_q(t):
         t = norm(t)
         t = re.sub(r'/\s*(\d+(?:\.\d+)?\s*[A-Za-zΩµ][A-Za-z0-9\^]*(?:\s*\*\s*[A-Za-zΩµ][A-Za-z0-9\^]*)*)', lambda m_: '/(' + m_.group(1) + ')', t)
@@ -118,6 +128,7 @@ def evaluate(text):
         t = re.sub(r'\)\s*\(', ')*(', t)
         t = re.sub(r'(\d)\s*\(', r'\1*(', t)
         _tt = t.replace(' ', '')
+        _tt = re.sub(r'(?<![A-Za-z0-9_])in(?![A-Za-z0-9_])', 'inch', _tt)
         if not re.fullmatch(r'[A-Za-z0-9_+\-*/().]+', _tt) or '__' in _tt or re.search(r'\.[A-Za-z_]', _tt):
             raise UnitError("مدخل الوحدات فيه رموز مش مسموحة.")
         for _w in re.findall(r'[A-Za-z_][A-Za-z0-9_]*', _tt):
