@@ -34,6 +34,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -63,6 +64,7 @@ import com.ahmed.calculus.ui.screens.tools.ToolsScreen
 import com.ahmed.calculus.ui.theme.CalculusTheme
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
 import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
 private object Routes {
@@ -98,36 +100,44 @@ fun CalculusApp(
         var pendingCalcExpr by rememberSaveable { mutableStateOf<String?>(null) }
 
         val strings = AppStrings.forLanguage(settings.language.code)
-        val sympyReady by sympyBridge.isReady.collectAsState()
         val calcColors = LocalCalculusColors.current
 
-        val openDrawer: () -> Unit = {
-            scope.launch { drawerState.open() }
+        val openDrawer: () -> Unit = remember(scope, drawerState) {
+            {
+                scope.launch { drawerState.open() }
+            }
         }
-        val openSettings: () -> Unit = {
-            navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+        val openSettings: () -> Unit = remember(navController) {
+            {
+                navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+            }
         }
 
-        val navigateToRoute: (String) -> Unit = { target ->
-            scope.launch { drawerState.close() }
-            if (target != currentRoute) {
-                navController.navigate(target) {
-                    popUpTo(Routes.CALCULATOR) {
-                        saveState = true
+        val navigateToRoute: (String) -> Unit = remember(scope, drawerState, navController) {
+            { target ->
+                scope.launch { drawerState.close() }
+                val activeRoute = navController.currentDestination?.route ?: Routes.CALCULATOR
+                if (target != activeRoute) {
+                    navController.navigate(target) {
+                        popUpTo(Routes.CALCULATOR) {
+                            saveState = true
+                        }
+                        launchSingleTop = true
+                        restoreState = true
                     }
-                    launchSingleTop = true
-                    restoreState = true
                 }
             }
         }
 
-        val drawerEntries = listOf(
-            DrawerEntry(Routes.CALCULATOR, strings.navCalculator, Icons.Rounded.Calculate),
-            DrawerEntry(Routes.GRAPH, strings.navGraph, Icons.AutoMirrored.Rounded.ShowChart),
-            DrawerEntry(Routes.TOOLS, strings.navTools, Icons.Rounded.Build),
-            DrawerEntry(Routes.LIBRARY, strings.navLibrary, Icons.Rounded.Bookmarks),
-            DrawerEntry(Routes.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
-        )
+        val drawerEntries = remember(strings) {
+            listOf(
+                DrawerEntry(Routes.CALCULATOR, strings.navCalculator, Icons.Rounded.Calculate),
+                DrawerEntry(Routes.GRAPH, strings.navGraph, Icons.AutoMirrored.Rounded.ShowChart),
+                DrawerEntry(Routes.TOOLS, strings.navTools, Icons.Rounded.Build),
+                DrawerEntry(Routes.LIBRARY, strings.navLibrary, Icons.Rounded.Bookmarks),
+                DrawerEntry(Routes.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
+            )
+        }
 
         val calculatorViewModel: CalculatorViewModel = viewModel(
             factory = CalculatorViewModel.Factory(
@@ -158,24 +168,11 @@ fun CalculusApp(
                             color = MaterialTheme.colorScheme.primary
                         )
                         Spacer(modifier = Modifier.height(6.dp))
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(8.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (sympyReady) calcColors.sympyReady else calcColors.sympyLoading
-                                    )
-                            )
-                            Text(
-                                text = if (sympyReady) strings.sympyReady else strings.sympyLoading,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
+                        DrawerSympyReadinessRow(
+                            isSympyReadyFlow = sympyBridge.isReady,
+                            readyText = strings.sympyReady,
+                            loadingText = strings.sympyLoading
+                        )
                     }
 
                     HorizontalDivider(
@@ -304,5 +301,33 @@ fun CalculusApp(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun DrawerSympyReadinessRow(
+    isSympyReadyFlow: StateFlow<Boolean>,
+    readyText: String,
+    loadingText: String
+) {
+    val sympyReady by isSympyReadyFlow.collectAsState()
+    val calcColors = LocalCalculusColors.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(8.dp)
+                .clip(CircleShape)
+                .background(
+                    if (sympyReady) calcColors.sympyReady else calcColors.sympyLoading
+                )
+        )
+        Text(
+            text = if (sympyReady) readyText else loadingText,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
