@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::f64::consts::{E, PI, TAU};
+use std::mem::MaybeUninit;
 use num_complex::Complex64;
 
 use crate::parser::{self, BinOp, ConstKind, Expr};
@@ -27,6 +28,9 @@ enum Op {
     Div,
     Mod,
     Pow,
+    Sq,
+    Cube,
+    PowI(i32),
     Sin,
     Cos,
     Tan,
@@ -63,6 +67,7 @@ enum Op {
 pub struct CompiledExpr {
     ops: Vec<Op>,
     pub symbols: Vec<String>,
+    stack_valid: bool,
 }
 
 impl CompiledExpr {
@@ -72,7 +77,96 @@ impl CompiledExpr {
         let mut symbols = Vec::new();
         let mut sym_map: HashMap<String, u16> = HashMap::new();
         Self::emit(&ast, &mut ops, &mut symbols, &mut sym_map)?;
-        Ok(Self { ops, symbols })
+        let stack_valid = Self::validate_stack(&ops);
+        Ok(Self {
+            ops,
+            symbols,
+            stack_valid,
+        })
+    }
+
+    fn validate_stack(ops: &[Op]) -> bool {
+        let mut sp: usize = 0;
+        for &op in ops {
+            match op {
+                Op::PushNum(_) | Op::PushImag | Op::LoadVar(_) => {
+                    if sp >= STACK_CAP {
+                        return false;
+                    }
+                    sp += 1;
+                }
+                Op::Add
+                | Op::Sub
+                | Op::Mul
+                | Op::Div
+                | Op::Mod
+                | Op::Pow
+                | Op::Atan2
+                | Op::LogBase
+                | Op::Min
+                | Op::Max => {
+                    if sp < 2 {
+                        return false;
+                    }
+                    sp -= 1;
+                }
+                Op::Neg
+                | Op::Fact
+                | Op::Percent
+                | Op::Sq
+                | Op::Cube
+                | Op::PowI(_)
+                | Op::Sin
+                | Op::Cos
+                | Op::Tan
+                | Op::Csc
+                | Op::Sec
+                | Op::Cot
+                | Op::Asin
+                | Op::Acos
+                | Op::Atan
+                | Op::Sinh
+                | Op::Cosh
+                | Op::Tanh
+                | Op::Asinh
+                | Op::Acosh
+                | Op::Atanh
+                | Op::Exp
+                | Op::Ln
+                | Op::Log10
+                | Op::Log2
+                | Op::Abs
+                | Op::Sqrt
+                | Op::Cbrt
+                | Op::Floor
+                | Op::Ceil
+                | Op::Round
+                | Op::Sign => {
+                    if sp < 1 {
+                        return false;
+                    }
+                }
+            }
+        }
+        sp == 1
+    }
+
+    fn const_int_exponent(expr: &Expr) -> Option<i32> {
+        match expr {
+            Expr::Num(v) => {
+                if v.is_finite()
+                    && v.fract() == 0.0
+                    && *v >= i32::MIN as f64
+                    && *v <= i32::MAX as f64
+                {
+                    Some(*v as i32)
+                } else {
+                    None
+                }
+            }
+            Expr::Neg(inner) => Self::const_int_exponent(inner).and_then(|n| n.checked_neg()),
+            _ => None,
+        }
     }
 
     fn intern_var(name: &str, symbols: &mut Vec<String>, sym_map: &mut HashMap<String, u16>) -> u16 {
@@ -116,6 +210,17 @@ impl CompiledExpr {
                 ops.push(Op::Percent);
             }
             Expr::BinOp(op, lhs, rhs) => {
+                if *op == BinOp::Pow {
+                    if let Some(n) = Self::const_int_exponent(rhs) {
+                        Self::emit(lhs, ops, symbols, sym_map)?;
+                        match n {
+                            2 => ops.push(Op::Sq),
+                            3 => ops.push(Op::Cube),
+                            other => ops.push(Op::PowI(other)),
+                        }
+                        return Ok(());
+                    }
+                }
                 Self::emit(lhs, ops, symbols, sym_map)?;
                 Self::emit(rhs, ops, symbols, sym_map)?;
                 ops.push(match op {
@@ -192,128 +297,174 @@ impl CompiledExpr {
 
     #[inline]
     pub fn eval_f64(&self, env: &[f64]) -> f64 {
-        self.eval_f64_with_angle(env, AngleMode::Rad)
+        self.eval_f64_inner::<true>(env, 1.0, 1.0)
     }
 
+    #[inline]
     pub fn eval_f64_with_angle(&self, env: &[f64], angle_mode: AngleMode) -> f64 {
-        let (to_rad, from_rad) = match angle_mode {
-            AngleMode::Rad => (1.0, 1.0),
-            AngleMode::Deg => (PI / 180.0, 180.0 / PI),
-            AngleMode::Grad => (PI / 200.0, 200.0 / PI),
-        };
+        match angle_mode {
+            AngleMode::Rad => self.eval_f64_inner::<true>(env, 1.0, 1.0),
+            AngleMode::Deg => self.eval_f64_inner::<false>(env, PI / 180.0, 180.0 / PI),
+            AngleMode::Grad => self.eval_f64_inner::<false>(env, PI / 200.0, 200.0 / PI),
+        }
+    }
 
-        let mut stack = [0.0f64; STACK_CAP];
+    fn eval_f64_inner<const RAD_ONLY: bool>(&self, env: &[f64], to_rad: f64, from_rad: f64) -> f64 {
+        if !self.stack_valid {
+            return f64::NAN;
+        }
+
+        // SAFETY: `self.stack_valid` guarantees every read/mut accesses an index < sp that was
+        // previously written via `MaybeUninit::write`, every push has `sp < STACK_CAP`, and `sp == 1` at exit.
+        let mut stack = [MaybeUninit::<f64>::uninit(); STACK_CAP];
         let mut sp: usize = 0;
 
         for &op in &self.ops {
             match op {
                 Op::PushNum(v) => {
-                    if sp >= STACK_CAP {
-                        return f64::NAN;
-                    }
-                    stack[sp] = v;
+                    stack[sp].write(v);
                     sp += 1;
                 }
                 Op::PushImag => return f64::NAN,
                 Op::LoadVar(idx) => {
-                    if sp >= STACK_CAP {
-                        return f64::NAN;
-                    }
-                    stack[sp] = *env.get(idx as usize).unwrap_or(&f64::NAN);
+                    let v = *env.get(idx as usize).unwrap_or(&f64::NAN);
+                    stack[sp].write(v);
                     sp += 1;
                 }
                 Op::Neg => {
-                    stack[sp - 1] = -stack[sp - 1];
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = -*top;
                 }
                 Op::Fact => {
-                    stack[sp - 1] = factorial_f64(stack[sp - 1]);
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = factorial_f64(*top);
                 }
                 Op::Percent => {
-                    stack[sp - 1] *= 0.01;
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top *= 0.01;
                 }
                 Op::Add => {
                     sp -= 1;
-                    stack[sp - 1] += stack[sp];
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs += rhs;
                 }
                 Op::Sub => {
                     sp -= 1;
-                    stack[sp - 1] -= stack[sp];
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs -= rhs;
                 }
                 Op::Mul => {
                     sp -= 1;
-                    stack[sp - 1] *= stack[sp];
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs *= rhs;
                 }
                 Op::Div => {
                     sp -= 1;
-                    stack[sp - 1] /= stack[sp];
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs /= rhs;
                 }
                 Op::Mod => {
                     sp -= 1;
-                    stack[sp - 1] %= stack[sp];
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs %= rhs;
                 }
                 Op::Pow => {
                     sp -= 1;
-                    let base = stack[sp - 1];
-                    let exp = stack[sp];
-                    stack[sp - 1] = base.powf(exp);
+                    let exp = unsafe { stack[sp].assume_init() };
+                    let base = unsafe { stack[sp - 1].assume_init_mut() };
+                    *base = base.powf(exp);
+                }
+                Op::Sq => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let v = *top;
+                    *top = v * v;
+                }
+                Op::Cube => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let v = *top;
+                    *top = v * v * v;
+                }
+                Op::PowI(n) => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.powi(n);
                 }
                 Op::Sin => {
-                    stack[sp - 1] = clean_sin(stack[sp - 1] * to_rad);
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let rad = if RAD_ONLY { *top } else { *top * to_rad };
+                    *top = clean_sin(rad);
                 }
                 Op::Cos => {
-                    stack[sp - 1] = clean_cos(stack[sp - 1] * to_rad);
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let rad = if RAD_ONLY { *top } else { *top * to_rad };
+                    *top = clean_cos(rad);
                 }
                 Op::Tan => {
-                    let rad = stack[sp - 1] * to_rad;
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let rad = if RAD_ONLY { *top } else { *top * to_rad };
                     let c = clean_cos(rad);
                     if c == 0.0 || !c.is_finite() {
-                        stack[sp - 1] = f64::NAN;
+                        *top = f64::NAN;
                     } else {
                         let s = clean_sin(rad);
-                        stack[sp - 1] = if s == 0.0 { 0.0 } else { s / c };
+                        *top = if s == 0.0 { 0.0 } else { s / c };
                     }
                 }
                 Op::Csc => {
-                    let s = clean_sin(stack[sp - 1] * to_rad);
-                    stack[sp - 1] = if s == 0.0 || !s.is_finite() {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let rad = if RAD_ONLY { *top } else { *top * to_rad };
+                    let s = clean_sin(rad);
+                    *top = if s == 0.0 || !s.is_finite() {
                         f64::NAN
                     } else {
                         1.0 / s
                     };
                 }
                 Op::Sec => {
-                    let c = clean_cos(stack[sp - 1] * to_rad);
-                    stack[sp - 1] = if c == 0.0 || !c.is_finite() {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let rad = if RAD_ONLY { *top } else { *top * to_rad };
+                    let c = clean_cos(rad);
+                    *top = if c == 0.0 || !c.is_finite() {
                         f64::NAN
                     } else {
                         1.0 / c
                     };
                 }
                 Op::Cot => {
-                    let rad = stack[sp - 1] * to_rad;
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let rad = if RAD_ONLY { *top } else { *top * to_rad };
                     let s = clean_sin(rad);
                     if s == 0.0 || !s.is_finite() {
-                        stack[sp - 1] = f64::NAN;
+                        *top = f64::NAN;
                     } else {
                         let c = clean_cos(rad);
-                        stack[sp - 1] = if c == 0.0 { 0.0 } else { c / s };
+                        *top = if c == 0.0 { 0.0 } else { c / s };
                     }
                 }
                 Op::Asin => {
-                    let r = stack[sp - 1].asin() * from_rad;
-                    stack[sp - 1] = if r.abs() < 1e-14 && stack[sp - 1].abs() > 1e-12 {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let v = *top;
+                    let r = if RAD_ONLY { v.asin() } else { v.asin() * from_rad };
+                    *top = if r.abs() < 1e-14 && v.abs() > 1e-12 {
                         0.0
                     } else {
                         r
                     };
                 }
                 Op::Acos => {
-                    let r = stack[sp - 1].acos() * from_rad;
-                    stack[sp - 1] = if r.abs() < 1e-14 { 0.0 } else { r };
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let r = if RAD_ONLY { top.acos() } else { top.acos() * from_rad };
+                    *top = if r.abs() < 1e-14 { 0.0 } else { r };
                 }
                 Op::Atan => {
-                    let r = stack[sp - 1].atan() * from_rad;
-                    stack[sp - 1] = if r.abs() < 1e-14 && stack[sp - 1].abs() > 1e-12 {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let v = *top;
+                    let r = if RAD_ONLY { v.atan() } else { v.atan() * from_rad };
+                    *top = if r.abs() < 1e-14 && v.abs() > 1e-12 {
                         0.0
                     } else {
                         r
@@ -321,32 +472,89 @@ impl CompiledExpr {
                 }
                 Op::Atan2 => {
                     sp -= 1;
-                    let r = stack[sp - 1].atan2(stack[sp]) * from_rad;
-                    stack[sp - 1] = if r.abs() < 1e-14 { 0.0 } else { r };
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    let r = if RAD_ONLY {
+                        lhs.atan2(rhs)
+                    } else {
+                        lhs.atan2(rhs) * from_rad
+                    };
+                    *lhs = if r.abs() < 1e-14 { 0.0 } else { r };
                 }
-                Op::Sinh => stack[sp - 1] = stack[sp - 1].sinh(),
-                Op::Cosh => stack[sp - 1] = stack[sp - 1].cosh(),
-                Op::Tanh => stack[sp - 1] = stack[sp - 1].tanh(),
-                Op::Asinh => stack[sp - 1] = stack[sp - 1].asinh(),
-                Op::Acosh => stack[sp - 1] = stack[sp - 1].acosh(),
-                Op::Atanh => stack[sp - 1] = stack[sp - 1].atanh(),
-                Op::Exp => stack[sp - 1] = stack[sp - 1].exp(),
-                Op::Ln => stack[sp - 1] = stack[sp - 1].ln(),
-                Op::Log10 => stack[sp - 1] = stack[sp - 1].log10(),
-                Op::Log2 => stack[sp - 1] = stack[sp - 1].log2(),
+                Op::Sinh => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.sinh();
+                }
+                Op::Cosh => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.cosh();
+                }
+                Op::Tanh => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.tanh();
+                }
+                Op::Asinh => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.asinh();
+                }
+                Op::Acosh => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.acosh();
+                }
+                Op::Atanh => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.atanh();
+                }
+                Op::Exp => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.exp();
+                }
+                Op::Ln => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.ln();
+                }
+                Op::Log10 => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.log10();
+                }
+                Op::Log2 => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.log2();
+                }
                 Op::LogBase => {
                     sp -= 1;
-                    stack[sp - 1] = stack[sp - 1].log(stack[sp]);
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs = lhs.log(rhs);
                 }
-                Op::Abs => stack[sp - 1] = stack[sp - 1].abs(),
-                Op::Sqrt => stack[sp - 1] = stack[sp - 1].sqrt(),
-                Op::Cbrt => stack[sp - 1] = stack[sp - 1].cbrt(),
-                Op::Floor => stack[sp - 1] = stack[sp - 1].floor(),
-                Op::Ceil => stack[sp - 1] = stack[sp - 1].ceil(),
-                Op::Round => stack[sp - 1] = stack[sp - 1].round(),
+                Op::Abs => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.abs();
+                }
+                Op::Sqrt => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.sqrt();
+                }
+                Op::Cbrt => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.cbrt();
+                }
+                Op::Floor => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.floor();
+                }
+                Op::Ceil => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.ceil();
+                }
+                Op::Round => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.round();
+                }
                 Op::Sign => {
-                    let v = stack[sp - 1];
-                    stack[sp - 1] = if v.is_nan() {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let v = *top;
+                    *top = if v.is_nan() {
                         f64::NAN
                     } else if v > 0.0 {
                         1.0
@@ -358,136 +566,252 @@ impl CompiledExpr {
                 }
                 Op::Min => {
                     sp -= 1;
-                    stack[sp - 1] = stack[sp - 1].min(stack[sp]);
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs = lhs.min(rhs);
                 }
                 Op::Max => {
                     sp -= 1;
-                    stack[sp - 1] = stack[sp - 1].max(stack[sp]);
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs = lhs.max(rhs);
                 }
             }
         }
-        if sp == 1 {
-            stack[0]
-        } else {
-            f64::NAN
-        }
+        unsafe { stack[0].assume_init() }
     }
 
     #[inline]
     pub fn eval_complex(&self, env: &[Complex64]) -> Complex64 {
-        let mut stack = [Complex64::new(0.0, 0.0); STACK_CAP];
+        if !self.stack_valid {
+            return Complex64::new(f64::NAN, f64::NAN);
+        }
+
+        // SAFETY: `self.stack_valid` guarantees every read/mut accesses an initialized slot and `sp == 1` at exit.
+        let mut stack = [MaybeUninit::<Complex64>::uninit(); STACK_CAP];
         let mut sp: usize = 0;
 
         for &op in &self.ops {
             match op {
                 Op::PushNum(v) => {
-                    if sp >= STACK_CAP {
-                        return Complex64::new(f64::NAN, f64::NAN);
-                    }
-                    stack[sp] = Complex64::new(v, 0.0);
+                    stack[sp].write(Complex64::new(v, 0.0));
                     sp += 1;
                 }
                 Op::PushImag => {
-                    if sp >= STACK_CAP {
-                        return Complex64::new(f64::NAN, f64::NAN);
-                    }
-                    stack[sp] = Complex64::i();
+                    stack[sp].write(Complex64::i());
                     sp += 1;
                 }
                 Op::LoadVar(idx) => {
-                    if sp >= STACK_CAP {
-                        return Complex64::new(f64::NAN, f64::NAN);
-                    }
-                    stack[sp] = *env.get(idx as usize).unwrap_or(&Complex64::new(f64::NAN, f64::NAN));
+                    let v = *env
+                        .get(idx as usize)
+                        .unwrap_or(&Complex64::new(f64::NAN, f64::NAN));
+                    stack[sp].write(v);
                     sp += 1;
                 }
-                Op::Neg => stack[sp - 1] = -stack[sp - 1],
+                Op::Neg => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = -*top;
+                }
                 Op::Fact => {
-                    let v = stack[sp - 1];
-                    stack[sp - 1] = if v.im.abs() < 1e-14 {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let v = *top;
+                    *top = if v.im.abs() < 1e-14 {
                         Complex64::new(factorial_f64(v.re), 0.0)
                     } else {
                         Complex64::new(f64::NAN, f64::NAN)
                     };
                 }
-                Op::Percent => stack[sp - 1] *= 0.01,
+                Op::Percent => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top *= 0.01;
+                }
                 Op::Add => {
                     sp -= 1;
-                    stack[sp - 1] += stack[sp];
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs += rhs;
                 }
                 Op::Sub => {
                     sp -= 1;
-                    stack[sp - 1] -= stack[sp];
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs -= rhs;
                 }
                 Op::Mul => {
                     sp -= 1;
-                    stack[sp - 1] *= stack[sp];
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs *= rhs;
                 }
                 Op::Div => {
                     sp -= 1;
-                    stack[sp - 1] /= stack[sp];
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs /= rhs;
                 }
                 Op::Mod => {
                     sp -= 1;
-                    stack[sp - 1] = Complex64::new(stack[sp - 1].re % stack[sp].re, 0.0);
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs = Complex64::new(lhs.re % rhs.re, 0.0);
                 }
                 Op::Pow => {
                     sp -= 1;
-                    stack[sp - 1] = stack[sp - 1].powc(stack[sp]);
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs = lhs.powc(rhs);
                 }
-                Op::Sin => stack[sp - 1] = stack[sp - 1].sin(),
-                Op::Cos => stack[sp - 1] = stack[sp - 1].cos(),
-                Op::Tan => stack[sp - 1] = stack[sp - 1].tan(),
-                Op::Csc => stack[sp - 1] = Complex64::new(1.0, 0.0) / stack[sp - 1].sin(),
-                Op::Sec => stack[sp - 1] = Complex64::new(1.0, 0.0) / stack[sp - 1].cos(),
-                Op::Cot => stack[sp - 1] = Complex64::new(1.0, 0.0) / stack[sp - 1].tan(),
-                Op::Asin => stack[sp - 1] = stack[sp - 1].asin(),
-                Op::Acos => stack[sp - 1] = stack[sp - 1].acos(),
-                Op::Atan => stack[sp - 1] = stack[sp - 1].atan(),
+                Op::Sq => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let v = *top;
+                    *top = v * v;
+                }
+                Op::Cube => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let v = *top;
+                    *top = v * v * v;
+                }
+                Op::PowI(n) => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.powi(n);
+                }
+                Op::Sin => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.sin();
+                }
+                Op::Cos => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.cos();
+                }
+                Op::Tan => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.tan();
+                }
+                Op::Csc => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = Complex64::new(1.0, 0.0) / top.sin();
+                }
+                Op::Sec => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = Complex64::new(1.0, 0.0) / top.cos();
+                }
+                Op::Cot => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = Complex64::new(1.0, 0.0) / top.tan();
+                }
+                Op::Asin => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.asin();
+                }
+                Op::Acos => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.acos();
+                }
+                Op::Atan => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.atan();
+                }
                 Op::Atan2 => {
                     sp -= 1;
-                    stack[sp - 1] = Complex64::new(stack[sp - 1].re.atan2(stack[sp].re), 0.0);
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs = Complex64::new(lhs.re.atan2(rhs.re), 0.0);
                 }
-                Op::Sinh => stack[sp - 1] = stack[sp - 1].sinh(),
-                Op::Cosh => stack[sp - 1] = stack[sp - 1].cosh(),
-                Op::Tanh => stack[sp - 1] = stack[sp - 1].tanh(),
-                Op::Asinh => stack[sp - 1] = stack[sp - 1].asinh(),
-                Op::Acosh => stack[sp - 1] = stack[sp - 1].acosh(),
-                Op::Atanh => stack[sp - 1] = stack[sp - 1].atanh(),
-                Op::Exp => stack[sp - 1] = stack[sp - 1].exp(),
-                Op::Ln => stack[sp - 1] = stack[sp - 1].ln(),
-                Op::Log10 => stack[sp - 1] = stack[sp - 1].ln() / 10.0_f64.ln(),
-                Op::Log2 => stack[sp - 1] = stack[sp - 1].ln() / 2.0_f64.ln(),
+                Op::Sinh => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.sinh();
+                }
+                Op::Cosh => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.cosh();
+                }
+                Op::Tanh => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.tanh();
+                }
+                Op::Asinh => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.asinh();
+                }
+                Op::Acosh => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.acosh();
+                }
+                Op::Atanh => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.atanh();
+                }
+                Op::Exp => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.exp();
+                }
+                Op::Ln => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.ln();
+                }
+                Op::Log10 => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.ln() / 10.0_f64.ln();
+                }
+                Op::Log2 => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.ln() / 2.0_f64.ln();
+                }
                 Op::LogBase => {
                     sp -= 1;
-                    stack[sp - 1] = stack[sp - 1].ln() / stack[sp].ln();
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs = lhs.ln() / rhs.ln();
                 }
-                Op::Abs => stack[sp - 1] = Complex64::new(stack[sp - 1].norm(), 0.0),
-                Op::Sqrt => stack[sp - 1] = stack[sp - 1].sqrt(),
-                Op::Cbrt => stack[sp - 1] = stack[sp - 1].powf(1.0 / 3.0),
-                Op::Floor => stack[sp - 1] = Complex64::new(stack[sp - 1].re.floor(), stack[sp - 1].im.floor()),
-                Op::Ceil => stack[sp - 1] = Complex64::new(stack[sp - 1].re.ceil(), stack[sp - 1].im.ceil()),
-                Op::Round => stack[sp - 1] = Complex64::new(stack[sp - 1].re.round(), stack[sp - 1].im.round()),
+                Op::Abs => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = Complex64::new(top.norm(), 0.0);
+                }
+                Op::Sqrt => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.sqrt();
+                }
+                Op::Cbrt => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = top.powf(1.0 / 3.0);
+                }
+                Op::Floor => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = Complex64::new(top.re.floor(), top.im.floor());
+                }
+                Op::Ceil => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = Complex64::new(top.re.ceil(), top.im.ceil());
+                }
+                Op::Round => {
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    *top = Complex64::new(top.re.round(), top.im.round());
+                }
                 Op::Sign => {
-                    let v = stack[sp - 1];
+                    let top = unsafe { stack[sp - 1].assume_init_mut() };
+                    let v = *top;
                     let n = v.norm();
-                    stack[sp - 1] = if n == 0.0 { Complex64::new(0.0, 0.0) } else { v / n };
+                    *top = if n == 0.0 {
+                        Complex64::new(0.0, 0.0)
+                    } else {
+                        v / n
+                    };
                 }
                 Op::Min => {
                     sp -= 1;
-                    stack[sp - 1] = Complex64::new(stack[sp - 1].re.min(stack[sp].re), 0.0);
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs = Complex64::new(lhs.re.min(rhs.re), 0.0);
                 }
                 Op::Max => {
                     sp -= 1;
-                    stack[sp - 1] = Complex64::new(stack[sp - 1].re.max(stack[sp].re), 0.0);
+                    let rhs = unsafe { stack[sp].assume_init() };
+                    let lhs = unsafe { stack[sp - 1].assume_init_mut() };
+                    *lhs = Complex64::new(lhs.re.max(rhs.re), 0.0);
                 }
             }
         }
-        if sp == 1 {
-            stack[0]
-        } else {
-            Complex64::new(f64::NAN, f64::NAN)
-        }
+        unsafe { stack[0].assume_init() }
     }
 }
 
