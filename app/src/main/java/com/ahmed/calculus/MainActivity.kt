@@ -2,6 +2,7 @@ package com.ahmed.calculus
 
 import android.content.Context
 import android.os.Bundle
+import android.os.Looper
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,38 +17,35 @@ import com.ahmed.calculus.core.settings.SettingsRepository
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.ui.components.JLatexMathInitializer
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.atomic.AtomicBoolean
 
-private class AppRuntime(appContext: Context) {
+private class AppRuntime(private val appContext: Context) {
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val prewarmStarted = AtomicBoolean(false)
 
     val settingsRepository = SettingsRepository(appContext)
     val historyRepository = HistoryRepository(appContext)
 
-    private val _translatorFlow = MutableStateFlow(Translator("{}"))
-    val translatorFlow: StateFlow<Translator> = _translatorFlow.asStateFlow()
-
-    val translatorDeferred: Deferred<Translator> = ioScope.async {
-        val loaded = runCatching {
+    val translatorDeferred: Deferred<Translator> = ioScope.async(start = CoroutineStart.LAZY) {
+        runCatching {
             appContext.assets.open("i18n_pt_en.json").use { stream ->
                 Translator(stream)
             }
         }.getOrElse { Translator("{}") }
-        _translatorFlow.value = loaded
-        loaded
     }
 
-    val sympyBridge = SympyBridge(translatorDeferred)
+    val sympyBridge = SympyBridge(translatorDeferred, appContext)
 
-    init {
+    fun prewarm() {
+        if (!prewarmStarted.compareAndSet(false, true)) return
         JLatexMathInitializer.initAsync(appContext)
-        sympyBridge.startAsync(appContext)
+        translatorDeferred.start()
+        sympyBridge.ensureStarted()
     }
 }
 
@@ -81,8 +79,15 @@ class MainActivity : ComponentActivity() {
                 settingsRepository = runtime.settingsRepository,
                 historyRepository = runtime.historyRepository,
                 sympyBridge = runtime.sympyBridge,
-                translatorFlow = runtime.translatorFlow
+                translatorDeferred = runtime.translatorDeferred
             )
+        }
+
+        window.decorView.post {
+            Looper.myQueue().addIdleHandler {
+                runtime.prewarm()
+                false
+            }
         }
     }
 

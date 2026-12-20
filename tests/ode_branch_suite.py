@@ -82,3 +82,4 @@ for q,y0 in CASES[lo:hi]:
         if not verify(q,o['res'],None): wrong+=1;bad.append((q,'wrongfamily',o['res']))
 print(tot,'cases fail',fail,'wrong',wrong)
 for b in bad: print(b)
+sys.exit(1 if (fail + wrong) else 0)

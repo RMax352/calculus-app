@@ -63,6 +63,7 @@ import com.ahmed.calculus.ui.screens.settings.SettingsScreen
 import com.ahmed.calculus.ui.screens.tools.ToolsScreen
 import com.ahmed.calculus.ui.theme.CalculusTheme
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
@@ -86,7 +87,7 @@ fun CalculusApp(
     settingsRepository: SettingsRepository,
     historyRepository: HistoryRepository,
     sympyBridge: SympyBridge,
-    translatorFlow: StateFlow<Translator>
+    translatorDeferred: Deferred<Translator>
 ) {
     CalculusTheme(settings = settings) {
         val navController = rememberNavController()
@@ -249,11 +250,10 @@ fun CalculusApp(
                 }
 
                 composable(Routes.TOOLS) {
-                    val translator by translatorFlow.collectAsState()
                     ToolsScreen(
                         settings = settings,
                         sympyBridge = sympyBridge,
-                        translator = translator,
+                        translatorDeferred = translatorDeferred,
                         onOpenDrawer = openDrawer,
                         onOpenSettings = openSettings,
                         onPlotInGraph = { expr ->
