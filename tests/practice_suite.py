@@ -21,3 +21,5 @@ for topic in ['diff', 'int', 'limit', 'solve']:
 r = json.loads(api.run_limited('practice', 'diff:3', '', '', '')); 
 if not r.get('ok') or not r.get('problem'): bad += 1; print('FAIL api route')
 print('practice_suite cases', n, 'fails', bad, 'slow', slow)
+import sys
+sys.exit(1 if bad else 0)
