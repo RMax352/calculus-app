@@ -129,7 +129,7 @@ orig_internal_run = api._run
 started_ev = threading.Event()
 
 
-def slow_run(kind, a, b, c, d):
+def slow_run(kind, a, b, c, d, include_curves=True):
     def inner_work():
         started_ev.set()
         for _ in range(2000):
