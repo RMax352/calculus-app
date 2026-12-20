@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ahmed.calculus.core.format.NumberFormatter
 import com.ahmed.calculus.core.history.HistoryItem
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.settings.AppSettings
@@ -359,7 +360,8 @@ fun CalculatorScreen(
                                 )
                             }
 
-                            val approx = sympyRes.decimal.ifBlank { uiState.liveScalar }
+                            val formattedDecimal = NumberFormatter.formatDecimalString(sympyRes.decimal, settings)
+                            val approx = formattedDecimal.ifBlank { uiState.liveScalar }
                             if (approx.isNotBlank() && approx != sympyRes.result) {
                                 Text(
                                     text = "≈ $approx",
@@ -484,6 +486,7 @@ fun CalculatorScreen(
         StepsBottomSheet(
             result = activeResult,
             strings = strings,
+            settings = settings,
             graphableExpr = uiState.graphableExpr,
             onDismiss = { viewModel.setShowStepsSheet(false) },
             onPlotInGraph = onPlotInGraph

@@ -916,7 +916,8 @@ class ExprBuffer {
         is MathNode.Const -> when (node.symbol) {
             ConstKind.PI -> "pi"
             ConstKind.E -> "e"
-            ConstKind.INF, ConstKind.ANS -> null
+            ConstKind.ANS -> "ans"
+            ConstKind.INF -> null
         }
         is MathNode.Op -> when (node.kind) {
             OpKind.EQ, OpKind.COMMA, OpKind.PRIME -> null

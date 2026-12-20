@@ -20,14 +20,66 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
-class SympyBridge(
+internal interface SympyApiExecutor {
+    fun callRunSettings(payloadJson: String)
+    fun callRunLimited(kind: String, a: String, b: String, c: String, d: String, timeoutSeconds: Int): String
+    fun callCancelAll()
+}
+
+private class PyObjectSympyApiExecutor(
+    private val moduleProvider: () -> PyObject
+) : SympyApiExecutor {
+    override fun callRunSettings(payloadJson: String) {
+        moduleProvider().callAttr("run", "settings", payloadJson, "", "", "")
+    }
+
+    override fun callRunLimited(
+        kind: String,
+        a: String,
+        b: String,
+        c: String,
+        d: String,
+        timeoutSeconds: Int
+    ): String = moduleProvider().callAttr("run_limited", kind, a, b, c, d, timeoutSeconds).toString()
+
+    override fun callCancelAll() {
+        moduleProvider().callAttr("cancel_all")
+    }
+}
+
+class SympyBridge internal constructor(
     private val translatorDeferred: Deferred<Translator>,
-    appContext: Context? = null
+    appContext: Context?,
+    private val executorOverride: SympyApiExecutor?,
+    initialReady: Boolean
 ) {
+    internal constructor(
+        translatorDeferred: Deferred<Translator>,
+        executorOverride: SympyApiExecutor?,
+        initialReady: Boolean
+    ) : this(
+        translatorDeferred = translatorDeferred,
+        appContext = null,
+        executorOverride = executorOverride,
+        initialReady = initialReady
+    )
+
+    constructor(
+        translatorDeferred: Deferred<Translator>,
+        appContext: Context? = null
+    ) : this(
+        translatorDeferred = translatorDeferred,
+        appContext = appContext,
+        executorOverride = null,
+        initialReady = false
+    )
+
     constructor(translator: Translator) : this(CompletableDeferred(translator), null)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    private val initStarted = AtomicBoolean(false)
-    private val readySignal = CompletableDeferred<Unit>()
+    private val initStarted = AtomicBoolean(initialReady)
+    private val readySignal = CompletableDeferred<Unit>().apply {
+        if (initialReady) complete(Unit)
+    }
     private val callMutex = Mutex()
 
     @Volatile
@@ -39,8 +91,16 @@ class SympyBridge(
     @Volatile
     private var pendingAngleMode: String? = null
 
-    private val _isReady = MutableStateFlow(false)
+    private var appliedAngleMode: String? = null
+
+    private val _isReady = MutableStateFlow(initialReady)
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
+
+    private val defaultExecutor: SympyApiExecutor = PyObjectSympyApiExecutor {
+        apiModule ?: Python.getInstance().getModule("api").also { apiModule = it }
+    }
+
+    private fun activeExecutor(): SympyApiExecutor = executorOverride ?: defaultExecutor
 
     fun startAsync(context: Context) {
         if (appContext == null) {
@@ -58,26 +118,27 @@ class SympyBridge(
                     Python.start(AndroidPlatform(ctx))
                 }
                 val api = Python.getInstance().getModule("api")
-                var appliedMode: String? = null
-                pendingAngleMode?.let { mode ->
-                    val payload = JSONObject().put("angle", mode).toString()
-                    api.callAttr("run", "settings", payload, "", "", "")
-                    appliedMode = mode
-                }
                 apiModule = api
+                callMutex.withLock {
+                    syncPendingAngleLocked(activeExecutor())
+                }
                 _isReady.value = true
-                val latestMode = pendingAngleMode
-                if (latestMode != null && latestMode != appliedMode) {
-                    callMutex.withLock {
-                        val payload = JSONObject().put("angle", latestMode).toString()
-                        api.callAttr("run", "settings", payload, "", "", "")
-                    }
+                callMutex.withLock {
+                    syncPendingAngleLocked(activeExecutor())
                 }
                 readySignal.complete(Unit)
             } catch (t: Throwable) {
                 readySignal.completeExceptionally(t)
             }
         }
+    }
+
+    /**
+     * Records the desired angle mode synchronously so any immediate [run] call
+     * flushes it under [callMutex] before invoking Python `run_limited`.
+     */
+    fun enqueueAngle(mode: String) {
+        pendingAngleMode = normalizeAngleMode(mode)
     }
 
     suspend fun run(
@@ -94,8 +155,9 @@ class SympyBridge(
             translatorDeferred.start()
             readySignal.await()
             val rawJson = callMutex.withLock {
-                val api = apiModule ?: Python.getInstance().getModule("api").also { apiModule = it }
-                api.callAttr("run_limited", kind, a, b, c, d, timeoutSeconds).toString()
+                val executor = activeExecutor()
+                syncPendingAngleLocked(executor)
+                executor.callRunLimited(kind, a, b, c, d, timeoutSeconds)
             }
             val translator = translatorDeferred.await()
             val parsed = SympyResult.fromJson(rawJson)
@@ -114,20 +176,13 @@ class SympyBridge(
     }
 
     suspend fun setAngle(mode: String) {
-        val normMode = when (mode.trim().lowercase()) {
-            "deg" -> "deg"
-            "grad" -> "grad"
-            else -> "rad"
-        }
-        pendingAngleMode = normMode
+        enqueueAngle(mode)
         if (!_isReady.value) return
         withContext(Dispatchers.IO) {
             try {
                 readySignal.await()
                 callMutex.withLock {
-                    val api = apiModule ?: Python.getInstance().getModule("api").also { apiModule = it }
-                    val payload = JSONObject().put("angle", normMode).toString()
-                    api.callAttr("run", "settings", payload, "", "", "")
+                    syncPendingAngleLocked(activeExecutor())
                 }
             } catch (_: Throwable) {
             }
@@ -135,11 +190,10 @@ class SympyBridge(
     }
 
     fun cancelAll() {
-        if (!Python.isStarted()) return
+        if (executorOverride == null && !Python.isStarted()) return
         scope.launch {
             try {
-                val api = apiModule ?: Python.getInstance().getModule("api")
-                api.callAttr("cancel_all")
+                activeExecutor().callCancelAll()
             } catch (_: Throwable) {
             }
         }
@@ -151,11 +205,28 @@ class SympyBridge(
             try {
                 readySignal.await()
                 callMutex.withLock {
-                    val api = apiModule ?: Python.getInstance().getModule("api").also { apiModule = it }
-                    api.callAttr("run_limited", "commit", resultText, "", "", "", 5)
+                    val executor = activeExecutor()
+                    syncPendingAngleLocked(executor)
+                    executor.callRunLimited("commit", resultText, "", "", "", 5)
                 }
             } catch (_: Throwable) {
             }
+        }
+    }
+
+    private fun syncPendingAngleLocked(executor: SympyApiExecutor) {
+        val desired = pendingAngleMode ?: return
+        if (desired == appliedAngleMode) return
+        val payload = JSONObject().put("angle", desired).toString()
+        executor.callRunSettings(payload)
+        appliedAngleMode = desired
+    }
+
+    companion object {
+        internal fun normalizeAngleMode(mode: String): String = when (mode.trim().lowercase()) {
+            "deg" -> "deg"
+            "grad" -> "grad"
+            else -> "rad"
         }
     }
 }
