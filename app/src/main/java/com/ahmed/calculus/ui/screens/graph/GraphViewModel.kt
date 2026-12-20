@@ -178,7 +178,7 @@ class GraphViewModel : ViewModel() {
             modeCurves[current.mode] = current.curves
         }
         val nextCurves = modeCurves[newMode].orEmpty()
-        val nextViewport = when (newMode) {
+        val baseViewport = when (newMode) {
             GraphMode.BODE -> GraphViewport.PhaseDefault
             else -> GraphViewport.Default
         }
@@ -187,7 +187,7 @@ class GraphViewModel : ViewModel() {
                 mode = newMode,
                 curves = nextCurves,
                 selectedCurveId = nextCurves.firstOrNull()?.id,
-                viewport = nextViewport,
+                viewport = baseViewport.fitAspect(it.canvasWidthPx, it.canvasHeightPx),
                 traceMode = false,
                 traceResult = null,
                 keypadVisible = false,
@@ -204,7 +204,11 @@ class GraphViewModel : ViewModel() {
             it.copy(
                 controlSubMode = subMode,
                 keypadVisible = false,
-                viewport = if (subMode == ControlSubMode.PHASE) GraphViewport.PhaseDefault else it.viewport
+                viewport = if (subMode == ControlSubMode.PHASE) {
+                    GraphViewport.PhaseDefault.fitAspect(it.canvasWidthPx, it.canvasHeightPx)
+                } else {
+                    it.viewport
+                }
             )
         }
         syncParamsFromState()
@@ -246,7 +250,7 @@ class GraphViewModel : ViewModel() {
                 mode = targetMode,
                 curves = updatedList,
                 selectedCurveId = targetId,
-                viewport = GraphViewport.Default,
+                viewport = GraphViewport.Default.fitAspect(it.canvasWidthPx, it.canvasHeightPx),
                 traceMode = false,
                 traceResult = null,
                 keypadVisible = false,
@@ -819,6 +823,29 @@ class GraphViewModel : ViewModel() {
         requestEvaluate()
     }
 
+    fun onCanvasSizeChanged(widthPx: Int, heightPx: Int) {
+        if (widthPx <= 0 || heightPx <= 0) return
+        var changed = false
+        _uiState.update { state ->
+            val hadSize = state.canvasWidthPx > 0 && state.canvasHeightPx > 0
+            if (hadSize &&
+                abs(state.canvasWidthPx - widthPx) < 2 &&
+                abs(state.canvasHeightPx - heightPx) < 2
+            ) {
+                return@update state
+            }
+            changed = true
+            state.copy(
+                canvasWidthPx = widthPx,
+                canvasHeightPx = heightPx,
+                viewport = state.viewport.fitAspect(widthPx, heightPx)
+            )
+        }
+        if (changed) {
+            requestEvaluate()
+        }
+    }
+
     fun resetViewport() {
         val state = _uiState.value
         if (state.mode == GraphMode.THREE_D) {
@@ -826,7 +853,7 @@ class GraphViewModel : ViewModel() {
             return
         }
         val def = if (state.mode == GraphMode.BODE) GraphViewport.PhaseDefault else GraphViewport.Default
-        _uiState.update { it.copy(viewport = def) }
+        _uiState.update { it.copy(viewport = def.fitAspect(it.canvasWidthPx, it.canvasHeightPx)) }
         requestEvaluate()
     }
 
