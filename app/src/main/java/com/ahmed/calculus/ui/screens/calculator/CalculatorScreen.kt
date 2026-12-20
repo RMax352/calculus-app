@@ -62,6 +62,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ahmed.calculus.core.format.NumberFormatter
 import com.ahmed.calculus.core.history.HistoryItem
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.settings.AppSettings
@@ -320,7 +321,21 @@ fun CalculatorScreen(
                             horizontalAlignment = Alignment.End,
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            if (sympyRes.latex.isNotBlank()) {
+                            if (sympyRes.rootsTex.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    contentAlignment = Alignment.CenterEnd
+                                ) {
+                                    LatexView(
+                                        tex = sympyRes.rootsTex,
+                                        textSizeSp = 20f * settings.fontScale,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        displayMode = true
+                                    )
+                                }
+                            } else if (sympyRes.latex.isNotBlank()) {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -345,7 +360,8 @@ fun CalculatorScreen(
                                 )
                             }
 
-                            val approx = sympyRes.decimal.ifBlank { uiState.liveScalar }
+                            val formattedDecimal = NumberFormatter.formatDecimalString(sympyRes.decimal, settings)
+                            val approx = formattedDecimal.ifBlank { uiState.liveScalar }
                             if (approx.isNotBlank() && approx != sympyRes.result) {
                                 Text(
                                     text = "≈ $approx",
@@ -382,10 +398,12 @@ fun CalculatorScreen(
 
                     // Action pills: Ver passos (N), Plotar no gráfico, and SymPy suggestions
                     val hasSteps = sympyRes?.steps?.isNotEmpty() == true
+                    val hasSections = sympyRes?.sections?.isNotEmpty() == true
+                    val hasDetails = hasSteps || hasSections
                     val hasSuggest = sympyRes?.suggest?.isNotEmpty() == true
                     val canPlot = !uiState.graphableExpr.isNullOrBlank() && (sympyRes != null || !uiState.isEmpty)
 
-                    if (hasSteps || hasSuggest || canPlot) {
+                    if (hasDetails || hasSuggest || canPlot) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -393,7 +411,8 @@ fun CalculatorScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            if (hasSteps && sympyRes != null) {
+                            if (hasDetails && sympyRes != null) {
+                                val detailCount = if (hasSteps) sympyRes.steps.size else sympyRes.sections.size
                                 FilledTonalButton(
                                     onClick = { viewModel.setShowStepsSheet(true) },
                                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
@@ -410,7 +429,7 @@ fun CalculatorScreen(
                                     )
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
-                                        text = strings.showStepsCount(sympyRes.steps.size),
+                                        text = strings.showStepsCount(detailCount),
                                         style = MaterialTheme.typography.labelLarge
                                     )
                                 }
@@ -467,6 +486,7 @@ fun CalculatorScreen(
         StepsBottomSheet(
             result = activeResult,
             strings = strings,
+            settings = settings,
             graphableExpr = uiState.graphableExpr,
             onDismiss = { viewModel.setShowStepsSheet(false) },
             onPlotInGraph = onPlotInGraph

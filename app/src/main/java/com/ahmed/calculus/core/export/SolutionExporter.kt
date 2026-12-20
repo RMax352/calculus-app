@@ -21,16 +21,88 @@ import java.io.File
 import java.io.FileOutputStream
 import kotlin.math.ceil
 
+internal data class AnswerBoxMetrics(
+    val topPadding: Float = 10f,
+    val labelHeight: Float,
+    val answerHeight: Float,
+    val verificationHeight: Float = 0f,
+    val bottomPadding: Float = 4f
+) {
+    val totalHeight: Float
+        get() = topPadding + labelHeight + answerHeight + verificationHeight + bottomPadding
+}
+
+internal data class AnswerBoxPlacement(
+    val pageNumber: Int,
+    val needsPageBreak: Boolean,
+    val top: Float,
+    val bottom: Float
+) {
+    init {
+        require(bottom >= top) { "Answer box bounds must not invert: top=$top, bottom=$bottom" }
+    }
+}
+
+internal object PdfLayoutPlanner {
+    const val PAGE_WIDTH = 595   // A4 @ 72 dpi
+    const val PAGE_HEIGHT = 842
+    const val MARGIN = 36f
+
+    fun planAnswerBox(
+        currentPage: Int,
+        currentY: Float,
+        metrics: AnswerBoxMetrics,
+        pageHeight: Float = PAGE_HEIGHT.toFloat(),
+        margin: Float = MARGIN
+    ): AnswerBoxPlacement {
+        val total = metrics.totalHeight.coerceAtLeast(0f)
+        val needsBreak = currentY > margin && (currentY + total > pageHeight - margin)
+        val targetPage = if (needsBreak) currentPage + 1 else currentPage
+        val startY = if (needsBreak) margin else currentY
+        val endY = startY + total
+        return AnswerBoxPlacement(
+            pageNumber = targetPage,
+            needsPageBreak = needsBreak,
+            top = startY,
+            bottom = endY
+        )
+    }
+
+    fun clampBoxBounds(
+        startPage: Int,
+        startY: Float,
+        endPage: Int,
+        endY: Float,
+        margin: Float = MARGIN
+    ): Pair<Float, Float> {
+        val safeTop = if (endPage == startPage) startY else margin
+        val safeBottom = maxOf(safeTop, endY)
+        return safeTop to safeBottom
+    }
+}
+
 object SolutionExporter {
 
-    private const val PAGE_WIDTH = 595   // A4 @ 72 dpi
-    private const val PAGE_HEIGHT = 842
-    private const val MARGIN = 36f
+    private const val PAGE_WIDTH = PdfLayoutPlanner.PAGE_WIDTH
+    private const val PAGE_HEIGHT = PdfLayoutPlanner.PAGE_HEIGHT
+    private const val MARGIN = PdfLayoutPlanner.MARGIN
     private const val BOX_PAD_X = 10f
     private const val BOX_PAD_TOP = 10f
     private const val BOX_PAD_BOTTOM = 6f
     private const val INLINE_GAP = 3f
     private const val MIXED_LINE_SPACING = 3f
+
+    internal inline fun <T, R> usePdfResource(
+        resource: T,
+        crossinline close: (T) -> Unit,
+        block: (T) -> R
+    ): R {
+        return try {
+            block(resource)
+        } finally {
+            close(resource)
+        }
+    }
 
     private sealed class MixedToken {
         class TextRun(
@@ -98,8 +170,7 @@ object SolutionExporter {
             val dir = File(context.cacheDir, "exports").apply { mkdirs() }
             val file = File(dir, buildPdfFilename(isPt = isPt))
 
-            val doc = PdfDocument()
-            try {
+            usePdfResource(PdfDocument(), close = { it.close() }) { doc ->
                 var pageNum = 1
                 var page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_WIDTH, PAGE_HEIGHT, pageNum).create())
                 var canvas = page.canvas
@@ -148,7 +219,7 @@ object SolutionExporter {
                 }
 
                 fun ensureSpace(needed: Float) {
-                    if (y + needed > PAGE_HEIGHT - MARGIN) {
+                    if (y > MARGIN && y + needed > PAGE_HEIGHT - MARGIN) {
                         startNewPage()
                     }
                 }
@@ -584,8 +655,6 @@ object SolutionExporter {
 
                 doc.finishPage(page)
                 FileOutputStream(file).use { out -> doc.writeTo(out) }
-            } finally {
-                doc.close()
             }
 
             withContext(Dispatchers.Main) {

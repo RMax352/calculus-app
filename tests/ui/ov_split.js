@@ -1,2 +1,0 @@
-call('smart','(x+1)^30*sin(x)','','','',function(r){var s0=(r.sections||[]).length,p0=r.pending_ov;show(r,'out_calc','(x+1)^30*sin(x)');setAns(r);
- setTimeout(function(){var q=document.createElement('pre');q.id='out';q.textContent=JSON.stringify({p0:p0,s0:s0,s1:(r.sections||[]).length,p1:r.pending_ov,shown:document.querySelectorAll('#out_calc .tb').length,ans:$('ansbox').textContent.slice(0,40)});document.body.appendChild(q)},14000)});

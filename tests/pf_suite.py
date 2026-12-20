@@ -14,3 +14,4 @@ for k,L in (('apart',A),('together',T)):
             ok=all(abs(complex((f-g).subs({sp.Symbol(n):v for n,v in zip('xsabcd',(1.7,1.7,2.1,0.9,1.3,2.7))}).evalf()))<1e-9 for _ in [0])
         if not ok: bad+=1; print('FAIL',k,c,str(r)[:200])
 print(len(A)+len(T)-bad,'/',len(A)+len(T))
+sys.exit(1 if bad else 0)

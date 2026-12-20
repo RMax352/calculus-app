@@ -274,10 +274,13 @@ fun GraphScreen(
                             }
                             drawLayer(graphicsLayer)
                         },
+                    onCanvasSizeChanged = vm::onCanvasSizeChanged,
                     onZoomAtWorld = vm::zoomAtWorld,
                     onPanWorld = vm::panWorld,
                     onOrbit3d = vm::orbit3d,
-                    onTraceWorldX = vm::traceAtWorldX
+                    onTraceWorldX = vm::traceAtWorldX,
+                    onTraceScreen = vm::traceAtScreen,
+                    onTap2d = vm::inspectPointAtScreen
                 )
 
                 // Floating zoom / reset / trace controls
