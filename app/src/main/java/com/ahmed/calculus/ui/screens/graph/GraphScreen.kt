@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -90,6 +91,9 @@ import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -179,8 +183,11 @@ fun GraphScreen(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onOpenDrawer) {
-                        Icon(Icons.Rounded.Menu, contentDescription = strings.navGraph)
+                    IconButton(
+                        onClick = onOpenDrawer,
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(Icons.Rounded.Menu, contentDescription = strings.openNavigationDrawer)
                     }
                 },
                 title = {
@@ -191,7 +198,7 @@ fun GraphScreen(
                     ) {
                         val modes = listOf(
                             GraphMode.TWO_D to strings.graphMode2d,
-                            GraphMode.IMPLICIT to if (isPt) "Implícita" else "Implicit",
+                            GraphMode.IMPLICIT to strings.graphModeImplicit,
                             GraphMode.POLAR to strings.graphModePolar,
                             GraphMode.PARAM to strings.graphModeParam,
                             GraphMode.THREE_D to strings.graphMode3d,
@@ -216,11 +223,11 @@ fun GraphScreen(
                     if (state.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) {
                         IconButton(
                             onClick = vm::openTableSheet,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 Icons.Rounded.TableChart,
-                                contentDescription = if (isPt) "Tabela de valores" else "Table of values"
+                                contentDescription = strings.tableOfValues
                             )
                         }
                     }
@@ -271,16 +278,16 @@ fun GraphScreen(
                                 )
                             }
                         },
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             Icons.Rounded.Share,
-                            contentDescription = if (isPt) "Exportar gráfico PNG" else "Export graph PNG"
+                            contentDescription = strings.exportGraphPng
                         )
                     }
                     IconButton(
                         onClick = onOpenSettings,
-                        modifier = Modifier.size(40.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(Icons.Rounded.Settings, contentDescription = strings.navSettings)
                     }
@@ -337,6 +344,7 @@ fun GraphScreen(
                     if (state.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) {
                         SmallFloatingActionButton(
                             onClick = vm::toggleTraceMode,
+                            modifier = Modifier.size(48.dp),
                             containerColor = if (state.traceMode) {
                                 MaterialTheme.colorScheme.primaryContainer
                             } else {
@@ -352,21 +360,24 @@ fun GraphScreen(
                     if (state.mode != GraphMode.BODE || state.controlSubMode == ControlSubMode.PHASE) {
                         SmallFloatingActionButton(
                             onClick = { vm.zoomCenter(1.35) },
+                            modifier = Modifier.size(48.dp),
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
-                            Icon(Icons.Rounded.ZoomIn, contentDescription = "Zoom in")
+                            Icon(Icons.Rounded.ZoomIn, contentDescription = strings.zoomIn)
                         }
                         SmallFloatingActionButton(
                             onClick = { vm.zoomCenter(1.0 / 1.35) },
+                            modifier = Modifier.size(48.dp),
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
-                            Icon(Icons.Rounded.ZoomOut, contentDescription = "Zoom out")
+                            Icon(Icons.Rounded.ZoomOut, contentDescription = strings.zoomOut)
                         }
                         SmallFloatingActionButton(
                             onClick = vm::resetViewport,
+                            modifier = Modifier.size(48.dp),
                             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
                         ) {
-                            Icon(Icons.Rounded.CenterFocusStrong, contentDescription = "Reset")
+                            Icon(Icons.Rounded.CenterFocusStrong, contentDescription = strings.resetViewport)
                         }
                     }
                 }
@@ -386,7 +397,15 @@ fun GraphScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clickable { vm.togglePanelExpanded() }
+                            .sizeIn(minHeight = 48.dp)
+                            .semantics {
+                                stateDescription = if (state.panelExpanded) {
+                                    strings.expandedState
+                                } else {
+                                    strings.collapsedState
+                                }
+                            }
+                            .clickable(role = Role.Button) { vm.togglePanelExpanded() }
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
@@ -1211,6 +1230,7 @@ private fun CurveCard(
                 Box(
                     modifier = Modifier
                         .weight(1f)
+                        .sizeIn(minHeight = 48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(
                             if (isSelected && editingField == GraphEditField.EXPR_X) {
@@ -1221,7 +1241,8 @@ private fun CurveCard(
                         )
                         .clickable(onClick = onEditExprX)
                         .padding(vertical = 4.dp, horizontal = 4.dp)
-                        .horizontalScroll(rememberScrollState())
+                        .horizontalScroll(rememberScrollState()),
+                    contentAlignment = Alignment.CenterStart
                 ) {
                     LatexView(
                         tex = curve.latex.ifBlank { "\\square" },
@@ -1229,37 +1250,51 @@ private fun CurveCard(
                         color = MaterialTheme.colorScheme.onSurface
                     )
                 }
+            }
 
-                if (mode == GraphMode.TWO_D && !GraphExprHelper.containsVarY(curve.exprRaw) && !curve.exprRaw.contains('=')) {
-                    FilterChip(
-                        selected = curve.showDeriv,
-                        onClick = onToggleDeriv,
-                        label = { Text(strings.derivativeToggle) },
-                        modifier = Modifier.padding(horizontal = 2.dp)
-                    )
-                    FilterChip(
-                        selected = curve.integralEnabled,
-                        onClick = onToggleIntegral,
-                        label = { Text(strings.integralToggle) },
-                        modifier = Modifier.padding(horizontal = 2.dp)
-                    )
-                }
-
-                IconButton(onClick = onToggleVisible, modifier = Modifier.size(32.dp)) {
-                    Icon(
-                        imageVector = if (curve.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
-                if (canDelete) {
-                    IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.DeleteOutline,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
+            // Second row: derivative/integral chips on left, dedicated 48dp visibility & delete buttons on right
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (mode == GraphMode.TWO_D && !GraphExprHelper.containsVarY(curve.exprRaw) && !curve.exprRaw.contains('=')) {
+                        FilterChip(
+                            selected = curve.showDeriv,
+                            onClick = onToggleDeriv,
+                            label = { Text(strings.derivativeToggle) }
                         )
+                        FilterChip(
+                            selected = curve.integralEnabled,
+                            onClick = onToggleIntegral,
+                            label = { Text(strings.integralToggle) }
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onToggleVisible, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = if (curve.visible) Icons.Rounded.Visibility else Icons.Rounded.VisibilityOff,
+                            contentDescription = if (curve.visible) strings.hideCurve else strings.showCurve,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+
+                    if (canDelete) {
+                        IconButton(onClick = onDelete, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = strings.deleteCurve,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                 }
             }

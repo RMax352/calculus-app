@@ -23,6 +23,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -129,25 +130,33 @@ fun CalculatorScreen(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                IconButton(onClick = onOpenDrawer) {
+                IconButton(
+                    onClick = onOpenDrawer,
+                    modifier = Modifier.size(48.dp)
+                ) {
                     Icon(
                         imageVector = Icons.Rounded.Menu,
-                        contentDescription = strings.navCalculator
+                        contentDescription = strings.openNavigationDrawer
                     )
                 }
 
                 Surface(
                     onClick = { viewModel.cycleAngleMode() },
+                    modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
                     contentColor = MaterialTheme.colorScheme.onSecondaryContainer
                 ) {
-                    Text(
-                        text = settings.angleMode.label,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = FontWeight.Bold,
+                    Box(
+                        contentAlignment = Alignment.Center,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                    )
+                    ) {
+                        Text(
+                            text = settings.angleMode.label,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
                 }
 
                 // Subtle SymPy readiness indicator dot (never blocks input)
@@ -161,7 +170,7 @@ fun CalculatorScreen(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 IconButton(
                     onClick = onOpenGraph,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ShowChart,
@@ -171,7 +180,7 @@ fun CalculatorScreen(
                 }
                 IconButton(
                     onClick = onOpenTools,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Build,
@@ -181,7 +190,7 @@ fun CalculatorScreen(
                 }
                 IconButton(
                     onClick = { viewModel.toggleInlineHistory() },
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.History,
@@ -195,7 +204,7 @@ fun CalculatorScreen(
                 }
                 IconButton(
                     onClick = onOpenSettings,
-                    modifier = Modifier.size(40.dp)
+                    modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Settings,
@@ -294,6 +303,7 @@ fun CalculatorScreen(
                             textSizeSp = 28f,
                             color = MaterialTheme.colorScheme.onSurface,
                             displayMode = true,
+                            spokenDescription = uiState.exprSpoken.ifBlank { null },
                             keepPreviousWhileLoading = true,
                             cacheable = false
                         )

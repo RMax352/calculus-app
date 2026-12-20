@@ -119,7 +119,34 @@ data class UiStrings(
     val keypadCursorUpDesc: String,
     val keypadCursorDownDesc: String,
     val keypadCollapseDrawerDesc: String,
-    val keypadExpandDrawerDesc: String
+    val keypadExpandDrawerDesc: String,
+    // Accessibility & spoken labels
+    val openNavigationDrawer: String,
+    val navigateBack: String,
+    val graphModeImplicit: String,
+    val tableOfValues: String,
+    val exportGraphPng: String,
+    val zoomIn: String,
+    val zoomOut: String,
+    val resetViewport: String,
+    val showCurve: String,
+    val hideCurve: String,
+    val deleteCurve: String,
+    val playParameter: (String) -> String,
+    val pauseParameter: (String) -> String,
+    val removeItem: String,
+    val clearField: String,
+    val swapUnits: String,
+    val decreaseValue: (String) -> String,
+    val increaseValue: (String) -> String,
+    val expandedState: String,
+    val collapsedState: String,
+    val backspace: String,
+    val moveCursorLeft: String,
+    val moveCursorRight: String,
+    val collapseScientificDrawer: String,
+    val expandScientificDrawer: String,
+    val keyLabelSpoken: (String) -> String
 )
 
 object AppStrings {
@@ -242,7 +269,33 @@ object AppStrings {
         keypadCursorUpDesc = "Mover cursor para cima",
         keypadCursorDownDesc = "Mover cursor para baixo",
         keypadCollapseDrawerDesc = "Recolher painel científico",
-        keypadExpandDrawerDesc = "Expandir painel científico"
+        keypadExpandDrawerDesc = "Expandir painel científico",
+        openNavigationDrawer = "Abrir menu de navegação",
+        navigateBack = "Voltar",
+        graphModeImplicit = "Implícita",
+        tableOfValues = "Tabela de valores",
+        exportGraphPng = "Exportar gráfico PNG",
+        zoomIn = "Aproximar gráfico",
+        zoomOut = "Afastar gráfico",
+        resetViewport = "Redefinir visualização do gráfico",
+        showCurve = "Mostrar curva",
+        hideCurve = "Ocultar curva",
+        deleteCurve = "Excluir curva",
+        playParameter = { name -> "Animar parâmetro $name" },
+        pauseParameter = { name -> "Pausar animação do parâmetro $name" },
+        removeItem = "Remover",
+        clearField = "Limpar campo",
+        swapUnits = "Trocar unidades",
+        decreaseValue = { label -> "Diminuir $label" },
+        increaseValue = { label -> "Aumentar $label" },
+        expandedState = "Expandido",
+        collapsedState = "Recolhido",
+        backspace = "Apagar",
+        moveCursorLeft = "Mover cursor para a esquerda",
+        moveCursorRight = "Mover cursor para a direita",
+        collapseScientificDrawer = "Recolher painel científico",
+        expandScientificDrawer = "Expandir painel científico",
+        keyLabelSpoken = { label -> spokenKeyPt(label) }
     )
 
     val En = UiStrings(
@@ -364,8 +417,144 @@ object AppStrings {
         keypadCursorUpDesc = "Move cursor up",
         keypadCursorDownDesc = "Move cursor down",
         keypadCollapseDrawerDesc = "Collapse scientific drawer",
-        keypadExpandDrawerDesc = "Expand scientific drawer"
+        keypadExpandDrawerDesc = "Expand scientific drawer",
+        openNavigationDrawer = "Open navigation menu",
+        navigateBack = "Navigate back",
+        graphModeImplicit = "Implicit",
+        tableOfValues = "Table of values",
+        exportGraphPng = "Export graph PNG",
+        zoomIn = "Zoom in",
+        zoomOut = "Zoom out",
+        resetViewport = "Reset graph viewport",
+        showCurve = "Show curve",
+        hideCurve = "Hide curve",
+        deleteCurve = "Delete curve",
+        playParameter = { name -> "Play parameter $name animation" },
+        pauseParameter = { name -> "Pause parameter $name animation" },
+        removeItem = "Remove",
+        clearField = "Clear field",
+        swapUnits = "Swap units",
+        decreaseValue = { label -> "Decrease $label" },
+        increaseValue = { label -> "Increase $label" },
+        expandedState = "Expanded",
+        collapsedState = "Collapsed",
+        backspace = "Backspace",
+        moveCursorLeft = "Move cursor left",
+        moveCursorRight = "Move cursor right",
+        collapseScientificDrawer = "Collapse scientific drawer",
+        expandScientificDrawer = "Expand scientific drawer",
+        keyLabelSpoken = { label -> spokenKeyEn(label) }
     )
+
+    private fun spokenKeyPt(label: String): String = when (label) {
+        "AC" -> "Limpar tudo"
+        "( )" -> "Parênteses"
+        "(" -> "Abre parênteses"
+        ")" -> "Fecha parênteses"
+        "%" -> "Por cento"
+        "÷" -> "Dividir"
+        "×" -> "Multiplicar"
+        "−", "-" -> "Menos"
+        "+" -> "Mais"
+        "=" -> "Igual"
+        "." -> "Ponto decimal"
+        "," -> "Vírgula"
+        "a/b" -> "Fração"
+        "x²" -> "Ao quadrado"
+        "x³" -> "Ao cubo"
+        "xʸ" -> "Potência"
+        "eˣ" -> "Exponencial de e"
+        "10ˣ" -> "Dez elevado a"
+        "√" -> "Raiz quadrada"
+        "∛" -> "Raiz cúbica"
+        "π" -> "Pi"
+        "e" -> "Constante e"
+        "Ans" -> "Resposta anterior"
+        "INV" -> "Funções inversas"
+        "HYP" -> "Funções hiperbólicas"
+        "sin" -> "Seno"
+        "cos" -> "Cosseno"
+        "tan" -> "Tangente"
+        "asin" -> "Arco seno"
+        "acos" -> "Arco cosseno"
+        "atan" -> "Arco tangente"
+        "sinh" -> "Seno hiperbólico"
+        "cosh" -> "Cosseno hiperbólico"
+        "tanh" -> "Tangente hiperbólica"
+        "asinh" -> "Arco seno hiperbólico"
+        "acosh" -> "Arco cosseno hiperbólico"
+        "atanh" -> "Arco tangente hiperbólica"
+        "ln" -> "Logaritmo natural"
+        "log" -> "Logaritmo"
+        "|x|" -> "Valor absoluto"
+        "!" -> "Fatorial"
+        "d/dx" -> "Derivada em x"
+        "d/dt" -> "Derivada em t"
+        "d/dy" -> "Derivada em y"
+        "∫" -> "Integral indefinida"
+        "∫ₐᵇ" -> "Integral definida"
+        "lim" -> "Limite"
+        "∑" -> "Somatório"
+        "'" -> "Derivada linha"
+        "∞" -> "Infinito"
+        "θ" -> "Teta"
+        else -> label
+    }
+
+    private fun spokenKeyEn(label: String): String = when (label) {
+        "AC" -> "Clear all"
+        "( )" -> "Parentheses"
+        "(" -> "Open parenthesis"
+        ")" -> "Close parenthesis"
+        "%" -> "Percent"
+        "÷" -> "Divide"
+        "×" -> "Multiply"
+        "−", "-" -> "Minus"
+        "+" -> "Plus"
+        "=" -> "Equals"
+        "." -> "Decimal point"
+        "," -> "Comma"
+        "a/b" -> "Fraction"
+        "x²" -> "Squared"
+        "x³" -> "Cubed"
+        "xʸ" -> "Power"
+        "eˣ" -> "e to the power of"
+        "10ˣ" -> "Ten to the power of"
+        "√" -> "Square root"
+        "∛" -> "Cube root"
+        "π" -> "Pi"
+        "e" -> "Constant e"
+        "Ans" -> "Previous answer"
+        "INV" -> "Inverse functions"
+        "HYP" -> "Hyperbolic functions"
+        "sin" -> "Sine"
+        "cos" -> "Cosine"
+        "tan" -> "Tangent"
+        "asin" -> "Arcsine"
+        "acos" -> "Arccosine"
+        "atan" -> "Arctangent"
+        "sinh" -> "Hyperbolic sine"
+        "cosh" -> "Hyperbolic cosine"
+        "tanh" -> "Hyperbolic tangent"
+        "asinh" -> "Inverse hyperbolic sine"
+        "acosh" -> "Inverse hyperbolic cosine"
+        "atanh" -> "Inverse hyperbolic tangent"
+        "ln" -> "Natural logarithm"
+        "log" -> "Logarithm"
+        "|x|" -> "Absolute value"
+        "!" -> "Factorial"
+        "d/dx" -> "Derivative with respect to x"
+        "d/dt" -> "Derivative with respect to t"
+        "d/dy" -> "Derivative with respect to y"
+        "∫" -> "Indefinite integral"
+        "∫ₐᵇ" -> "Definite integral"
+        "lim" -> "Limit"
+        "∑" -> "Summation"
+        "'" -> "Prime derivative"
+        "∞" -> "Infinity"
+        "θ" -> "Theta"
+        else -> label
+    }
 
     fun forLanguage(langCode: String): UiStrings =
         if (langCode.trim().lowercase().startsWith("pt")) PtBr else En

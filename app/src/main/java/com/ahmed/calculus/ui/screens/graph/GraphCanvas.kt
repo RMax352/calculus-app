@@ -49,6 +49,10 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
@@ -162,10 +166,35 @@ fun GraphCanvas(
     val inertiaJobHolder = remember { object { var job: Job? = null } }
     val buffers3d = remember { Graph3dScratchBuffers() }
 
+    val graphSummary = remember(state.mode, state.controlSubMode, state.curves, state.viewport, isPortuguese) {
+        val modeLabel = when (state.mode) {
+            GraphMode.TWO_D -> "2D"
+            GraphMode.IMPLICIT -> if (isPortuguese) "Implícita" else "Implicit"
+            GraphMode.POLAR -> "Polar"
+            GraphMode.PARAM -> if (isPortuguese) "Paramétrica" else "Parametric"
+            GraphMode.THREE_D -> "3D"
+            GraphMode.BODE -> when (state.controlSubMode) {
+                ControlSubMode.BODE -> "Bode"
+                ControlSubMode.NYQUIST -> "Nyquist"
+                ControlSubMode.PHASE -> if (isPortuguese) "Retrato de Fase" else "Phase Portrait"
+            }
+        }
+        val visibleCount = state.curves.count { it.visible && it.exprRaw.isNotBlank() }
+        val vp = state.viewport
+        if (isPortuguese) {
+            val curveWord = if (visibleCount == 1) "curva visível" else "curvas visíveis"
+            "Gráfico $modeLabel, $visibleCount $curveWord, x de ${fmtCompact(vp.xMin)} até ${fmtCompact(vp.xMax)}, y de ${fmtCompact(vp.yMin)} até ${fmtCompact(vp.yMax)}"
+        } else {
+            val curveWord = if (visibleCount == 1) "visible curve" else "visible curves"
+            "$modeLabel graph, $visibleCount $curveWord, x from ${fmtCompact(vp.xMin)} to ${fmtCompact(vp.xMax)}, y from ${fmtCompact(vp.yMin)} to ${fmtCompact(vp.yMax)}"
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(bgColor)
+            .semantics { contentDescription = graphSummary }
             .onSizeChanged { newSize ->
                 val prev = canvasSizeHolder.size
                 canvasSizeHolder.size = newSize
@@ -442,7 +471,8 @@ fun GraphCanvas(
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .padding(12.dp),
+                    .padding(12.dp)
+                    .semantics { liveRegion = LiveRegionMode.Polite },
                 shape = RoundedCornerShape(12.dp),
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
                 tonalElevation = 3.dp

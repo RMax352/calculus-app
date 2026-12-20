@@ -48,6 +48,8 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -63,6 +65,7 @@ import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.settings.KeyShapeStyle
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
+import com.ahmed.calculus.ui.theme.LocalUiStrings
 
 internal const val MICRO_LABEL_ALPHA = 0.65f
 internal const val CURSOR_UP_MICRO_HINT = "▲"
@@ -204,6 +207,7 @@ fun MathKeypad(
     onSubmit: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val strings = LocalUiStrings.current
     var activeCalcTab by rememberSaveable { mutableStateOf(CalcDrawerTab.ALGEBRA) }
     var activeGraphTab by rememberSaveable { mutableStateOf(GraphDrawerTab.FUNCTIONS) }
     var drawerExpanded by rememberSaveable { mutableStateOf(true) }
@@ -948,6 +952,7 @@ private fun LayerControlBar(
 ) {
     val colors = MaterialTheme.colorScheme
     val border = LocalCalculusColors.current.subtleBorder
+    val strings = LocalUiStrings.current
 
     Row(
         modifier = Modifier
@@ -1174,12 +1179,16 @@ private fun DrawerKeyButton(
         border
     }
 
+    val strings = LocalUiStrings.current
+    val spokenLabel = strings.keyLabelSpoken(label)
+
     Box(modifier = modifier) {
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(metrics.drawerKeyHeight)
                 .clip(shape)
+                .semantics { contentDescription = spokenLabel }
                 .combinedClickable(
                     onClick = {
                         when (spec) {
@@ -1256,11 +1265,13 @@ private fun DrawerKeyButton(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         for (variant in variants) {
+                            val variantSpoken = strings.keyLabelSpoken(variant.label)
                             Surface(
                                 onClick = {
                                     showVariantsPopup = false
                                     onExecuteTokens(variant.tokens, true)
                                 },
+                                modifier = Modifier.semantics { contentDescription = variantSpoken },
                                 shape = RoundedCornerShape(14.dp),
                                 color = scheme.secondaryContainer,
                                 contentColor = scheme.onSecondaryContainer
@@ -1302,11 +1313,14 @@ private fun KeypadButton(
 ) {
     val shape = keyShapeFor(role, style)
     val (bg, fg) = colorsForRole(role, isSolving)
+    val strings = LocalUiStrings.current
+    val spokenLabel = strings.keyLabelSpoken(label)
 
     Surface(
         modifier = modifier
             .height(height)
             .clip(shape)
+            .semantics { contentDescription = spokenLabel }
             .combinedClickable(
                 onClick = onClick,
                 onLongClick = onLongClick

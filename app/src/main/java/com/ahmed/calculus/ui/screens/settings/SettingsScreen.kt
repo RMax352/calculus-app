@@ -19,9 +19,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -50,6 +54,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -141,7 +146,7 @@ fun SettingsScreen(
                 IconButton(onClick = onBack) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = strings.close
+                        contentDescription = strings.navigateBack
                     )
                 }
                 Text(
@@ -152,7 +157,7 @@ fun SettingsScreen(
             IconButton(onClick = onOpenDrawer) {
                 Icon(
                     imageVector = Icons.Rounded.Menu,
-                    contentDescription = strings.navCalculator
+                    contentDescription = strings.openNavigationDrawer
                 )
             }
         }
@@ -205,7 +210,17 @@ fun SettingsScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .alpha(if (canUseDynamicColor) 1f else 0.45f),
+                                .alpha(if (canUseDynamicColor) 1f else 0.45f)
+                                .sizeIn(minHeight = 48.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .toggleable(
+                                    value = settings.useDynamicColor,
+                                    enabled = canUseDynamicColor,
+                                    role = Role.Switch,
+                                    onValueChange = { enabled ->
+                                        scope.launch { settingsRepository.setUseDynamicColor(enabled) }
+                                    }
+                                ),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
@@ -224,9 +239,7 @@ fun SettingsScreen(
                             Switch(
                                 checked = settings.useDynamicColor,
                                 enabled = canUseDynamicColor,
-                                onCheckedChange = { enabled ->
-                                    scope.launch { settingsRepository.setUseDynamicColor(enabled) }
-                                }
+                                onCheckedChange = null
                             )
                         }
                     }
@@ -239,7 +252,8 @@ fun SettingsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .alpha(if (canUseSeedPalette) 1f else 0.45f),
+                            .alpha(if (canUseSeedPalette) 1f else 0.45f)
+                            .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         val palettes = listOf(
@@ -253,15 +267,21 @@ fun SettingsScreen(
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                     .clip(RoundedCornerShape(14.dp))
-                                    .clickable(enabled = canUseSeedPalette) {
-                                        scope.launch {
-                                            settingsRepository.setSeedPalette(palette)
-                                            if (settings.useDynamicColor) {
-                                                settingsRepository.setUseDynamicColor(false)
+                                    .selectable(
+                                        selected = selected,
+                                        enabled = canUseSeedPalette,
+                                        role = Role.RadioButton,
+                                        onClick = {
+                                            scope.launch {
+                                                settingsRepository.setSeedPalette(palette)
+                                                if (settings.useDynamicColor) {
+                                                    settingsRepository.setUseDynamicColor(false)
+                                                }
                                             }
                                         }
-                                    }
+                                    )
                                     .padding(vertical = 6.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -285,7 +305,7 @@ fun SettingsScreen(
                                     if (selected) {
                                         Icon(
                                             imageVector = Icons.Rounded.Check,
-                                            contentDescription = label,
+                                            contentDescription = null,
                                             tint = Color.White,
                                             modifier = Modifier.size(18.dp)
                                         )
@@ -507,7 +527,17 @@ fun SettingsScreen(
                 Spacer(modifier = Modifier.height(8.dp))
                 SettingsCard {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .sizeIn(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .toggleable(
+                                value = settings.hapticsEnabled,
+                                role = Role.Switch,
+                                onValueChange = {
+                                    scope.launch { settingsRepository.setHapticsEnabled(it) }
+                                }
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -517,14 +547,22 @@ fun SettingsScreen(
                         )
                         Switch(
                             checked = settings.hapticsEnabled,
-                            onCheckedChange = {
-                                scope.launch { settingsRepository.setHapticsEnabled(it) }
-                            }
+                            onCheckedChange = null
                         )
                     }
 
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .sizeIn(minHeight = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .toggleable(
+                                value = settings.keepScreenOn,
+                                role = Role.Switch,
+                                onValueChange = {
+                                    scope.launch { settingsRepository.setKeepScreenOn(it) }
+                                }
+                            ),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
@@ -534,9 +572,7 @@ fun SettingsScreen(
                         )
                         Switch(
                             checked = settings.keepScreenOn,
-                            onCheckedChange = {
-                                scope.launch { settingsRepository.setKeepScreenOn(it) }
-                            }
+                            onCheckedChange = null
                         )
                     }
 

@@ -31,6 +31,8 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -38,6 +40,8 @@ import androidx.compose.ui.unit.sp
 import com.ahmed.calculus.core.export.splitInlineLatex
 import com.ahmed.calculus.core.latex.JLatexMathSanitizer
 import com.ahmed.calculus.ui.theme.LocalMathFontScale
+import com.ahmed.calculus.core.i18n.MathSpeechFormatter
+import com.ahmed.calculus.ui.theme.LocalIsPortuguese
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -199,6 +203,7 @@ fun LatexView(
     textSizeSp: Float = 20f,
     color: Color = LocalContentColor.current,
     displayMode: Boolean = false,
+    spokenDescription: String? = null,
     keepPreviousWhileLoading: Boolean = false,
     cacheable: Boolean = true
 ) {
@@ -209,6 +214,9 @@ fun LatexView(
     }
 
     val isReady by JLatexMathInitializer.isReady.collectAsState()
+    val isPortuguese = LocalIsPortuguese.current
+    val resolvedDescription = spokenDescription
+        ?: remember(tex, isPortuguese) { MathSpeechFormatter.fromLatex(tex, isPortuguese) }
     val context = LocalContext.current
     val appContext = context.applicationContext ?: context
     LaunchedEffect(appContext) {
@@ -306,7 +314,7 @@ fun LatexView(
     if (displayBitmap != null) {
         Image(
             bitmap = displayBitmap,
-            contentDescription = tex,
+            contentDescription = resolvedDescription,
             contentScale = ContentScale.Inside,
             modifier = modifier
         )
@@ -314,7 +322,7 @@ fun LatexView(
         val fallback = remember(tex) { JLatexMathSanitizer.fallbackPlainText(tex) }
         Text(
             text = fallback,
-            modifier = modifier,
+            modifier = modifier.semantics { contentDescription = resolvedDescription },
             color = color,
             fontSize = scaledTextSizeSp.sp,
             fontFamily = FontFamily.Monospace,
