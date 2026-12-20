@@ -1,6 +1,10 @@
 package com.ahmed.calculus
 
+import com.ahmed.calculus.core.expr.MathKeyToken
+import com.ahmed.calculus.core.i18n.Translator
+import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
+import com.ahmed.calculus.ui.screens.tools.ActiveEditorField
 import com.ahmed.calculus.ui.screens.tools.BeamLoad
 import com.ahmed.calculus.ui.screens.tools.BeamLoadKind
 import com.ahmed.calculus.ui.screens.tools.ForceRow
@@ -13,6 +17,7 @@ import com.ahmed.calculus.ui.screens.tools.ToolCategory
 import com.ahmed.calculus.ui.screens.tools.ToolId
 import com.ahmed.calculus.ui.screens.tools.ToolsCatalog
 import com.ahmed.calculus.ui.screens.tools.ToolsPayloadBuilder
+import com.ahmed.calculus.ui.screens.tools.ToolsViewModel
 import com.ahmed.calculus.ui.screens.tools.UnitCategory
 import com.ahmed.calculus.ui.screens.tools.Vector3dOp
 import com.ahmed.calculus.ui.screens.tools.VectorCalcOp
@@ -20,6 +25,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -294,5 +301,205 @@ class ToolsCatalogTest {
         assertEquals(1, rootsRes.suggest.size)
         assertEquals("[[1,2],[3,4]]", rootsRes.suggest[0].a)
         assertEquals("det", rootsRes.suggest[0].b)
+    }
+
+    @Test
+    fun payloadBuilderRemovesSilentFallbacksAndAlignsClearedUnitsToZero() {
+        assertEquals("", ToolsPayloadBuilder.buildAnalyze("").a)
+        assertEquals("", ToolsPayloadBuilder.buildStats("").a)
+        assertEquals("", ToolsPayloadBuilder.buildComplex("").a)
+        assertEquals("", ToolsPayloadBuilder.buildOdeOrTransform("ode", "").a)
+        assertEquals("", ToolsPayloadBuilder.buildForces(emptyList()).a)
+
+        val clearedUnits = ToolsPayloadBuilder.buildUnits(UnitCategory.TEMP, "", "C", "F")
+        assertEquals("smart", clearedUnits.kind)
+        assertEquals("0 C to F", clearedUnits.a)
+
+        val commaUnits = ToolsPayloadBuilder.buildUnits(UnitCategory.LENGTH, "12,5", "m", "cm")
+        assertEquals("units", commaUnits.kind)
+        assertEquals("12.5 m to cm", commaUnits.a)
+    }
+
+    @Test
+    fun unitsClearedEvaluatesZeroAndIncompleteMinusReturnsLocalizedValidationError() {
+        val vm = ToolsViewModel()
+        val bridge = SympyBridge(Translator("{}"))
+        vm.selectTool(ToolId.UNITS)
+        vm.selectUnitCategory(UnitCategory.TEMP)
+        vm.setUnitFrom("C")
+        vm.setUnitTo("C")
+
+        // Cleared input ("AC") evaluates as 0, never 1
+        vm.appendUnitDigit("AC")
+        assertEquals("", vm.uiState.value.unitValue)
+        vm.computeCurrentTool(bridge, "pt-BR")
+        val zeroRes = vm.uiState.value.result
+        assertNotNull(zeroRes)
+        assertTrue(zeroRes!!.ok)
+        assertEquals("0 C", zeroRes.result)
+
+        // Incomplete "-" returns validation error with zero Arabic
+        vm.appendUnitDigit("-")
+        vm.computeCurrentTool(bridge, "pt-BR")
+        val errPt = vm.uiState.value.result
+        assertNotNull(errPt)
+        assertFalse(errPt!!.ok)
+        assertTrue(errPt.error)
+        assertFalse("Arabic leaked in pt-BR error", arabicRegex.containsMatchIn(errPt.title + errPt.result))
+
+        vm.computeCurrentTool(bridge, "en")
+        val errEn = vm.uiState.value.result
+        assertNotNull(errEn)
+        assertFalse(errEn!!.ok)
+        assertFalse("Arabic leaked in en error", arabicRegex.containsMatchIn(errEn.title + errEn.result))
+    }
+
+    @Test
+    fun statsAutoCommitsBufferAndBlocksEmptyList() {
+        val vm = ToolsViewModel()
+        val bridge = SympyBridge(Translator("{}"))
+        vm.selectTool(ToolId.STATS)
+        vm.clearAllStatsValues()
+
+        // Empty list returns localized validation error
+        vm.computeCurrentTool(bridge, "pt-BR")
+        val emptyErr = vm.uiState.value.result
+        assertNotNull(emptyErr)
+        assertFalse(emptyErr!!.ok)
+        assertTrue(emptyErr.error)
+        assertFalse("Arabic leaked", arabicRegex.containsMatchIn(emptyErr.title + emptyErr.result))
+
+        // Comma decimal separator normalizes to "." internally
+        vm.appendStatsDigit("1")
+        vm.appendStatsDigit("2")
+        vm.appendStatsDigit(",")
+        vm.appendStatsDigit("5")
+        assertEquals("12.5", vm.uiState.value.statsEntryBuffer)
+
+        // Auto-commit helper appends valid buffer and clears it
+        val committed = vm.commitPendingStatsBufferIfValid()
+        assertEquals(listOf("12.5"), committed.statsValues)
+        assertEquals("", committed.statsEntryBuffer)
+        assertNull(vm.validateToolInputs(committed, ToolId.STATS, "en"))
+
+        // Incomplete "-" buffer fails validation
+        vm.appendStatsDigit("-")
+        val invalidBufErr = vm.validateToolInputs(vm.uiState.value, ToolId.STATS, "en")
+        assertNotNull(invalidBufErr)
+        assertFalse(invalidBufErr!!.ok)
+        assertFalse("Arabic leaked", arabicRegex.containsMatchIn(invalidBufErr.title + invalidBufErr.result))
+    }
+
+    @Test
+    fun suvatKeypadSubmitEnforcesThreeFilledAndClearResetsEditBuffer() {
+        val vm = ToolsViewModel()
+        val bridge = SympyBridge(Translator("{}"))
+        vm.selectTool(ToolId.KINEMATICS)
+
+        // Open active SUVAT field "u" (initially "0") and clear it
+        vm.openFieldEditor(ActiveEditorField.SuvatField("u"), vm.uiState.value.suvatU)
+        assertTrue(vm.uiState.value.keypadVisible)
+        vm.clearSuvatField("u")
+        assertEquals("", vm.uiState.value.suvatU)
+        assertFalse(vm.uiState.value.keypadVisible)
+        assertNull(vm.uiState.value.activeField)
+
+        // Only 2 filled fields (a, t) -> keypad submit blocks with validation error
+        vm.onKeypadSubmit(bridge, "en")
+        val err = vm.uiState.value.result
+        assertNotNull(err)
+        assertFalse(err!!.ok)
+        assertTrue(err.result.contains("2/3"))
+        assertFalse("Arabic leaked", arabicRegex.containsMatchIn(err.title + err.result))
+
+        // Re-opening "u" after clear and typing "7" does not restore old "0"
+        vm.openFieldEditor(ActiveEditorField.SuvatField("u"), vm.uiState.value.suvatU)
+        vm.onInsertToken(MathKeyToken.Digit('7'))
+        assertEquals("7", vm.uiState.value.suvatU)
+        assertNull(vm.validateToolInputs(vm.uiState.value, ToolId.KINEMATICS, "en"))
+    }
+
+    @Test
+    fun modeSwitchesClearActiveResultAndPreserveEditedExpressions() {
+        val vm = ToolsViewModel()
+        val bridge = SympyBridge(Translator("{}"))
+
+        // Series: produce a validation error result, edit expression, switch mode -> result cleared & expression preserved
+        vm.selectTool(ToolId.TAYLOR_FOURIER)
+        vm.openFieldEditor(ActiveEditorField.SeriesExpr, "")
+        vm.onClearEditor()
+        vm.computeCurrentTool(bridge, "en")
+        assertNotNull(vm.uiState.value.result)
+
+        vm.openFieldEditor(ActiveEditorField.SeriesExpr, "cos(2*x)")
+        vm.onInsertToken(MathKeyToken.Digit('1')) // modifies to "cos(2*x)1" (user-edited)
+        val editedExpr = vm.uiState.value.seriesExpr
+        vm.setSeriesMode(SeriesMode.FOURIER)
+        assertNull(vm.uiState.value.result)
+        assertEquals(editedExpr, vm.uiState.value.seriesExpr)
+        assertEquals("pi", vm.uiState.value.seriesParam) // untouched default updated to Fourier default
+
+        // Tangent/Area: untouched default switches cleanly & clears result
+        vm.selectTool(ToolId.TANGENT_AREA)
+        vm.openFieldEditor(ActiveEditorField.TanAreaF, "")
+        vm.onClearEditor()
+        vm.computeCurrentTool(bridge, "pt-BR")
+        assertNotNull(vm.uiState.value.result)
+        vm.setTangentAreaMode(TangentAreaMode.AREA)
+        assertNull(vm.uiState.value.result)
+        assertEquals("x", vm.uiState.value.tanAreaF)
+
+        // ODE: user-edited expression preserved across op switch & result cleared
+        vm.selectTool(ToolId.ODE_TRANSFORMS)
+        vm.openFieldEditor(ActiveEditorField.OdeExpr, "")
+        vm.onClearEditor()
+        vm.computeCurrentTool(bridge, "en")
+        assertNotNull(vm.uiState.value.result)
+        vm.openFieldEditor(ActiveEditorField.OdeExpr, "sin(3*t)")
+        vm.onInsertToken(MathKeyToken.Digit('1'))
+        val editedOde = vm.uiState.value.odeExpr
+        vm.selectOdeOp("laplace")
+        assertNull(vm.uiState.value.result)
+        assertEquals(editedOde, vm.uiState.value.odeExpr)
+
+        // Matrix & Units category switches clear result
+        vm.selectTool(ToolId.MATRIX)
+        vm.openFieldEditor(ActiveEditorField.MatrixCell(0, 0), "")
+        vm.onClearEditor()
+        vm.computeCurrentTool(bridge, "en")
+        assertNotNull(vm.uiState.value.result)
+        vm.selectMatrixOp("inv")
+        assertNull(vm.uiState.value.result)
+
+        vm.selectTool(ToolId.UNITS)
+        vm.appendUnitDigit("AC")
+        vm.appendUnitDigit("-")
+        vm.computeCurrentTool(bridge, "en")
+        assertNotNull(vm.uiState.value.result)
+        vm.selectUnitCategory(UnitCategory.SPEED)
+        assertNull(vm.uiState.value.result)
+    }
+
+    @Test
+    fun practiceGenerationFailureExposesLocalizedErrorWithZeroArabic() {
+        val vm = ToolsViewModel()
+        vm.applyPracticeGenerationResult(
+            res = SympyResult(ok = false, error = true, errorMessage = "خطأ في التوليد"),
+            requestedTopic = "diff",
+            lang = "pt-BR"
+        )
+        val errPt = vm.uiState.value.practiceError
+        assertNotNull(errPt)
+        assertTrue(errPt!!.isNotBlank())
+        assertFalse("Arabic leaked in practiceError", arabicRegex.containsMatchIn(errPt))
+        assertEquals("", vm.uiState.value.practiceProblemExpr)
+
+        vm.applyPracticeGenerationResult(
+            res = SympyResult(ok = true, problem = "Differentiate", expr = "x^2", topic = "diff"),
+            requestedTopic = "diff",
+            lang = "en"
+        )
+        assertNull(vm.uiState.value.practiceError)
+        assertEquals("x^2", vm.uiState.value.practiceProblemExpr)
     }
 }
