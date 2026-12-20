@@ -230,6 +230,26 @@ def _safe_globals():
         g['max'] = sp.Max; g['min'] = sp.Min; g['conj'] = sp.conjugate; g['sgn'] = sp.sign
         g['root'] = lambda v, k: sp.real_root(v, k)
         g['round'] = lambda v: sp.floor(v + sp.Rational(1, 2))
+        def _safe_diff(f, *args):
+            if not args:
+                return sp.diff(f, autovar(f))
+            return sp.diff(f, *args)
+        def _safe_integral(f, *args):
+            if not args:
+                return sp.integrate(f, autovar(f))
+            if len(args) == 3:
+                return sp.integrate(f, (args[0], args[1], args[2]))
+            return sp.integrate(f, *args)
+        def _safe_limit(f, *args):
+            return sp.limit(f, *args)
+        def _safe_sum(f, *args):
+            if len(args) == 3:
+                return sp.summation(f, (args[0], args[1], args[2]))
+            return sp.summation(f, *args)
+        g['diff'] = _safe_diff
+        g['integral'] = _safe_integral
+        g['limit'] = _safe_limit
+        g['sum'] = _safe_sum
         _SAFE_GLOBALS = g
     return _SAFE_GLOBALS
 

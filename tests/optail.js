@@ -1,5 +1,0 @@
-function opTail(s){var d=0,b=0,i=0;while(i<s.length){var c=s[i];if(c=='\\'){var m=/^\\[a-zA-Z]+/.exec(s.slice(i));if(m){var w=m[0];if(w=='\\left')d++;else if(w=='\\right')d--;else if(d==0&&(w=='\\times'||w=='\\cdot'||w=='\\div'))b=i+w.length;i+=w.length;continue}i+=2;continue}
- if(c=='{'||c=='(')d++;else if(c=='}'||c==')')d--;else if(d==0&&(c=='+'||c=='-'||c=='='||c=='*'||c=='/'||c==','||c=='<'||c=='>'))b=i+1;i++}return [s.slice(0,b),s.slice(b)]}
-
-var T=[['x+3','x+','3'],['x','','x'],['2x+3y','2x+','3y'],['a-\\frac{1}{2}','a-','\\frac{1}{2}'],['\\sin\\left(x+1\\right)','','\\sin\\left(x+1\\right)'],['x^{2}+y^{2}','x^{2}+','y^{2}'],['(a+b)','','(a+b)'],['x=2x','x=','2x'],['2\\times3','2\\times','3'],['e^{-x}','','e^{-x}'],['x+','x+',''],['\\left(x+1\\right)+\\sqrt{x+2}','\\left(x+1\\right)+','\\sqrt{x+2}']];
-var bad=0;T.forEach(function(t){var r=opTail(t[0]);if(r[0]!=t[1]||r[1]!=t[2]){bad++;console.log('FAIL',t[0],JSON.stringify(r))}});console.log('fails',bad,'of',T.length)
