@@ -57,6 +57,8 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -143,6 +145,7 @@ fun ToolsScreen(
     var stepsSheetPlotExpr by remember { mutableStateOf<String?>(null) }
     var exportingPdf by remember { mutableStateOf(false) }
     var pdfExportError by remember(state.selectedTool, state.result) { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(state.keypadVisible) {
         if (state.keypadVisible) keyboardController?.hide()
@@ -162,6 +165,7 @@ fun ToolsScreen(
     val activeDescriptor = state.selectedTool?.let { ToolsCatalog.descriptor(it) }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -488,6 +492,7 @@ fun ToolsScreen(
                                 result = cleanRes,
                                 strings = strings,
                                 isPt = isPt,
+                                exportingPdf = exportingPdf,
                                 plotCandidate = plotExpr,
                                 calcCandidate = calcExpr,
                                 isExportingPdf = exportingPdf,
@@ -503,9 +508,10 @@ fun ToolsScreen(
                                             exportingPdf = true
                                             pdfExportError = false
                                             try {
-                                                val exported = SolutionExporter.shareSolutionPdf(context, res, isPt)
+                                                val exported = SolutionExporter.shareSolutionPdf(context, cleanRes, isPt)
                                                 if (!exported) {
                                                     pdfExportError = true
+                                                    snackbarHostState.showSnackbar(strings.pdfExportError)
                                                 }
                                             } finally {
                                                 exportingPdf = false

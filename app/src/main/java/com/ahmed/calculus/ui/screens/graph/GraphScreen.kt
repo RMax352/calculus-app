@@ -240,7 +240,6 @@ fun GraphScreen(
                                                 SolutionExporter.shareBitmapPng(
                                                     context = context,
                                                     bitmap = safeBitmap,
-                                                    filenamePrefix = "grafico",
                                                     isPt = isPt
                                                 )
                                             }
