@@ -30,10 +30,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.Menu
@@ -59,10 +61,12 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SmallFloatingActionButton
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -87,8 +91,6 @@ import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,7 +98,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ahmed.calculus.core.export.SolutionExporter
 import com.ahmed.calculus.core.expr.MathKeyToken
-import com.ahmed.calculus.core.expr.OpKind
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.ui.components.LatexView
@@ -136,6 +137,7 @@ fun GraphScreen(
     val exportScope = rememberCoroutineScope()
     val graphicsLayer = rememberGraphicsLayer()
     var editingBoundsParam by remember { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
     var pendingPngCapture by remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
 
     LaunchedEffect(Unit) {
@@ -173,6 +175,7 @@ fun GraphScreen(
     }
 
     Scaffold(
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 navigationIcon = {
@@ -227,7 +230,7 @@ fun GraphScreen(
                             val capture = CompletableDeferred<Unit>()
                             pendingPngCapture = capture
                             exportScope.launch {
-                                try {
+                                val exported = try {
                                     val captured = withTimeoutOrNull(1_500L) {
                                         capture.await()
                                         true
@@ -248,14 +251,24 @@ fun GraphScreen(
                                                     bitmap = safeBitmap,
                                                     isPt = isPt
                                                 )
+                                            } else {
+                                                false
                                             }
-                                        }
+                                        }.getOrElse { false }
+                                    } else {
+                                        false
                                     }
                                 } finally {
                                     if (pendingPngCapture === capture) {
                                         pendingPngCapture = null
                                     }
                                 }
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                snackbarHostState.showSnackbar(
+                                    message = if (exported) strings.graphExportSuccess else strings.graphExportError,
+                                    actionLabel = strings.dismiss,
+                                    duration = SnackbarDuration.Short
+                                )
                             }
                         },
                         modifier = Modifier.size(40.dp)
@@ -465,14 +478,19 @@ fun GraphScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     itemsIndexed(state.curves, key = { _, c -> c.id }) { index, curve ->
-                                        val curveError = state.eval2dResult?.curves
-                                            ?.firstOrNull { it.id == curve.id }
-                                            ?.error
+                                        val curveError = if (state.mode == GraphMode.THREE_D) {
+                                            state.eval3dResult?.takeIf { !it.ok }?.error
+                                        } else {
+                                            state.eval2dResult?.curves
+                                                ?.firstOrNull { it.id == curve.id }
+                                                ?.error
+                                        }
                                         CurveCard(
                                             index = index,
                                             curve = curve,
                                             mode = state.mode,
                                             isSelected = state.selectedCurveId == curve.id,
+                                            keypadVisible = state.keypadVisible,
                                             editingField = state.editingField,
                                             errorText = curveError,
                                             strings = strings,
@@ -480,6 +498,8 @@ fun GraphScreen(
                                             onEditExprY = { vm.startEditing(curve.id, GraphEditField.EXPR_Y) },
                                             onEditIntA = { vm.startEditing(curve.id, GraphEditField.INTEGRAL_A) },
                                             onEditIntB = { vm.startEditing(curve.id, GraphEditField.INTEGRAL_B) },
+                                            onEditTMin = { vm.startEditing(curve.id, GraphEditField.DOMAIN_T_MIN) },
+                                            onEditTMax = { vm.startEditing(curve.id, GraphEditField.DOMAIN_T_MAX) },
                                             onToggleVisible = { vm.toggleCurveVisible(curve.id) },
                                             onToggleDeriv = { vm.toggleDerivative(curve.id) },
                                             onToggleIntegral = { vm.toggleIntegral(curve.id) },
@@ -487,6 +507,17 @@ fun GraphScreen(
                                             canDelete = state.curves.size > 1
                                         )
                                     }
+                                }
+                                if (state.mode == GraphMode.THREE_D) {
+                                    Spacer(Modifier.height(6.dp))
+                                    Domain3dRow(
+                                        xMinRaw = state.domain3dXMin,
+                                        xMaxRaw = state.domain3dXMax,
+                                        yMinRaw = state.domain3dYMin,
+                                        yMaxRaw = state.domain3dYMax,
+                                        activeField = if (state.keypadVisible) state.editingField else null,
+                                        onEditField = { field -> vm.startEditing(null, field) }
+                                    )
                                 }
                             }
                             Spacer(Modifier.height(6.dp))
@@ -842,9 +873,15 @@ private fun TableOfValuesSheet(
     onSelectRow: (Double) -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val keyboardController = LocalSoftwareKeyboardController.current
     val tabularHeaderStyle = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum")
     val tabularCellStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
     val data = state.tableData
+    var activeField by remember { mutableStateOf<TableRangeField?>(null) }
+
+    LaunchedEffect(Unit) {
+        keyboardController?.hide()
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -899,41 +936,62 @@ private fun TableOfValuesSheet(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedTextField(
-                    value = state.tableStart,
-                    onValueChange = { onRangeChange(it, state.tableEnd, state.tableStep) },
-                    label = { Text(if (isPt) "Início" else "Start") },
-                    singleLine = true,
-                    textStyle = tabularCellStyle,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Ascii,
-                        imeAction = ImeAction.Next
-                    ),
+                TableRangePill(
+                    label = if (isPt) "Início" else "Start",
+                    value = GraphExprHelper.formatBoundDisplay(state.tableStart, "—"),
+                    selected = activeField == TableRangeField.START,
+                    onClick = {
+                        keyboardController?.hide()
+                        activeField = if (activeField == TableRangeField.START) null else TableRangeField.START
+                    },
                     modifier = Modifier.weight(1f)
                 )
-                OutlinedTextField(
-                    value = state.tableEnd,
-                    onValueChange = { onRangeChange(state.tableStart, it, state.tableStep) },
-                    label = { Text(if (isPt) "Fim" else "End") },
-                    singleLine = true,
-                    textStyle = tabularCellStyle,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Ascii,
-                        imeAction = ImeAction.Next
-                    ),
+                TableRangePill(
+                    label = if (isPt) "Fim" else "End",
+                    value = GraphExprHelper.formatBoundDisplay(state.tableEnd, "—"),
+                    selected = activeField == TableRangeField.END,
+                    onClick = {
+                        keyboardController?.hide()
+                        activeField = if (activeField == TableRangeField.END) null else TableRangeField.END
+                    },
                     modifier = Modifier.weight(1f)
                 )
-                OutlinedTextField(
-                    value = state.tableStep,
-                    onValueChange = { onRangeChange(state.tableStart, state.tableEnd, it) },
-                    label = { Text(if (isPt) "Passo" else "Step") },
-                    singleLine = true,
-                    textStyle = tabularCellStyle,
-                    keyboardOptions = KeyboardOptions(
-                        keyboardType = KeyboardType.Ascii,
-                        imeAction = ImeAction.Done
-                    ),
+                TableRangePill(
+                    label = if (isPt) "Passo" else "Step",
+                    value = GraphExprHelper.formatBoundDisplay(state.tableStep, "—"),
+                    selected = activeField == TableRangeField.STEP,
+                    onClick = {
+                        keyboardController?.hide()
+                        activeField = if (activeField == TableRangeField.STEP) null else TableRangeField.STEP
+                    },
                     modifier = Modifier.weight(1f)
+                )
+            }
+
+            AnimatedVisibility(visible = activeField != null) {
+                InlineNumericPad(
+                    doneLabel = if (isPt) "Pronto" else "Done",
+                    onKey = { key ->
+                        val field = activeField ?: return@InlineNumericPad
+                        when (field) {
+                            TableRangeField.START -> onRangeChange(
+                                applyInlineNumericKey(state.tableStart, key),
+                                state.tableEnd,
+                                state.tableStep
+                            )
+                            TableRangeField.END -> onRangeChange(
+                                state.tableStart,
+                                applyInlineNumericKey(state.tableEnd, key),
+                                state.tableStep
+                            )
+                            TableRangeField.STEP -> onRangeChange(
+                                state.tableStart,
+                                state.tableEnd,
+                                applyInlineNumericKey(state.tableStep, key)
+                            )
+                        }
+                    },
+                    onDone = { activeField = null }
                 )
             }
 
@@ -1085,6 +1143,7 @@ private fun CurveCard(
     curve: GraphCurveEntry,
     mode: GraphMode,
     isSelected: Boolean,
+    keypadVisible: Boolean,
     editingField: GraphEditField,
     errorText: String?,
     strings: com.ahmed.calculus.core.i18n.UiStrings,
@@ -1092,6 +1151,8 @@ private fun CurveCard(
     onEditExprY: () -> Unit,
     onEditIntA: () -> Unit,
     onEditIntB: () -> Unit,
+    onEditTMin: () -> Unit,
+    onEditTMax: () -> Unit,
     onToggleVisible: () -> Unit,
     onToggleDeriv: () -> Unit,
     onToggleIntegral: () -> Unit,
@@ -1099,14 +1160,19 @@ private fun CurveCard(
     canDelete: Boolean
 ) {
     val curveColor = Color(curve.colorArgb)
-    val borderColor = if (isSelected) curveColor else MaterialTheme.colorScheme.outlineVariant
+    val hasError = !errorText.isNullOrBlank()
+    val borderColor = when {
+        hasError -> MaterialTheme.colorScheme.error
+        isSelected -> curveColor
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .border(
-                width = if (isSelected) 1.5.dp else 1.dp,
-                color = borderColor.copy(alpha = if (isSelected) 0.9f else 0.45f),
+                width = if (isSelected || hasError) 1.5.dp else 1.dp,
+                color = borderColor.copy(alpha = if (isSelected || hasError) 0.9f else 0.45f),
                 shape = RoundedCornerShape(14.dp)
             ),
         shape = RoundedCornerShape(14.dp),
@@ -1121,7 +1187,7 @@ private fun CurveCard(
                     modifier = Modifier
                         .size(12.dp)
                         .clip(CircleShape)
-                        .background(curveColor)
+                        .background(if (hasError) MaterialTheme.colorScheme.error else curveColor)
                 )
                 Spacer(Modifier.width(8.dp))
 
@@ -1146,6 +1212,13 @@ private fun CurveCard(
                     modifier = Modifier
                         .weight(1f)
                         .clip(RoundedCornerShape(8.dp))
+                        .background(
+                            if (isSelected && editingField == GraphEditField.EXPR_X) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+                            } else {
+                                Color.Transparent
+                            }
+                        )
                         .clickable(onClick = onEditExprX)
                         .padding(vertical = 4.dp, horizontal = 4.dp)
                         .horizontalScroll(rememberScrollState())
@@ -1268,15 +1341,65 @@ private fun CurveCard(
                 }
             }
 
+            if (mode == GraphMode.POLAR || mode == GraphMode.PARAM) {
+                val paramSymbol = if (mode == GraphMode.POLAR) "θ" else "t"
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "$paramSymbol ∈ [",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    DomainPill(
+                        text = GraphExprHelper.formatBoundDisplay(curve.tMinRaw, "0"),
+                        isActive = isSelected && keypadVisible && editingField == GraphEditField.DOMAIN_T_MIN,
+                        onClick = onEditTMin
+                    )
+                    Text(
+                        text = ",",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    DomainPill(
+                        text = GraphExprHelper.formatBoundDisplay(curve.tMaxRaw, "2π"),
+                        isActive = isSelected && keypadVisible && editingField == GraphEditField.DOMAIN_T_MAX,
+                        onClick = onEditTMax
+                    )
+                    Text(
+                        text = "]",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
             if (!errorText.isNullOrBlank()) {
-                Text(
-                    text = errorText,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.error,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(start = 20.dp, top = 2.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 20.dp, top = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Text(
+                        text = errorText,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.error,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
             }
         }
     }
@@ -1379,6 +1502,367 @@ private fun ControlInputRow(
                 text = value.ifBlank { "—" },
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+    }
+}
+
+@Composable
+private fun DomainPill(
+    text: String,
+    isActive: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = if (isActive) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        },
+        modifier = if (isActive) {
+            Modifier.border(
+                width = 1.dp,
+                color = MaterialTheme.colorScheme.primary,
+                shape = RoundedCornerShape(50)
+            )
+        } else {
+            Modifier
+        }
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+            color = if (isActive) {
+                MaterialTheme.colorScheme.onPrimaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun Domain3dRow(
+    xMinRaw: String,
+    xMaxRaw: String,
+    yMinRaw: String,
+    yMaxRaw: String,
+    activeField: GraphEditField?,
+    onEditField: (GraphEditField) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = "x",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = "∈",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            DomainPill(
+                text = GraphExprHelper.formatBoundDisplay(xMinRaw, "-3"),
+                isActive = activeField == GraphEditField.DOMAIN_3D_X_MIN,
+                onClick = { onEditField(GraphEditField.DOMAIN_3D_X_MIN) }
+            )
+            Text(
+                text = ",",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            DomainPill(
+                text = GraphExprHelper.formatBoundDisplay(xMaxRaw, "3"),
+                isActive = activeField == GraphEditField.DOMAIN_3D_X_MAX,
+                onClick = { onEditField(GraphEditField.DOMAIN_3D_X_MAX) }
+            )
+        }
+
+        Spacer(Modifier.width(12.dp))
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        ) {
+            Text(
+                text = "y",
+                style = MaterialTheme.typography.labelMedium,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.primary
+            )
+            Text(
+                text = "∈",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            DomainPill(
+                text = GraphExprHelper.formatBoundDisplay(yMinRaw, "-3"),
+                isActive = activeField == GraphEditField.DOMAIN_3D_Y_MIN,
+                onClick = { onEditField(GraphEditField.DOMAIN_3D_Y_MIN) }
+            )
+            Text(
+                text = ",",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            DomainPill(
+                text = GraphExprHelper.formatBoundDisplay(yMaxRaw, "3"),
+                isActive = activeField == GraphEditField.DOMAIN_3D_Y_MAX,
+                onClick = { onEditField(GraphEditField.DOMAIN_3D_Y_MAX) }
+            )
+        }
+    }
+}
+
+private enum class TableRangeField {
+    START,
+    END,
+    STEP
+}
+
+internal sealed interface InlineNumericKey {
+    data class Digit(val ch: Char) : InlineNumericKey
+    data object Dot : InlineNumericKey
+    data object Minus : InlineNumericKey
+    data object Pi : InlineNumericKey
+    data object Slash : InlineNumericKey
+    data object Backspace : InlineNumericKey
+}
+
+internal fun applyInlineNumericKey(current: String, key: InlineNumericKey): String = when (key) {
+    is InlineNumericKey.Digit -> {
+        if (current == "0") key.ch.toString() else current + key.ch
+    }
+    InlineNumericKey.Dot -> {
+        val tail = current.takeLastWhile { it.isDigit() || it == '.' }
+        if (tail.contains('.')) {
+            current
+        } else if (tail.isEmpty()) {
+            "${current}0."
+        } else {
+            "$current."
+        }
+    }
+    InlineNumericKey.Minus -> {
+        when {
+            current.isEmpty() || current.endsWith("/") -> "$current-"
+            current == "-" -> ""
+            current.startsWith("-") && !current.contains('/') -> current.removePrefix("-")
+            !current.contains('/') -> "-$current"
+            else -> current
+        }
+    }
+    InlineNumericKey.Pi -> {
+        if (current == "0") "π" else "${current}π"
+    }
+    InlineNumericKey.Slash -> {
+        if (current.isNotEmpty() && !current.endsWith("/") && !current.endsWith("-") && !current.contains('/')) {
+            "$current/"
+        } else {
+            current
+        }
+    }
+    InlineNumericKey.Backspace -> {
+        if (current.endsWith("pi", ignoreCase = true)) {
+            current.dropLast(2)
+        } else {
+            current.dropLast(1)
+        }
+    }
+}
+
+@Composable
+private fun TableRangePill(
+    label: String,
+    value: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val borderColor = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        modifier = modifier.border(
+            width = if (selected) 1.5.dp else 1.dp,
+            color = borderColor,
+            shape = RoundedCornerShape(10.dp)
+        )
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 9.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (selected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                },
+                maxLines = 1
+            )
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge.copy(fontFeatureSettings = "tnum"),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun InlineNumericPad(
+    doneLabel: String,
+    onKey: (InlineNumericKey) -> Unit,
+    onDone: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceContainer,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                InlinePadButton("7", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('7')) }
+                InlinePadButton("8", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('8')) }
+                InlinePadButton("9", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('9')) }
+                Surface(
+                    onClick = { onKey(InlineNumericKey.Backspace) },
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.Backspace,
+                            contentDescription = "Backspace",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                InlinePadButton("4", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('4')) }
+                InlinePadButton("5", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('5')) }
+                InlinePadButton("6", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('6')) }
+                InlinePadButton(
+                    label = "π",
+                    modifier = Modifier.weight(1f),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) { onKey(InlineNumericKey.Pi) }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                InlinePadButton("1", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('1')) }
+                InlinePadButton("2", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('2')) }
+                InlinePadButton("3", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('3')) }
+                InlinePadButton(
+                    label = "/",
+                    modifier = Modifier.weight(1f),
+                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    contentColor = MaterialTheme.colorScheme.primary
+                ) { onKey(InlineNumericKey.Slash) }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                InlinePadButton("-", Modifier.weight(1f)) { onKey(InlineNumericKey.Minus) }
+                InlinePadButton("0", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('0')) }
+                InlinePadButton(".", Modifier.weight(1f)) { onKey(InlineNumericKey.Dot) }
+                Surface(
+                    onClick = onDone,
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(44.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text(
+                            text = doneLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onTertiary,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InlinePadButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
+    contentColor: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = containerColor,
+        modifier = modifier.height(44.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+                fontWeight = FontWeight.Medium,
+                color = contentColor
             )
         }
     }

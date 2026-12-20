@@ -15,15 +15,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -452,6 +455,36 @@ fun GraphCanvas(
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                 )
+            }
+        }
+
+        // Unobtrusive 3D evaluation error status badge
+        if (state.mode == GraphMode.THREE_D && state.eval3dResult?.ok == false) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                tonalElevation = 2.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.error)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = if (isPortuguese) "Erro na expressão 3D" else "3D expression error",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.error
+                    )
+                }
             }
         }
 
@@ -961,6 +994,29 @@ internal fun project3dGridIntoBuffers(
     val projDepth = buffers.projDepth
     val valid = buffers.valid
 
+    var xMin = Double.POSITIVE_INFINITY
+    var xMax = Double.NEGATIVE_INFINITY
+    var yMin = Double.POSITIVE_INFINITY
+    var yMax = Double.NEGATIVE_INFINITY
+    for (j in 0 until ny) {
+        val row = res.points[j]
+        for (i in 0 until row.size) {
+            val pt = row[i]
+            if (pt.x.isFinite()) {
+                if (pt.x < xMin) xMin = pt.x
+                if (pt.x > xMax) xMax = pt.x
+            }
+            if (pt.y.isFinite()) {
+                if (pt.y < yMin) yMin = pt.y
+                if (pt.y > yMax) yMax = pt.y
+            }
+        }
+    }
+    val resolvedXMin = if (xMin.isFinite() && xMax.isFinite() && xMax > xMin) xMin else -3.0
+    val resolvedXMax = if (xMin.isFinite() && xMax.isFinite() && xMax > xMin) xMax else 3.0
+    val resolvedYMin = if (yMin.isFinite() && yMax.isFinite() && yMax > yMin) yMin else -3.0
+    val resolvedYMax = if (yMin.isFinite() && yMax.isFinite() && yMax > yMin) yMax else 3.0
+
     // Single pass over ny * nx vertices
     for (j in 0 until ny) {
         val row = res.points[j]
@@ -977,8 +1033,8 @@ internal fun project3dGridIntoBuffers(
                 valid[idx] = false
                 continue
             }
-            val px = (pt.x / 3.0).toFloat()
-            val py = (pt.y / 3.0).toFloat()
+            val px = GraphExprHelper.normalize3dAxis(pt.x, resolvedXMin, resolvedXMax)
+            val py = GraphExprHelper.normalize3dAxis(pt.y, resolvedYMin, resolvedYMax)
             val pz = (((pt.z - zMid) * invHalfZSpan).coerceIn(-1.4, 1.4)).toFloat()
 
             val rx = px * cosY - py * sinY
