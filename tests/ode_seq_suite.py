@@ -10,3 +10,4 @@ for q in Q:
     f=subprocess.run([sys.executable,'-c',"import sys;sys.path.insert(0,'.');import odes\ntry: print(odes._solve_ode(sys.argv[1])['result'])\nexcept Exception as e: print('ERR '+str(e))",q],capture_output=True,text=True).stdout.strip()
     if a!=f: bad+=1;print('DIFF',q,'|',a,'|',f)
 print(len(Q),'queries, state diffs',bad)
+sys.exit(1 if bad else 0)
