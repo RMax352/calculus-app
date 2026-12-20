@@ -19,3 +19,9 @@
 -keep class * extends androidx.lifecycle.ViewModel {
     public <init>();
 }
+
+# Preserve persisted settings enums (stored by name in SettingsRepository)
+-keepclassmembers enum com.ahmed.calculus.core.settings.** {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}

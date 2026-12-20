@@ -98,3 +98,4 @@ for src in ['5*e^(9*t)*t', 'sin(3*t)', 'e^(2*t)*t^2']:
 
 print('TOTAL %d FAILS %d' % (total[0], len(fails)))
 for f in fails[:15]: print(' FAIL', f[0], f[1])
+sys.exit(1 if fails else 0)
