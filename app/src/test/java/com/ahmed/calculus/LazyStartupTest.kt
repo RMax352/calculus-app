@@ -56,9 +56,7 @@ class LazyStartupTest {
         }
         """.trimIndent()
         for (lang in listOf("pt-BR", "en")) {
-            val translatedJson = translator.translateSympyJson(toolPayload, lang)
-            assertFalse("Arabic leaked in $lang JSON: $translatedJson", arabicRegex.containsMatchIn(translatedJson))
-            val parsed = SympyResult.fromJson(translatedJson)
+            val parsed = translator.translateSympyResult(SympyResult.fromJson(toolPayload), lang)
             assertTrue(parsed.ok)
             assertFalse("Arabic leaked in $lang title: ${parsed.title}", arabicRegex.containsMatchIn(parsed.title))
             assertFalse("Arabic leaked in $lang check: ${parsed.check}", arabicRegex.containsMatchIn(parsed.check))
