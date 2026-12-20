@@ -18,3 +18,4 @@ for a, b in pairs[LO:HI]:
         if not (r.get('ok') and exp in res.split('،')[0].replace('  ', ' ') or r.get('ok') and exp in res):
             bad += 1; print('FAIL', q, '->', res[:100])
 print('cases', n, 'bad', bad, 'pairs', len(pairs))
+sys.exit(1 if bad else 0)

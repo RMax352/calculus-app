@@ -24,3 +24,5 @@ for t in cases:
         else: unmapped[s.get('en')] += 1
 print('cases', n, 'steps', steps, 'with why', withwhy, 'coverage %.0f%%' % (100 * withwhy / max(1, steps)), 'bad', len(bad))
 print(unmapped.most_common(12)); print(bad[:5])
+import sys
+sys.exit(1 if bad else 0)

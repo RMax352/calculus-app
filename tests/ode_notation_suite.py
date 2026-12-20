@@ -24,3 +24,4 @@ for n,rhs in (("dy","x+y"),("dy","y"),("dy","x*y")):
         c=f"{f}={rhs}"; r=run(c); tot+=1
         if not r.get('ok') or r['result']!=ref['result']: bad+=1; print('FAIL',c,r.get('result','')[:60],'| ref',ref['result'][:60])
 print('ode_notation',tot-bad,'/',tot)
+sys.exit(1 if bad else 0)
