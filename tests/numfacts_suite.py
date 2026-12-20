@@ -69,3 +69,4 @@ for _n in list(range(4, 400)) + [1001, 5040, 999999, 123456789]:
                 _cnt += 1
                 if int(_m[1]) != int(_m[2]) * int(_m[3]): _bad += 1
 print('step render cases', _cnt, 'fails', _bad)
+sys.exit(1 if (fails + _bad) else 0)

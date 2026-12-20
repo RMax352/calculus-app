@@ -49,23 +49,41 @@ private class PyObjectSympyApiExecutor(
 
 class SympyBridge internal constructor(
     private val translatorDeferred: Deferred<Translator>,
+    appContext: Context?,
     private val executorOverride: SympyApiExecutor?,
     initialReady: Boolean
 ) {
-    constructor(translatorDeferred: Deferred<Translator>) : this(
+    internal constructor(
+        translatorDeferred: Deferred<Translator>,
+        executorOverride: SympyApiExecutor?,
+        initialReady: Boolean
+    ) : this(
         translatorDeferred = translatorDeferred,
+        appContext = null,
+        executorOverride = executorOverride,
+        initialReady = initialReady
+    )
+
+    constructor(
+        translatorDeferred: Deferred<Translator>,
+        appContext: Context? = null
+    ) : this(
+        translatorDeferred = translatorDeferred,
+        appContext = appContext,
         executorOverride = null,
         initialReady = false
     )
 
-    constructor(translator: Translator) : this(CompletableDeferred(translator))
-
+    constructor(translator: Translator) : this(CompletableDeferred(translator), null)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val initStarted = AtomicBoolean(initialReady)
     private val readySignal = CompletableDeferred<Unit>().apply {
         if (initialReady) complete(Unit)
     }
     private val callMutex = Mutex()
+
+    @Volatile
+    private var appContext: Context? = appContext?.applicationContext ?: appContext
 
     @Volatile
     private var apiModule: PyObject? = null
@@ -85,20 +103,29 @@ class SympyBridge internal constructor(
     private fun activeExecutor(): SympyApiExecutor = executorOverride ?: defaultExecutor
 
     fun startAsync(context: Context) {
+        if (appContext == null) {
+            appContext = context.applicationContext ?: context
+        }
+        ensureStarted()
+    }
+
+    fun ensureStarted() {
+        val ctx = appContext ?: return
         if (!initStarted.compareAndSet(false, true)) return
-        val appContext = context.applicationContext
         scope.launch {
             try {
                 if (!Python.isStarted()) {
-                    Python.start(AndroidPlatform(appContext))
+                    Python.start(AndroidPlatform(ctx))
                 }
                 val api = Python.getInstance().getModule("api")
-                api.callAttr("warmup")
                 apiModule = api
                 callMutex.withLock {
                     syncPendingAngleLocked(activeExecutor())
                 }
                 _isReady.value = true
+                callMutex.withLock {
+                    syncPendingAngleLocked(activeExecutor())
+                }
                 readySignal.complete(Unit)
             } catch (t: Throwable) {
                 readySignal.completeExceptionally(t)
@@ -124,6 +151,8 @@ class SympyBridge internal constructor(
         timeoutSeconds: Int = 22
     ): SympyResult = withContext(Dispatchers.IO) {
         try {
+            ensureStarted()
+            translatorDeferred.start()
             readySignal.await()
             val rawJson = callMutex.withLock {
                 val executor = activeExecutor()

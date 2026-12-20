@@ -243,6 +243,7 @@ pub fn find_critical_points(
     out
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn find_intersections(
     id_a: &str,
     expr_a: &CompiledExpr,
@@ -273,28 +274,32 @@ pub fn find_intersections(
     for i in 1..=n {
         let cur_x = x_min + (i as f64) * dx;
         let cur_d = eval_at(expr_a, env_a, slot_a, cur_x) - eval_at(expr_b, env_b, slot_b, cur_x);
-        if prev_d.is_finite() && cur_d.is_finite() && prev_d * cur_d <= 0.0 {
-            if (cur_d - prev_d).abs() < 10.0 * y_span {
-                let root = brent_root(
-                    |x| eval_at(expr_a, env_a, slot_a, x) - eval_at(expr_b, env_b, slot_b, x),
-                    prev_x,
-                    cur_x,
-                    tol,
-                    64,
-                );
-                if let Some(ix) = root {
-                    let ya = eval_at(expr_a, env_a, slot_a, ix);
-                    let yb = eval_at(expr_b, env_b, slot_b, ix);
-                    if ya.is_finite() && yb.is_finite() && (ya - yb).abs() < 1e-4 {
-                        if !out.iter().any(|p: &Intersection| (p.x - ix).abs() < min_sep) {
-                            out.push(Intersection {
-                                x: ix,
-                                y: 0.5 * (ya + yb),
-                                a: id_a.to_string(),
-                                b: id_b.to_string(),
-                            });
-                        }
-                    }
+        if prev_d.is_finite()
+            && cur_d.is_finite()
+            && prev_d * cur_d <= 0.0
+            && (cur_d - prev_d).abs() < 10.0 * y_span
+        {
+            let root = brent_root(
+                |x| eval_at(expr_a, env_a, slot_a, x) - eval_at(expr_b, env_b, slot_b, x),
+                prev_x,
+                cur_x,
+                tol,
+                64,
+            );
+            if let Some(ix) = root {
+                let ya = eval_at(expr_a, env_a, slot_a, ix);
+                let yb = eval_at(expr_b, env_b, slot_b, ix);
+                if ya.is_finite()
+                    && yb.is_finite()
+                    && (ya - yb).abs() < 1e-4
+                    && !out.iter().any(|p: &Intersection| (p.x - ix).abs() < min_sep)
+                {
+                    out.push(Intersection {
+                        x: ix,
+                        y: 0.5 * (ya + yb),
+                        a: id_a.to_string(),
+                        b: id_b.to_string(),
+                    });
                 }
             }
         }

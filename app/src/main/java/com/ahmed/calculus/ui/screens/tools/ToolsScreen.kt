@@ -96,14 +96,16 @@ import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypad
 import com.ahmed.calculus.ui.components.StepsBottomSheet
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalCoroutinesApi::class)
 @Composable
 fun ToolsScreen(
     settings: AppSettings,
     sympyBridge: SympyBridge,
-    translator: Translator,
+    translatorDeferred: Deferred<Translator>,
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
     onPlotInGraph: (String) -> Unit,
@@ -118,6 +120,24 @@ fun ToolsScreen(
     val keyboardController = LocalSoftwareKeyboardController.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+
+    var translator by remember(translatorDeferred) {
+        mutableStateOf(
+            if (translatorDeferred.isCompleted && !translatorDeferred.isCancelled) {
+                runCatching { translatorDeferred.getCompleted() }.getOrNull()
+            } else {
+                null
+            }
+        )
+    }
+
+    LaunchedEffect(sympyBridge, translatorDeferred) {
+        sympyBridge.ensureStarted()
+        translatorDeferred.start()
+        if (translator == null) {
+            translator = runCatching { translatorDeferred.await() }.getOrNull()
+        }
+    }
 
     var stepsSheetResult by remember { mutableStateOf<SympyResult?>(null) }
     var stepsSheetPlotExpr by remember { mutableStateOf<String?>(null) }
@@ -455,7 +475,7 @@ fun ToolsScreen(
 
                     if (toolId != ToolId.PRACTICE) {
                         state.result?.let { res ->
-                            val cleanRes = translator.translateSympyResult(res, lang)
+                            val cleanRes = translator?.translateSympyResult(res, lang) ?: res
                             val plotExpr = resolvePlotCandidate(toolId, state, cleanRes)
                             val calcExpr = resolveCalcCandidate(toolId, state, cleanRes)
                             RichToolResultCard(
@@ -2332,7 +2352,7 @@ private fun PracticeSection(
     state: ToolsUiState,
     strings: UiStrings,
     isPt: Boolean,
-    translator: Translator,
+    translator: Translator?,
     lang: String,
     onSelectTopic: (String) -> Unit,
     onSelectLevel: (Int) -> Unit,
@@ -2404,7 +2424,8 @@ private fun PracticeSection(
                     ) {
                         Text(
                             text = Translator.sanitizeZeroArabic(
-                                translator.translateText(state.practiceProblemText, lang)
+                                translator?.translateText(state.practiceProblemText, lang)
+                                    ?: state.practiceProblemText
                             ),
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.SemiBold
@@ -2445,7 +2466,7 @@ private fun PracticeSection(
             }
 
             state.practiceCheckResult?.let { chk ->
-                val clean = translator.translateSympyResult(chk, lang)
+                val clean = translator?.translateSympyResult(chk, lang) ?: chk
                 val isOk = clean.correct
                 Surface(
                     shape = RoundedCornerShape(12.dp),
