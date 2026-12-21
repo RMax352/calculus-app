@@ -47,17 +47,34 @@ for I, D in PAIRS:
                     parts = [p for p in re.split(r'\s*،\s*', r['result']) if p.strip()]
                     for p in parts:
                         m = re.match(r'^\s*([xyzt])\s*=\s*(.*)$', p)
-                        if not m or m.group(1) != D: ok = False; break
-                        e = expr(m.group(2)); Is, Ds = sp.Symbol(I), sp.Symbol(D)
-                        # dD/dI = -Mi/Md
-                        res = sp.diff(e, Is) * Md.subs(Ds, e) + Mi.subs(Ds, e)
-                        vals = []
-                        for pt in (1.3, 2.1, 0.7):
-                            sub = {Is: pt, sp.Symbol('C1'): 0.37}
-                            r2 = res.subs(sub); r2 = r2.subs({q_: 0.9 for q_ in r2.free_symbols})
-                            try: vals.append(abs(complex(sp.N(r2))))
-                            except Exception: vals.append(9)
-                        if max(vals) > 1e-6: ok = False; break
+                        if m and m.group(1) == D:
+                            e = expr(m.group(2)); Is, Ds = sp.Symbol(I), sp.Symbol(D)
+                            # dD/dI = -Mi/Md
+                            res = sp.diff(e, Is) * Md.subs(Ds, e) + Mi.subs(Ds, e)
+                            vals = []
+                            for pt in (1.3, 2.1, 0.7):
+                                sub = {Is: pt, sp.Symbol('C1'): 0.37}
+                                r2 = res.subs(sub); r2 = r2.subs({q_: 0.9 for q_ in r2.free_symbols})
+                                try: vals.append(abs(complex(sp.N(r2))))
+                                except Exception: vals.append(9)
+                            if max(vals) > 1e-6: ok = False; break
+                            continue
+                        m_imp = re.match(r'^\s*(.+?)\s*=\s*C1?\s*$', p)
+                        if m_imp:
+                            lhs = re.sub(rf'\b{D}\s*\(\s*{I}\s*\)', D, m_imp.group(1))
+                            G = expr(lhs); Is, Ds = sp.Symbol(I), sp.Symbol(D)
+                            if Ds not in G.free_symbols: ok = False; break
+                            # G(I, D) = C => G_I + G_D * dD/dI = 0 => G_I * Md - G_D * Mi = 0
+                            res = sp.diff(G, Is) * Md - sp.diff(G, Ds) * Mi
+                            vals = []
+                            for pt in (1.3, 2.1, 0.7):
+                                sub = {Is: pt, Ds: 1.7}
+                                r2 = res.subs(sub); r2 = r2.subs({q_: 0.9 for q_ in r2.free_symbols})
+                                try: vals.append(abs(complex(sp.N(r2))))
+                                except Exception: vals.append(9)
+                            if max(vals) > 1e-6: ok = False; break
+                            continue
+                        ok = False; break
                     if not ok: bad += 1; print('WRONG', q, '=>', r['result'])
 print('diffform_suite cases', n, 'fails', bad)
 sys.exit(1 if bad else 0)

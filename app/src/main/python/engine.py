@@ -380,7 +380,12 @@ def _check_power_size(s):
                 i_ -= 1
             base_ = pre[max(i_, 0):]
             if not _RE_ASCII_ALPHA.search(base_): continue
-            lim = 1000  # بلا استثناء للدوال المثلثية: sin(x)^100000 ونحوها تعلّق التكامل/التفاضل (hang-guards)
+            if getattr(_TL, 'allow_king_pow', False) and re.search(r'(?<![A-Za-z])(?:tan|cot)\s*$', pre[:i_]):
+                lim = 20000
+            else:
+                lim = 1000  # بلا استثناء للدوال المثلثية: sin(x)^100000 ونحوها تعلّق التكامل/التفاضل (hang-guards)
+        elif getattr(_TL, 'allow_king_pow', False) and re.search(r'(?<![A-Za-z])(?:tan|cot)\s*$', pre):
+            lim = 20000
         else:
             lim = 10000
         if e_ > lim: raise InputError("الأس كبير جداً على مقدار فيه متغير (الحد %d). صغّر الأس." % lim)
@@ -460,7 +465,7 @@ def _safe_parse_cached(s, rad_flag, angle_mode, use_locals):
 
 def safe_parse(s, local_dict=None):
     """بديل آمن لـ parse_expr: قائمة بيضاء للحروف، منع الأسماء الخطرة، وبدون builtins."""
-    if not DEFS:
+    if not DEFS and not getattr(_TL, 'allow_king_pow', False):
         if local_dict is None or (type(local_dict) is dict and not local_dict):
             res = _safe_parse_cached(s, True, 'rad', False)
             return res.copy() if isinstance(res, sp.MatrixBase) else res
@@ -1600,7 +1605,18 @@ def _endpoint_diverges(f, x, A, B):
     d = min(_mp.mpf('0.1'), (hi - lo) / 4)
     for e, s in ((lo, 1), (hi, -1)):
         try:
-            if abs(fn(e + s * _mp.mpf('1e-15'))) < 1e6: continue
+            v_eps = abs(fn(e + s * _mp.mpf('1e-15')))
+            if v_eps < 1e6: continue
+            try:
+                val_e = fn(e)
+                if _mp.isfinite(val_e) and v_eps <= 10 * abs(val_e) + 1:
+                    continue
+            except Exception:
+                pass
+            v_far = abs(fn(e + s * _mp.mpf('1e-4')))
+            v_near = abs(fn(e + s * _mp.mpf('1e-12')))
+            if _mp.isfinite(v_far) and _mp.isfinite(v_near) and v_near <= 10 * v_far:
+                continue
             g = []
             for h in ('1e-4', '1e-8', '1e-12'):
                 h = _mp.mpf(h)
@@ -1730,7 +1746,13 @@ def _integral_impl(expr, a=None, b=None):
         if ex == 'timeout':
             return dict(ok=False, title="تكامل", steps=[], result="الحل الرمزي أخد وقت طويل وتوقفت عنه. جرّب مسألة أبسط أو حدد حدود للتكامل عشان أديك قيمة تقريبية.", check="")
         raise ex
-    f = P(expr); x = autovar(f)
+    _old_kp = getattr(_TL, 'allow_king_pow', False)
+    _TL.allow_king_pow = True
+    try:
+        f = P(expr)
+    finally:
+        _TL.allow_king_pow = _old_kp
+    x = autovar(f)
     A, B = P(a), P(b)
     try:
         _ed = _endpoint_diverges(f, x, A, B)

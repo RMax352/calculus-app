@@ -116,6 +116,17 @@ def trigratio(f, x, A, B, S):
     h = f.subs({sp.tan(x): s_ / c_, sp.cot(x): c_ / s_, sp.sin(x): s_, sp.cos(x): c_})
     if h.has(x): return None
     h = sp.cancel(sp.together(h))
+    if not h.has(s_, c_):
+        c0 = sp.simplify(h)
+        lim = (f" من {S(A)} إلى {S(B)}" if A is not None else "")
+        st = [f"المطلوب: ∫ {S(f)} d{x}" + lim,
+              f"نختصر العامل المشترك بين البسط والمقام: {S(f)} = {S(c0)}"]
+        if A is None:
+            st.append(f"تكامل الثابت: ∫ {S(c0)} d{x} = {S(c0 * x)} + C")
+            return dict(ok=True, title="تكامل", steps=st, result=S(c0 * x) + " + C", check="")
+        val = sp.simplify(c0 * (B - A))
+        st.append(f"تكامل الثابت على الفترة [{S(A)}, {S(B)}]: {S(c0)} * ({S(B)} - {S(A)}) = {S(val)}")
+        return dict(ok=True, title="تكامل محدد", steps=st, result=S(val), check="")
     n, d = sp.fraction(h)
     try:
         pn, pd = _sc_poly(n, s_, c_), _sc_poly(d, s_, c_)

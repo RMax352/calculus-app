@@ -107,7 +107,7 @@ jobs:
             suite="${parts[0]}"
             args=("${parts[@]:1}")
             echo "=== Running ${suite} ${args[*]} ==="
-            if python "../../../../tests/${suite}" "${args[@]}"; then
+            if timeout 600 python "../../../../tests/${suite}" "${args[@]}"; then
               echo "PASS: ${suite}"
             else
               echo "FAIL: ${suite}"

@@ -1405,10 +1405,12 @@ def _cache_lookup(key, kind, live=False):
 
 def run(kind, a="", b="", c="", d="", include_curves=True):
     if kind != 'smart' and kind not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
+    is_assign = (kind == 'smart' and bool(_VNAME.match(a or '')))
     key = _cache_key(kind, a, b, c, d, include_curves)
-    cached = _cache_lookup(key, kind, getattr(_TL, 'live', False))
-    if cached is not None:
-        return cached
+    if not is_assign:
+        cached = _cache_lookup(key, kind, getattr(_TL, 'live', False))
+        if cached is not None:
+            return cached
     try:
         out = _run(kind, a, b, c, d, include_curves=include_curves)
     except InputError as e:
@@ -1437,7 +1439,7 @@ def run(kind, a="", b="", c="", d="", include_curves=True):
         out['result'] = 'مفيش ناتج للعملية دي. جرّب تكتب المسألة بشكل تاني.' if not out.get('ok') else 'النتيجة في الخطوات'
         out['latex'] = ''
     s = json.dumps(out, ensure_ascii=False, default=str)
-    if out.get('ok') and kind not in ('practice',):
+    if out.get('ok') and kind not in ('practice',) and not is_assign and out.get('title') != "تخزين متغيّر":
         ans_res = out['result'] if (kind == 'smart' and out.get('result') and not out.get('curves')) else None
         with _LOCK:
             while len(_CACHE) > 200: _CACHE.pop(next(iter(_CACHE)))
