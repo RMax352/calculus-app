@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.expr.MathKeyToken
-import com.ahmed.calculus.core.expr.OpKind
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
@@ -226,11 +225,6 @@ class ToolsViewModel : ViewModel() {
 
     fun onClearEditor() {
         editBuffer.clear()
-        syncEditorToActiveField()
-    }
-
-    fun onInsertPrime() {
-        editBuffer.insertToken(MathKeyToken.Operator(OpKind.PRIME))
         syncEditorToActiveField()
     }
 

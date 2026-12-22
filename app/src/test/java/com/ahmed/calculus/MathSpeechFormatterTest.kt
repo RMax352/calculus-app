@@ -173,8 +173,8 @@ class MathSpeechFormatterTest {
             pt.openNavigationDrawer, pt.navigateBack, pt.zoomIn, pt.zoomOut, pt.resetViewport,
             pt.showCurve, pt.hideCurve, pt.deleteCurve, pt.playParameter("a"), pt.pauseParameter("a"),
             pt.removeItem, pt.clearField, pt.swapUnits, pt.decreaseValue("Linhas"), pt.increaseValue("Linhas"),
-            pt.expandedState, pt.collapsedState, pt.backspace, pt.moveCursorLeft, pt.moveCursorRight,
-            pt.collapseScientificDrawer, pt.expandScientificDrawer
+            pt.expandedState, pt.collapsedState, pt.backspace, pt.keypadCursorLeftDesc, pt.keypadCursorRightDesc,
+            pt.keypadCollapseDrawerDesc, pt.keypadExpandDrawerDesc
         ).forEach { s ->
             assertTrue("Expected non-blank pt-BR accessibility string", s.isNotBlank())
             assertFalse("Unexpected Arabic in $s", s.any { it in '\u0600'..'\u06FF' })

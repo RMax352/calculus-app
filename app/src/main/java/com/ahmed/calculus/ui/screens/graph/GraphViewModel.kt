@@ -1213,7 +1213,6 @@ class GraphViewModel(
             _uiState.update { it.copy(inspectedPoint = null) }
         }
     }
-
     fun toggleTraceMode() {
         inspectJob?.cancel()
         _uiState.update { state ->

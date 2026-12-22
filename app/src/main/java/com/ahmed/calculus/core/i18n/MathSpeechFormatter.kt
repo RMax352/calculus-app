@@ -1,7 +1,6 @@
 package com.ahmed.calculus.core.i18n
 
 import com.ahmed.calculus.core.expr.ConstKind
-import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.expr.MathNode
 import com.ahmed.calculus.core.expr.OpKind
 import com.ahmed.calculus.core.expr.Slot
@@ -19,9 +18,6 @@ object MathSpeechFormatter {
     private val CURSOR_MARKUP_REGEX = Regex("""\\(?:fgcolor|color)\{[^}]*\}\{\\vert\}""")
     private val FGCOLOR_WRAPPER_REGEX = Regex("""\\(?:fgcolor|color)\{[^}]*\}\{([^{}]*)\}""")
     private val MULTI_SPACE_REGEX = Regex("""\s+""")
-
-    fun fromBuffer(buffer: ExprBuffer, isPortuguese: Boolean): String =
-        fromSlot(buffer.root, isPortuguese, isRoot = true)
 
     fun fromSlot(slot: Slot, isPortuguese: Boolean, isRoot: Boolean = true): String {
         if (slot.nodes.isEmpty()) {

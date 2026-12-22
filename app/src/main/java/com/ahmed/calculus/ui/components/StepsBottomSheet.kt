@@ -1,5 +1,6 @@
 package com.ahmed.calculus.ui.components
 
+import android.content.ClipData
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -33,7 +34,6 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ContentCopy
-import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -64,16 +64,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.ClipEntry
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ahmed.calculus.core.export.SolutionExporter
+import com.ahmed.calculus.core.export.resolveStepLaymanText
+import com.ahmed.calculus.core.export.resolveStepMicroSteps
+import com.ahmed.calculus.core.export.resolveStepRuleTitle
+import com.ahmed.calculus.core.export.resolveVerificationText
 import com.ahmed.calculus.core.format.NumberFormatter
 import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.i18n.AppStrings
@@ -103,7 +107,7 @@ fun StepsBottomSheet(
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val context = LocalContext.current
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
     val scope = rememberCoroutineScope()
     val isPt = strings.stepsTitle == AppStrings.PtBr.stepsTitle
 
@@ -266,21 +270,7 @@ fun StepsBottomSheet(
                         )
                     }
 
-                    val verifPrimary = result.verificationText.ifBlank {
-                        if (isPt) result.verificationPt else result.verificationEn
-                    }
-                    val sanitizedCheck = result.check.trim().let { raw ->
-                        if (raw == "✓" || raw.equals("ok", ignoreCase = true)) {
-                            if (isPt) {
-                                "Resultado verificado simbolicamente"
-                            } else {
-                                "Symbolically verified result"
-                            }
-                        } else {
-                            raw
-                        }
-                    }
-                    val verif = verifPrimary.ifBlank { sanitizedCheck }
+                    val verif = resolveVerificationText(result, isPt)
 
                     if (verif.isNotBlank() || result.verificationLatex.isNotBlank()) {
                         Surface(
@@ -344,8 +334,12 @@ fun StepsBottomSheet(
                 if (texToCopy.isNotBlank()) {
                     OutlinedButton(
                         onClick = {
-                            clipboard.setText(AnnotatedString(texToCopy))
-                            copied = true
+                            scope.launch {
+                                clipboard.setClipEntry(
+                                    ClipEntry(ClipData.newPlainText("LaTeX", texToCopy))
+                                )
+                                copied = true
+                            }
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),
@@ -421,7 +415,7 @@ fun StepsBottomSheet(
                     } else {
                         Icon(
                             imageVector = Icons.Rounded.PictureAsPdf,
-                            contentDescription = "PDF",
+                            contentDescription = if (isPt) "Exportar PDF" else "Export PDF",
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -496,18 +490,6 @@ fun StepsBottomSheet(
     }
 }
 
-private fun semanticRuleTitle(rawRule: String, index: Int, isPt: Boolean): String {
-    val trimmed = rawRule.trim()
-    val isBareGeneric = trimmed.isEmpty() ||
-        trimmed.equals("Passo", ignoreCase = true) ||
-        trimmed.equals("Step", ignoreCase = true)
-    return if (isBareGeneric) {
-        if (isPt) "Etapa ${index + 1}" else "Step ${index + 1}"
-    } else {
-        trimmed
-    }
-}
-
 @Composable
 private fun DidacticStepCard(
     index: Int,
@@ -517,16 +499,13 @@ private fun DidacticStepCard(
     onToggleMicro: () -> Unit
 ) {
     val ruleTitle = remember(step.rule, index, isPt) {
-        semanticRuleTitle(step.rule, index, isPt)
+        resolveStepRuleTitle(step.rule, index, isPt)
     }
-    val layman = step.laymanText
-        .ifBlank { if (isPt) step.laymanPt else step.laymanEn }
-        .ifBlank { if (isPt) step.why else step.whyEn.ifBlank { step.why } }
+    val layman = resolveStepLaymanText(step, isPt)
 
     val hasFormulaOrSub = step.formulaLatex.isNotBlank() || step.substitutionLatex.isNotBlank()
     val microSteps = remember(step.how, step.howEn, isPt) {
-        val rawList = if (isPt) step.how else step.howEn.ifEmpty { step.how }
-        rawList.filter { it.isNotBlank() }
+        resolveStepMicroSteps(step, isPt)
     }
 
     val tokens = LocalCalculusDesignTokens.current
@@ -764,7 +743,7 @@ private fun SummaryStepCard(
     isPt: Boolean
 ) {
     val ruleTitle = remember(step.rule, index, isPt) {
-        semanticRuleTitle(step.rule, index, isPt)
+        resolveStepRuleTitle(step.rule, index, isPt)
     }
 
     Surface(

@@ -1,5 +1,7 @@
 package com.ahmed.calculus.ui.screens.graph
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import com.ahmed.calculus.core.rust.CriticalPoint
 import com.ahmed.calculus.core.rust.Eval2dResult
 import kotlin.math.abs
@@ -17,6 +19,12 @@ object GraphHitTest {
 
     fun worldToScreenY(wy: Double, canvasHeightPx: Float, viewport: GraphViewport): Float =
         ((viewport.yMax - wy) / viewport.height * canvasHeightPx.coerceAtLeast(1f)).toFloat()
+
+    fun worldToScreen(wx: Double, wy: Double, size: Size, viewport: GraphViewport): Offset =
+        Offset(
+            x = worldToScreenX(wx, size.width, viewport),
+            y = worldToScreenY(wy, size.height, viewport)
+        )
 
     fun screenXToWorld(sx: Float, canvasWidthPx: Float, viewport: GraphViewport): Double =
         viewport.xMin + (sx.toDouble() / canvasWidthPx.coerceAtLeast(1f)) * viewport.width
