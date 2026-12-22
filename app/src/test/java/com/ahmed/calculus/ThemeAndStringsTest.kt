@@ -30,8 +30,34 @@ class ThemeAndStringsTest {
         val all = listOf(
             AppStrings.PtBr.pdfExportError,
             AppStrings.PtBr.settingsDarkEmeraldPaletteNote,
+            AppStrings.PtBr.undo,
+            AppStrings.PtBr.clearHistoryConfirmTitle,
+            AppStrings.PtBr.clearHistoryConfirmBody(1),
+            AppStrings.PtBr.clearHistoryConfirmBody(5),
+            AppStrings.PtBr.historyCleared(1),
+            AppStrings.PtBr.historyCleared(5),
+            AppStrings.PtBr.entryDeleted,
+            AppStrings.PtBr.noSearchResults,
+            AppStrings.PtBr.clearSearchFilters,
+            AppStrings.PtBr.addToFavorites,
+            AppStrings.PtBr.removeFromFavorites,
+            AppStrings.PtBr.deleteHistoryEntry,
+            AppStrings.PtBr.useResult,
             AppStrings.En.pdfExportError,
-            AppStrings.En.settingsDarkEmeraldPaletteNote
+            AppStrings.En.settingsDarkEmeraldPaletteNote,
+            AppStrings.En.undo,
+            AppStrings.En.clearHistoryConfirmTitle,
+            AppStrings.En.clearHistoryConfirmBody(1),
+            AppStrings.En.clearHistoryConfirmBody(5),
+            AppStrings.En.historyCleared(1),
+            AppStrings.En.historyCleared(5),
+            AppStrings.En.entryDeleted,
+            AppStrings.En.noSearchResults,
+            AppStrings.En.clearSearchFilters,
+            AppStrings.En.addToFavorites,
+            AppStrings.En.removeFromFavorites,
+            AppStrings.En.deleteHistoryEntry,
+            AppStrings.En.useResult
         )
         all.forEach { value ->
             assertTrue("Expected non-blank localized string", value.isNotBlank())

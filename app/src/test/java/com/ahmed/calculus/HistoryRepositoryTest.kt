@@ -119,4 +119,92 @@ class HistoryRepositoryTest {
         val laplace = repo.searchFormulas("Laplace")
         assertTrue(laplace.isNotEmpty())
     }
+
+    @Test
+    fun restoreEntry_restoresOriginalOrderAndFavoriteState() = runTest {
+        val repo = createRepo(this, "restore_entry")
+        repo.addEntry("first", "first", "1")
+        repo.addEntry("second", "second", "2")
+        repo.addEntry("third", "third", "3")
+
+        val initial = repo.history.first()
+        val middle = initial[1]
+        repo.toggleFavorite(middle.id)
+
+        val beforeDelete = repo.history.first()
+        val deletedItem = beforeDelete[1]
+        assertTrue(deletedItem.isFavorite)
+
+        repo.deleteEntry(deletedItem.id)
+        assertEquals(listOf("third", "first"), repo.history.first().map { it.expression })
+
+        repo.restoreEntry(deletedItem, index = 1)
+        val restored = repo.history.first()
+        assertEquals(listOf("third", "second", "first"), restored.map { it.expression })
+        assertEquals(deletedItem.id, restored[1].id)
+        assertTrue(restored[1].isFavorite)
+    }
+
+    @Test
+    fun restoreEntry_enforcesMaxHistoryItemsLimit() = runTest {
+        val repo = createRepo(this, "restore_entry_limit")
+        for (i in 1..120) {
+            repo.addEntry("expr_$i", "expr_$i", "$i")
+        }
+        assertEquals(120, repo.history.first().size)
+
+        val restoredFavorite = HistoryItem(
+            id = "restored-fav",
+            expression = "fav_expr",
+            result = "42",
+            isFavorite = true
+        )
+        repo.restoreEntry(restoredFavorite, index = 0)
+
+        val afterRestore = repo.history.first()
+        assertEquals(120, afterRestore.size)
+        assertEquals("restored-fav", afterRestore.first().id)
+        assertTrue(afterRestore.first().isFavorite)
+    }
+
+    @Test
+    fun restoreHistory_restoresSnapshotOrderFavoritesAndMaxLimit() = runTest {
+        val repo = createRepo(this, "restore_history")
+        repo.addEntry("a", "a", "1")
+        repo.addEntry("b", "b", "2")
+        repo.addEntry("c", "c", "3")
+
+        val favId = repo.history.first().first { it.expression == "b" }.id
+        repo.toggleFavorite(favId)
+
+        val snapshot = repo.history.first()
+        repo.clearHistory(keepFavorites = true)
+        assertEquals(listOf("b"), repo.history.first().map { it.expression })
+
+        repo.restoreHistory(snapshot)
+        val restored = repo.history.first()
+        assertEquals(snapshot.map { it.id }, restored.map { it.id })
+        assertEquals(snapshot.map { it.expression }, restored.map { it.expression })
+        assertEquals(snapshot.map { it.isFavorite }, restored.map { it.isFavorite })
+
+        // Verify MAX_HISTORY_ITEMS (120) enforcement with favorite preservation
+        val oversizedSnapshot = buildList {
+            for (i in 1..128) {
+                add(
+                    HistoryItem(
+                        id = "snap-$i",
+                        expression = "snap_$i",
+                        result = "$i",
+                        isFavorite = i == 127 || i == 128
+                    )
+                )
+            }
+        }
+        repo.restoreHistory(oversizedSnapshot)
+        val trimmed = repo.history.first()
+        assertEquals(120, trimmed.size)
+        assertTrue(trimmed.any { it.id == "snap-127" && it.isFavorite })
+        assertTrue(trimmed.any { it.id == "snap-128" && it.isFavorite })
+        assertEquals("snap-1", trimmed.first().id)
+    }
 }
