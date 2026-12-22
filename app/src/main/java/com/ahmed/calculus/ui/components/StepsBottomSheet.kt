@@ -75,6 +75,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ahmed.calculus.core.export.SolutionExporter
 import com.ahmed.calculus.core.format.NumberFormatter
+import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.AppSettings
@@ -95,9 +96,9 @@ private enum class StepsDisplayMode {
 fun StepsBottomSheet(
     result: SympyResult,
     strings: UiStrings,
-    graphableExpr: String?,
+    graphHandoff: GraphHandoffPayload?,
     onDismiss: () -> Unit,
-    onPlotInGraph: (String) -> Unit,
+    onPlotInGraph: (GraphHandoffPayload) -> Unit,
     settings: AppSettings = AppSettings()
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -365,11 +366,11 @@ fun StepsBottomSheet(
                     }
                 }
 
-                if (!graphableExpr.isNullOrBlank()) {
+                if (graphHandoff != null) {
                     FilledTonalButton(
                         onClick = {
                             onDismiss()
-                            onPlotInGraph(graphableExpr)
+                            onPlotInGraph(graphHandoff)
                         },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(14.dp),

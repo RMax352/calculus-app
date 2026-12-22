@@ -155,6 +155,14 @@ class CalculatorViewModelTest {
         assertEquals("sin(x)", vm.inferGraphableExpr("integral from 0 to pi of sin(x) dx", null))
         assertEquals("2*x", vm.inferGraphableExpr("2+2", SympyResult(ok = true, result = "2*x")))
         assertNull(vm.inferGraphableExpr("2+2", SympyResult(ok = true, result = "exp(2)")))
+
+        // Symbolic command prefixes & 1D x-only equations are sanitized into clean 2D expressions
+        assertEquals("x^2-9", vm.inferGraphableExpr("factor x^2-9", null))
+        assertEquals("(x+1)^4", vm.inferGraphableExpr("expand (x+1)^4", null))
+        assertEquals("x^2-5*x+6", vm.inferGraphableExpr("x^2-5*x+6=0", null))
+        val intHandoff = vm.inferGraphHandoff("integral from 0 to pi of sin(x) dx", null)
+        assertEquals("0", intHandoff?.curves?.first()?.integralBounds?.lower)
+        assertEquals("pi", intHandoff?.curves?.first()?.integralBounds?.upper)
     }
 
     @Test

@@ -66,6 +66,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ahmed.calculus.core.format.NumberFormatter
+import com.ahmed.calculus.core.handoff.CalculatorHandoffPayload
+import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.history.HistoryItem
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.settings.AppSettings
@@ -81,11 +83,11 @@ import kotlinx.coroutines.flow.StateFlow
 fun CalculatorScreen(
     viewModel: CalculatorViewModel,
     settings: AppSettings,
-    pendingExpression: String?,
-    onConsumePendingExpression: () -> Unit,
+    pendingHandoff: CalculatorHandoffPayload?,
+    onConsumePendingHandoff: () -> Unit,
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
-    onPlotInGraph: (String) -> Unit,
+    onPlotInGraph: (GraphHandoffPayload) -> Unit,
     onOpenGraph: () -> Unit = {},
     onOpenTools: () -> Unit = {}
 ) {
@@ -98,10 +100,10 @@ fun CalculatorScreen(
         viewModel.onSettingsUpdated(settings)
     }
 
-    LaunchedEffect(pendingExpression) {
-        if (!pendingExpression.isNullOrBlank()) {
-            viewModel.setExpression(pendingExpression, autoSubmit = false)
-            onConsumePendingExpression()
+    LaunchedEffect(pendingHandoff) {
+        if (pendingHandoff != null) {
+            viewModel.setExpression(pendingHandoff.expression, autoSubmit = false)
+            onConsumePendingHandoff()
         }
     }
 
@@ -421,7 +423,7 @@ fun CalculatorScreen(
                     val hasSections = sympyRes?.sections?.isNotEmpty() == true
                     val hasDetails = hasSteps || hasSections
                     val hasSuggest = sympyRes?.suggest?.isNotEmpty() == true
-                    val canPlot = !uiState.graphableExpr.isNullOrBlank() && sympyRes != null
+                    val canPlot = uiState.graphHandoff != null && sympyRes != null
 
                     if (hasDetails || hasSuggest || canPlot) {
                         Row(
@@ -455,9 +457,9 @@ fun CalculatorScreen(
                                 }
                             }
 
-                            if (!uiState.graphableExpr.isNullOrBlank() && sympyRes != null) {
+                            if (uiState.graphHandoff != null && sympyRes != null) {
                                 AssistChip(
-                                    onClick = { uiState.graphableExpr?.let(onPlotInGraph) },
+                                    onClick = { uiState.graphHandoff?.let(onPlotInGraph) },
                                     label = { Text(strings.plotInGraph) },
                                     leadingIcon = {
                                         Icon(
@@ -508,7 +510,7 @@ fun CalculatorScreen(
             result = activeResult,
             strings = strings,
             settings = settings,
-            graphableExpr = uiState.graphableExpr,
+            graphHandoff = uiState.graphHandoff,
             onDismiss = { viewModel.setShowStepsSheet(false) },
             onPlotInGraph = onPlotInGraph
         )

@@ -108,6 +108,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ahmed.calculus.core.export.SolutionExporter
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
+import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.ui.components.LatexView
@@ -132,8 +133,8 @@ private val GRAPH_QUICK_TOKENS = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GraphScreen(
-    initialExpression: String? = null,
-    onConsumeInitialExpression: () -> Unit = {},
+    initialHandoff: GraphHandoffPayload? = null,
+    onConsumeInitialHandoff: () -> Unit = {},
     settings: AppSettings,
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -161,10 +162,10 @@ fun GraphScreen(
         }
     }
 
-    LaunchedEffect(initialExpression) {
-        if (!initialExpression.isNullOrBlank()) {
-            vm.consumeInitialExpression(initialExpression)
-            onConsumeInitialExpression()
+    LaunchedEffect(initialHandoff) {
+        if (initialHandoff != null) {
+            vm.consumeInitialExpression(initialHandoff)
+            onConsumeInitialHandoff()
         }
     }
 

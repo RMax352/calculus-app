@@ -59,6 +59,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.ahmed.calculus.core.handoff.CalculatorHandoffPayload
+import com.ahmed.calculus.core.handoff.GraphHandoffPayload
+import com.ahmed.calculus.core.handoff.HandoffSanitizer
 import com.ahmed.calculus.core.history.FormulaCategory
 import com.ahmed.calculus.core.history.FormulaItem
 import com.ahmed.calculus.core.history.HistoryItem
@@ -78,8 +81,8 @@ fun LibraryScreen(
     historyRepository: HistoryRepository,
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenInCalculator: (String) -> Unit,
-    onOpenInGraph: (String) -> Unit
+    onOpenInCalculator: (CalculatorHandoffPayload) -> Unit,
+    onOpenInGraph: (GraphHandoffPayload) -> Unit
 ) {
     val strings = AppStrings.forLanguage(settings.language.code)
     val isPt = settings.language == AppLanguage.PT_BR
@@ -244,10 +247,12 @@ fun LibraryScreen(
                                 onDelete = {
                                     scope.launch { historyRepository.deleteEntry(item.id) }
                                 },
-                                onOpenInCalculator = { onOpenInCalculator(item.expression) },
-                                onOpenInGraph = item.graphableExpr?.let { expr ->
-                                    { onOpenInGraph(expr) }
-                                }
+                                onOpenInCalculator = {
+                                    HandoffSanitizer.sanitizeCalcPayload(item.expression)?.let(onOpenInCalculator)
+                                },
+                                onOpenInGraph = item.graphableExpr
+                                    ?.let { HandoffSanitizer.sanitizeGraphPayload(it) }
+                                    ?.let { payload -> { onOpenInGraph(payload) } }
                             )
                         }
                     }
@@ -272,10 +277,12 @@ fun LibraryScreen(
                                 onDelete = {
                                     scope.launch { historyRepository.deleteEntry(item.id) }
                                 },
-                                onOpenInCalculator = { onOpenInCalculator(item.expression) },
-                                onOpenInGraph = item.graphableExpr?.let { expr ->
-                                    { onOpenInGraph(expr) }
-                                }
+                                onOpenInCalculator = {
+                                    HandoffSanitizer.sanitizeCalcPayload(item.expression)?.let(onOpenInCalculator)
+                                },
+                                onOpenInGraph = item.graphableExpr
+                                    ?.let { HandoffSanitizer.sanitizeGraphPayload(it) }
+                                    ?.let { payload -> { onOpenInGraph(payload) } }
                             )
                         }
                     }
@@ -292,10 +299,12 @@ fun LibraryScreen(
                             formula = formula,
                             isPt = isPt,
                             strings = strings,
-                            onOpenInCalculator = { onOpenInCalculator(formula.expression) },
-                            onOpenInGraph = formula.graphableExpr?.let { expr ->
-                                { onOpenInGraph(expr) }
-                            }
+                            onOpenInCalculator = {
+                                HandoffSanitizer.sanitizeCalcPayload(formula.expression)?.let(onOpenInCalculator)
+                            },
+                            onOpenInGraph = formula.graphableExpr
+                                ?.let { HandoffSanitizer.sanitizeGraphPayload(it) }
+                                ?.let { payload -> { onOpenInGraph(payload) } }
                         )
                     }
                 }

@@ -92,6 +92,11 @@ import com.ahmed.calculus.core.expr.ConstKind
 import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
+import com.ahmed.calculus.core.handoff.CalculatorHandoffPayload
+import com.ahmed.calculus.core.handoff.GraphHandoffMode
+import com.ahmed.calculus.core.handoff.GraphHandoffPayload
+import com.ahmed.calculus.core.handoff.GraphIntegralBounds
+import com.ahmed.calculus.core.handoff.HandoffSanitizer
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.i18n.MathSpeechFormatter
 import com.ahmed.calculus.core.i18n.Translator
@@ -106,6 +111,7 @@ import com.ahmed.calculus.ui.components.MathKeypadDock
 import com.ahmed.calculus.ui.components.QuickKeypadToken
 import com.ahmed.calculus.ui.components.StepsBottomSheet
 import com.ahmed.calculus.ui.components.SymbolicResultCard
+import com.ahmed.calculus.ui.screens.graph.GraphExprHelper
 import com.ahmed.calculus.ui.theme.LocalAdaptiveLayout
 import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 import com.ahmed.calculus.ui.theme.LocalIsPortuguese
@@ -122,8 +128,8 @@ fun ToolsScreen(
     translatorDeferred: Deferred<Translator>,
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
-    onPlotInGraph: (String) -> Unit,
-    onOpenInCalculator: (String) -> Unit,
+    onPlotInGraph: (GraphHandoffPayload) -> Unit,
+    onOpenInCalculator: (CalculatorHandoffPayload) -> Unit,
     viewModel: ToolsViewModel = viewModel(),
 ) {
     val vm = viewModel
@@ -155,7 +161,7 @@ fun ToolsScreen(
     }
 
     var stepsSheetResult by remember { mutableStateOf<SympyResult?>(null) }
-    var stepsSheetPlotExpr by remember { mutableStateOf<String?>(null) }
+    var stepsSheetPlotHandoff by remember { mutableStateOf<GraphHandoffPayload?>(null) }
     var exportingPdf by remember { mutableStateOf(false) }
     var pdfExportError by remember(state.selectedTool, state.result) { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
@@ -502,20 +508,20 @@ fun ToolsScreen(
                             val cleanRes = remember(res, state.resultLang, lang, translator) {
                                 resolveLocalizedSympyResult(res, state.resultLang, lang, translator)
                             }
-                            val plotExpr = resolvePlotCandidate(toolId, state, cleanRes)
-                            val calcExpr = resolveCalcCandidate(toolId, state, cleanRes)
+                            val plotHandoff = resolvePlotCandidate(toolId, state, cleanRes)
+                            val calcHandoff = resolveCalcCandidate(toolId, state, cleanRes)
                             SymbolicResultCard(
                                 result = cleanRes,
                                 strings = strings,
                                 isPt = isPt,
-                                plotCandidate = plotExpr,
-                                calcCandidate = calcExpr,
+                                plotCandidate = plotHandoff,
+                                calcCandidate = calcHandoff,
                                 isExportingPdf = exportingPdf,
                                 pdfExportError = pdfExportError,
                                 onDismissPdfError = { pdfExportError = false },
                                 onOpenSteps = {
                                     stepsSheetResult = res
-                                    stepsSheetPlotExpr = plotExpr
+                                    stepsSheetPlotHandoff = plotHandoff
                                 },
                                 onExportPdf = {
                                     if (!exportingPdf) {
@@ -569,44 +575,124 @@ fun ToolsScreen(
             result = sheetRes,
             strings = strings,
             settings = settings,
-            graphableExpr = stepsSheetPlotExpr,
+            graphHandoff = stepsSheetPlotHandoff,
             onDismiss = { stepsSheetResult = null },
             onPlotInGraph = onPlotInGraph
         )
     }
 }
 
-private fun resolvePlotCandidate(
+internal fun resolvePlotCandidate(
     toolId: ToolId,
     state: ToolsUiState,
     res: SympyResult
-): String? {
+): GraphHandoffPayload? {
     if (res.error || !res.ok) return null
     return when (toolId) {
-        ToolId.FUNC_ANALYZE -> state.analyzeExpr.takeIf { it.isNotBlank() }
-        ToolId.TAYLOR_FOURIER -> state.seriesExpr.takeIf { it.isNotBlank() }
-        ToolId.TANGENT_AREA -> state.tanAreaF.takeIf { it.isNotBlank() }
-        ToolId.MULTI_INTEGRAL -> state.multiIntegrand.takeIf { it.isNotBlank() }
-        ToolId.ODE_TRANSFORMS -> res.result.takeIf { it.isNotBlank() }
+        ToolId.FUNC_ANALYZE -> HandoffSanitizer.sanitizeGraphPayload(
+            raw = state.analyzeExpr,
+            allowConstant = false
+        )
+        ToolId.TAYLOR_FOURIER -> {
+            val baseCurve = HandoffSanitizer.sanitize2dCurve(
+                raw = state.seriesExpr,
+                allowConstant = false
+            )
+            val computedCurve = HandoffSanitizer.sanitize2dCurve(
+                raw = res.result,
+                allowConstant = true
+            )
+            HandoffSanitizer.buildMultiCurve2dPayload(listOf(baseCurve, computedCurve))
+        }
+        ToolId.TANGENT_AREA -> when (state.tanAreaMode) {
+            TangentAreaMode.TANGENT -> {
+                val baseCurve = HandoffSanitizer.sanitize2dCurve(
+                    raw = state.tanAreaF,
+                    allowConstant = false
+                )
+                val tangentCurve = HandoffSanitizer.sanitize2dCurve(
+                    raw = res.result,
+                    allowConstant = true
+                )
+                HandoffSanitizer.buildMultiCurve2dPayload(listOf(baseCurve, tangentCurve))
+            }
+            TangentAreaMode.AREA -> {
+                val bounds = if (!state.tanAreaAutoBounds) {
+                    val lo = HandoffSanitizer.normalizeUnicodeMath(state.tanAreaXMin)
+                    val hi = HandoffSanitizer.normalizeUnicodeMath(state.tanAreaXMax)
+                    if (GraphExprHelper.resolveDomainBounds(lo, hi) != null) {
+                        GraphIntegralBounds(lo, hi)
+                    } else {
+                        null
+                    }
+                } else {
+                    null
+                }
+                val fCurve = HandoffSanitizer.sanitize2dCurve(
+                    raw = state.tanAreaF,
+                    allowConstant = true,
+                    integralBounds = bounds
+                )
+                val gCurve = HandoffSanitizer.sanitize2dCurve(
+                    raw = state.tanAreaSecond,
+                    allowConstant = true,
+                    integralBounds = bounds
+                )
+                HandoffSanitizer.buildMultiCurve2dPayload(listOf(fCurve, gCurve))
+            }
+        }
+        ToolId.MULTI_INTEGRAL -> {
+            val raw = state.multiIntegrand
+            if (HandoffSanitizer.containsVarX(raw) && HandoffSanitizer.containsVarY(raw)) {
+                HandoffSanitizer.sanitizeGraphPayload(
+                    raw = raw,
+                    allowConstant = false,
+                    preferredMode = GraphHandoffMode.THREE_D
+                )
+            } else {
+                HandoffSanitizer.sanitizeGraphPayload(
+                    raw = raw,
+                    allowConstant = false
+                )
+            }
+        }
+        ToolId.ODE_TRANSFORMS -> {
+            if (state.odeOp in setOf("laplace", "ftrans", "ztrans", "iztrans")) {
+                null
+            } else {
+                HandoffSanitizer.sanitizeGraphPayload(
+                    raw = res.result,
+                    allowConstant = false,
+                    rejectOdeConstants = true
+                )
+            }
+        }
         else -> null
     }
 }
 
-private fun resolveCalcCandidate(
+internal fun resolveCalcCandidate(
     toolId: ToolId,
     state: ToolsUiState,
     res: SympyResult
-): String? {
+): CalculatorHandoffPayload? {
     if (res.error || !res.ok) return null
-    return when (toolId) {
+    val rawCandidate = when (toolId) {
         ToolId.FUNC_ANALYZE -> state.analyzeExpr
         ToolId.TAYLOR_FOURIER -> state.seriesExpr
         ToolId.TANGENT_AREA -> state.tanAreaF
         ToolId.MULTI_INTEGRAL -> state.multiIntegrand
         ToolId.ODE_TRANSFORMS -> state.odeExpr
         ToolId.COMPLEX_PHASOR -> state.complexExpr
+        ToolId.BEAM,
+        ToolId.FORCES,
+        ToolId.KINEMATICS,
+        ToolId.STATS,
+        ToolId.UNITS,
+        ToolId.PRACTICE -> null
         else -> res.result.takeIf { it.isNotBlank() }
-    }
+    } ?: return null
+    return HandoffSanitizer.sanitizeCalcPayload(rawCandidate)
 }
 
 // =============================================================================

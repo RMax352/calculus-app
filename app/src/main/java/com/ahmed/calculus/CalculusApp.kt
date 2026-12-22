@@ -50,6 +50,8 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.ahmed.calculus.core.handoff.CalculatorHandoffPayload
+import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.i18n.Translator
@@ -174,8 +176,12 @@ fun CalculusApp(
         val navBackStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = navBackStackEntry?.destination?.route ?: Routes.CALCULATOR
 
-        var pendingGraphExpr by rememberSaveable { mutableStateOf<String?>(null) }
-        var pendingCalcExpr by rememberSaveable { mutableStateOf<String?>(null) }
+        var pendingGraphHandoff by rememberSaveable(stateSaver = GraphHandoffPayload.Saver) {
+            mutableStateOf<GraphHandoffPayload?>(null)
+        }
+        var pendingCalcHandoff by rememberSaveable(stateSaver = CalculatorHandoffPayload.Saver) {
+            mutableStateOf<CalculatorHandoffPayload?>(null)
+        }
 
         val strings = AppStrings.forLanguage(settings.language.code)
         val calcColors = LocalCalculusColors.current
@@ -301,12 +307,12 @@ fun CalculusApp(
                     CalculatorScreen(
                         viewModel = calculatorViewModel,
                         settings = settings,
-                        pendingExpression = pendingCalcExpr,
-                        onConsumePendingExpression = { pendingCalcExpr = null },
+                        pendingHandoff = pendingCalcHandoff,
+                        onConsumePendingHandoff = { pendingCalcHandoff = null },
                         onOpenDrawer = openDrawer,
                         onOpenSettings = openSettings,
-                        onPlotInGraph = { expr ->
-                            pendingGraphExpr = expr
+                        onPlotInGraph = { payload ->
+                            pendingGraphHandoff = payload
                             navigateToRoute(Routes.GRAPH)
                         },
                         onOpenGraph = { navigateToRoute(Routes.GRAPH) },
@@ -316,8 +322,8 @@ fun CalculusApp(
 
                 composable(Routes.GRAPH) {
                     GraphScreen(
-                        initialExpression = pendingGraphExpr,
-                        onConsumeInitialExpression = { pendingGraphExpr = null },
+                        initialHandoff = pendingGraphHandoff,
+                        onConsumeInitialHandoff = { pendingGraphHandoff = null },
                         settings = settings,
                         onOpenDrawer = openDrawer,
                         onOpenSettings = openSettings,
@@ -332,12 +338,12 @@ fun CalculusApp(
                         translatorDeferred = translatorDeferred,
                         onOpenDrawer = openDrawer,
                         onOpenSettings = openSettings,
-                        onPlotInGraph = { expr ->
-                            pendingGraphExpr = expr
+                        onPlotInGraph = { payload ->
+                            pendingGraphHandoff = payload
                             navigateToRoute(Routes.GRAPH)
                         },
-                        onOpenInCalculator = { expr ->
-                            pendingCalcExpr = expr
+                        onOpenInCalculator = { payload ->
+                            pendingCalcHandoff = payload
                             navigateToRoute(Routes.CALCULATOR)
                         },
                         viewModel = toolsViewModel
@@ -350,12 +356,12 @@ fun CalculusApp(
                         historyRepository = historyRepository,
                         onOpenDrawer = openDrawer,
                         onOpenSettings = openSettings,
-                        onOpenInCalculator = { expr ->
-                            pendingCalcExpr = expr
+                        onOpenInCalculator = { payload ->
+                            pendingCalcHandoff = payload
                             navigateToRoute(Routes.CALCULATOR)
                         },
-                        onOpenInGraph = { expr ->
-                            pendingGraphExpr = expr
+                        onOpenInGraph = { payload ->
+                            pendingGraphHandoff = payload
                             navigateToRoute(Routes.GRAPH)
                         }
                     )

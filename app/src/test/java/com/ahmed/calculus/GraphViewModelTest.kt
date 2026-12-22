@@ -3,6 +3,10 @@ package com.ahmed.calculus.ui.screens.graph
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import com.ahmed.calculus.core.handoff.GraphCurvePayload
+import com.ahmed.calculus.core.handoff.GraphHandoffMode
+import com.ahmed.calculus.core.handoff.GraphHandoffPayload
+import com.ahmed.calculus.core.handoff.GraphIntegralBounds
 import com.ahmed.calculus.core.rust.BodeData
 import com.ahmed.calculus.core.rust.ControlRequest
 import com.ahmed.calculus.core.rust.ControlResult
@@ -347,6 +351,67 @@ class GraphViewModelTest {
             val exprs = reusedVm.uiState.value.curves.map { it.exprRaw }
             assertEquals(listOf("a*sin(x)", "x^2 - 1"), exprs)
             assertEquals(3.5, reusedVm.uiState.value.params["a"]!!, 1e-9)
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun consumeInitialExpression_routesTypedPayloadsAcross2dMultiCurveImplicitAnd3d() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val fake = FakeGraphEvaluator()
+
+        try {
+            val vm = createViewModel(store, fake, dispatcher)
+            advanceUntilIdle()
+
+            // 1. 3D surface handoff (e.g., MULTI_INTEGRAL x*y)
+            vm.consumeInitialExpression(
+                GraphHandoffPayload(
+                    mode = GraphHandoffMode.THREE_D,
+                    curves = listOf(GraphCurvePayload("x*y"))
+                )
+            )
+            advanceUntilIdle()
+            assertEquals(GraphMode.THREE_D, vm.uiState.value.mode)
+            assertEquals(1, vm.uiState.value.curves.size)
+            assertEquals("x*y", vm.uiState.value.curves.first().exprRaw)
+            assertTrue(vm.uiState.value.params.isEmpty())
+            assertEquals("x*y", fake.eval3dRequests.last().expr)
+
+            // 2. Multi-curve 2D handoff with integral bounds (e.g., Taylor / Tangent / Area)
+            vm.consumeInitialExpression(
+                GraphHandoffPayload(
+                    mode = GraphHandoffMode.TWO_D,
+                    curves = listOf(
+                        GraphCurvePayload("sin(x)", GraphIntegralBounds("0", "pi")),
+                        GraphCurvePayload("x - x^3/6 + x^5/120")
+                    )
+                )
+            )
+            advanceUntilIdle()
+            assertEquals(GraphMode.TWO_D, vm.uiState.value.mode)
+            assertEquals(listOf("sin(x)", "x - x^3/6 + x^5/120"), vm.uiState.value.curves.map { it.exprRaw })
+            assertTrue(vm.uiState.value.curves[0].integralEnabled)
+            assertEquals("0", vm.uiState.value.curves[0].integralA)
+            assertEquals("pi", vm.uiState.value.curves[0].integralB)
+            assertTrue(vm.uiState.value.params.isEmpty())
+            assertEquals(2, fake.eval2dRequests.last().exprs.size)
+
+            // 3. Implicit 2D curve handoff
+            vm.consumeInitialExpression(
+                GraphHandoffPayload(
+                    mode = GraphHandoffMode.IMPLICIT,
+                    curves = listOf(GraphCurvePayload("x^2 + y^2 = 16"))
+                )
+            )
+            advanceUntilIdle()
+            assertEquals(GraphMode.IMPLICIT, vm.uiState.value.mode)
+            assertEquals("x^2 + y^2 = 16", vm.uiState.value.curves.first().exprRaw)
+            assertEquals("implicit", fake.eval2dRequests.last().exprs.first().mode)
+            assertTrue(vm.uiState.value.params.isEmpty())
         } finally {
             store.clear()
         }
