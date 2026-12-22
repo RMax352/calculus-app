@@ -28,86 +28,107 @@ CORE_SUITES = [
 ]
 
 
-def _handler_catches(handler):
-    """Return (catches_base, catches_exception, catches_assertion) for an ExceptHandler."""
-    if handler.type is None:
-        return True, True, True
-    names = set()
-
-    def _collect(node):
-        if isinstance(node, ast.Name):
-            names.add(node.id)
-        elif isinstance(node, ast.Tuple):
-            for elt in node.elts:
-                _collect(elt)
-
-    _collect(handler.type)
-    catches_base = 'BaseException' in names
-    catches_exc = catches_base or 'Exception' in names
-    catches_assert = catches_exc or 'AssertionError' in names
-    return catches_base, catches_exc, catches_assert
+NON_TEST_SCRIPTS = {
+    'tests/mixed/gen_deriv.py',
+    'tests/mixed/gen_mixed.py',
+}
 
 
-def _is_system_exit_raise(node):
-    exc = node.exc
+def _collect_signal_handlers(tree):
+    handlers = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fn = node.func
+        is_signal_call = (
+            (isinstance(fn, ast.Attribute) and fn.attr == 'signal')
+            or (isinstance(fn, ast.Name) and fn.id == 'signal')
+        )
+        if not is_signal_call:
+            continue
+        handler_node = None
+        if len(node.args) >= 2:
+            handler_node = node.args[1]
+        else:
+            for kw in node.keywords:
+                if kw.arg == 'handler':
+                    handler_node = kw.value
+                    break
+        if isinstance(handler_node, ast.Name):
+            handlers.add(handler_node.id)
+    return handlers
+
+
+def _is_system_exit_expr(exc):
     if isinstance(exc, ast.Name) and exc.id == 'SystemExit':
         return True
-    if isinstance(exc, ast.Call) and isinstance(exc.func, ast.Name) and exc.func.id == 'SystemExit':
+    if isinstance(exc, ast.Attribute) and exc.attr == 'SystemExit':
         return True
+    if isinstance(exc, ast.Call):
+        fn = exc.func
+        if isinstance(fn, ast.Name) and fn.id == 'SystemExit':
+            return True
+        if isinstance(fn, ast.Attribute) and fn.attr == 'SystemExit':
+            return True
     return False
 
 
 def _has_exit_guard(tree):
-    def _walk(node, caught_base=False, caught_exc=False, caught_assert=False):
-        if isinstance(node, ast.Assert):
-            if not caught_assert:
-                return True
-        elif isinstance(node, ast.Raise):
-            if _is_system_exit_raise(node):
-                if not caught_base:
-                    return True
-            elif not caught_exc:
-                return True
-        elif isinstance(node, ast.Call):
-            fn = node.func
-            if isinstance(fn, ast.Attribute) and fn.attr == 'exit' and not caught_base:
-                return True
-            if isinstance(fn, ast.Name) and fn.id in ('exit', 'SystemExit') and not caught_base:
-                return True
-        elif isinstance(node, ast.Try):
-            h_base = caught_base
-            h_exc = caught_exc
-            h_assert = caught_assert
-            for h in node.handlers:
-                cb, ce, ca = _handler_catches(h)
-                h_base = h_base or cb
-                h_exc = h_exc or ce
-                h_assert = h_assert or ca
+    signal_handlers = _collect_signal_handlers(tree)
+
+    def _visit(node, in_try=False, in_signal_handler=False):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            is_sig = in_signal_handler or (node.name in signal_handlers)
             for stmt in node.body:
-                if _walk(stmt, h_base, h_exc, h_assert):
-                    return True
-            for h in node.handlers:
-                for stmt in h.body:
-                    if _walk(stmt, caught_base, caught_exc, caught_assert):
-                        return True
-            for stmt in node.orelse:
-                if _walk(stmt, caught_base, caught_exc, caught_assert):
-                    return True
-            for stmt in node.finalbody:
-                if _walk(stmt, caught_base, caught_exc, caught_assert):
+                if _visit(stmt, in_try=False, in_signal_handler=is_sig):
                     return True
             return False
 
+        if isinstance(node, ast.Try):
+            body_in_try = in_try or bool(node.handlers)
+            for stmt in node.body:
+                if _visit(stmt, in_try=body_in_try, in_signal_handler=in_signal_handler):
+                    return True
+            for handler in node.handlers:
+                for stmt in handler.body:
+                    if _visit(stmt, in_try=in_try, in_signal_handler=in_signal_handler):
+                        return True
+            for stmt in node.orelse:
+                if _visit(stmt, in_try=in_try, in_signal_handler=in_signal_handler):
+                    return True
+            for stmt in node.finalbody:
+                if _visit(stmt, in_try=in_try, in_signal_handler=in_signal_handler):
+                    return True
+            return False
+
+        if isinstance(node, ast.Assert):
+            if not in_try:
+                return True
+
+        elif isinstance(node, ast.Raise):
+            if _is_system_exit_expr(node.exc):
+                return True
+            if not in_try and not in_signal_handler:
+                return True
+
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            if isinstance(fn, ast.Attribute) and isinstance(fn.value, ast.Name):
+                if fn.value.id == 'sys' and fn.attr == 'exit':
+                    return True
+                if fn.value.id == 'unittest' and fn.attr == 'main':
+                    return True
+
         for child in ast.iter_child_nodes(node):
-            if _walk(child, caught_base, caught_exc, caught_assert):
+            if _visit(child, in_try=in_try, in_signal_handler=in_signal_handler):
                 return True
         return False
 
-    return _walk(tree)
+    return _visit(tree)
 
 
 def audit_python310_ast():
-    py_files = sorted(glob.glob(os.path.join(PYTHON_DIR, '*.py')))
+    py_files = sorted(glob.glob(os.path.join(PYTHON_DIR, '**', '*.py'), recursive=True))
     py_files += sorted(glob.glob(os.path.join(TESTS_DIR, '**', '*.py'), recursive=True))
     errors = []
     for path in py_files:
@@ -121,15 +142,19 @@ def audit_python310_ast():
 
 
 def audit_exit_guards():
-    scripts = sorted(glob.glob(os.path.join(TESTS_DIR, '*.py')))
+    all_scripts = sorted(glob.glob(os.path.join(TESTS_DIR, '**', '*.py'), recursive=True))
+    n_scripts = 0
     unguarded = []
-    for path in scripts:
-        rel = os.path.relpath(path, REPO_ROOT)
+    for path in all_scripts:
+        rel = os.path.relpath(path, REPO_ROOT).replace(os.sep, '/')
+        if rel in NON_TEST_SCRIPTS:
+            continue
+        n_scripts += 1
         with open(path, encoding='utf-8') as fh:
             tree = ast.parse(fh.read(), rel, feature_version=(3, 10))
         if not _has_exit_guard(tree):
             unguarded.append(rel)
-    return len(scripts), unguarded
+    return n_scripts, unguarded
 
 
 def run_suite(suite_rel):

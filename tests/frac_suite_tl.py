@@ -1,4 +1,4 @@
-import json,time,re,mpmath as mp,sympy as sp,api,engine as E
+import json,sys,time,re,mpmath as mp,sympy as sp,api,engine as E
 P=E.P;x=E.x
 F=['x^9*ln(x^2+1)^3/(x^2+1)^5','(x^7*ln(x^2+3))/((x^2+3)^4)','x^2/(x+1)','sin(x)/x','(x^5*ln(x^2+1))/((x^2+1)^3)','ln(x)/x','1/(1+1/x)','(x+1)/(x^2+1)','x*sin(x)/(1+x^2)','e^x/(1+e^x)','sin(x)/cos(x)^2','(x^2+1)/(x^2-1)','1/(x*ln(x))','sqrt(x)/(1+x)','x^3/(x^2+1)','cos(x)/(1+sin(x)^2)','ln(x)/sqrt(x)','1/(x^2+4)','x/(x^2+1)^2','(2*x+3)/(x^2+3*x+5)','x*e^x/(1+x)^2','tan(x)']
 import signal
@@ -52,3 +52,4 @@ for f,p,ref in lims:
         assert abs(got-ref)<1e-4,(got,ref)
     except Exception as e: bad.append(('lim',f,r.get('result'),repr(e)[:80]))
 print('FAILS',len(bad));[print(b) for b in bad];print('slow',slow);print('TIMEOUTS',len(tmo));[print(' ',q) for q in tmo]
+sys.exit(1 if (bad or tmo) else 0)

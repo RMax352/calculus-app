@@ -48,6 +48,7 @@ jobs:
       - name: Run Python 3.10 AST checks, exit-guard audit, and fast-tier SymPy suites
         run: |
           python tests/run_ci_suites.py \
+            tests/run_ci_suites_suite.py \
             tests/runtime_utils_suite.py \
             tests/pedagogy_suite.py \
             tests/words_suite.py \
