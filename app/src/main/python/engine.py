@@ -1426,19 +1426,22 @@ def _integral_sym(expr, a=None, b=None):
 
 _CAPPED = []  # كل خيوط الحساب الحية (ومنها أحفاد _run_capped) عشان الإلغاء يوصلها كلها
 import threading as _threading
+_CAPPED_LOCK = _threading.Lock()
 _TLS = _threading.local()  # مهلة الغطاء الحالي (وقت مطلق) — الأغطية المتداخلة ترثها
 def _kill_compute():
     # يقتل كل خيط حساب لسه شغال: _Deadline BaseException فسيمبي مش بيمسكه.
     # حقنة ممكن تتبلع من except فاضية جوه سيمبي، فبنكرر الحقن مع join محدود لحد ما يموت فعلاً.
     n = 0
     for _round in range(3):
-        alive = [th for th in _CAPPED if th.is_alive()]
+        with _CAPPED_LOCK:
+            alive = [th for th in _CAPPED if th.is_alive()]
         if not alive: break
         for th in alive:
             if inject_async_exc(th, _Deadline) == 1:
                 n += 1
         for th in alive: th.join(0.3)
-    _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
+    with _CAPPED_LOCK:
+        _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
     return n
 def _run_capped(fn, secs):
     import threading, time as _t
@@ -1455,8 +1458,12 @@ def _run_capped(fn, secs):
         finally:
             if prev is None: _TLS.__dict__.pop('end', None)
             else: _TLS.end = prev
-    _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
-    th = threading.Thread(target=w, daemon=True); _CAPPED.append(th); th.start(); th.join(secs)
+    th = threading.Thread(target=w, daemon=True)
+    with _CAPPED_LOCK:
+        _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
+        _CAPPED.append(th)
+    th.start()
+    th.join(secs)
     # عند انتهاء الوقت: احقن وانتظر موت الخيط بحدود، وكرر لو الحقنة اتبلعت — مفيش خيط يتيم يفضل ياكل المعالج
     for _round in range(3):
         if not th.is_alive(): break
@@ -1638,7 +1645,6 @@ def _abs_antiderivative(expr):
         F = sp.integrate(f, rv)
         if F.has(sp.Integral): return None
         d = sp.diff(F, rv)
-        import random as _rn
         for t in (0.37, 1.9, -0.83, 2.6, -1.7, 4.9, 7.5, -7.3, 12.2, -12.9):
             try:
                 a1 = complex(sp.N(d.subs(rv, t))); a2 = complex(sp.N(f.subs(rv, t)))
@@ -2288,7 +2294,6 @@ def ode(eq, ic=''):
     implicit = sol.lhs != yx
     def _resid_ok(rel):
         """residual check: substitute the solution back into the ODE at several points; reject wrong answers."""
-        import random
         try:
             cs_ = sorted(rel.free_symbols - {x}, key=str)
             if implicit:

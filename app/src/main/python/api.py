@@ -4,7 +4,7 @@ import json, math, re, sys, threading, time
 import sympy as sp
 import engine as E
 import pedagogy
-from engine import x, y, z, t, P, PR, S, same, InputError, norm, SESSION, DEFS
+from engine import x, y, z, t, P, PR, S, InputError, SESSION, DEFS
 from runtime_utils import get_logger, inject_async_exc, log_suppressed, split_top_level
 
 _LOG = get_logger("api")
@@ -1444,7 +1444,7 @@ def run(kind, a="", b="", c="", d="", include_curves=True):
         with _LOCK:
             while len(_CACHE) > 200: _CACHE.pop(next(iter(_CACHE)))
             _CACHE[key] = (s, ans_res)
-        _FAILCACHE.pop(key, None)
+            _FAILCACHE.pop(key, None)
     elif kind == 'smart':
         with _LOCK:
             while len(_FAILCACHE) > 100: _FAILCACHE.pop(next(iter(_FAILCACHE)))
@@ -1562,7 +1562,6 @@ def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True):
         _commit_ans(a); return json.dumps(dict(ok=True, title='', steps=[], result='', check=''))
     """يشغّل run في خيط ويوقفه فعلاً (استثناء داخل الخيط) لو عدّى الوقت، عشان ما يفضلش يستهلك المعالج.
     kind='live' = حساب تلقائي أثناء الكتابة: بيتلغي لو اتضغط = ، وأي فشل بيرجع صامت."""
-    import ctypes
     live = (kind == 'live')
     inner = 'smart' if live else kind
     if live and b in ('laplace', 'ilaplace', 'ftrans', 'iftrans', 'ztrans', 'iztrans'): inner = b; b = ''
@@ -1579,8 +1578,16 @@ def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True):
         try: box['r'] = run(inner, a, b, c, d, include_curves=include_curves)
         except BaseException as ex: box['e'] = ex
     lst = _LIVE if live else _ACTIVE
-    th = threading.Thread(target=w, daemon=True); lst.append(th); th.start(); th.join(secs)
-    if th in lst: lst.remove(th)
+    th = threading.Thread(target=w, daemon=True)
+    with _LOCK:
+        lst.append(th)
+    try:
+        th.start()
+        th.join(secs)
+    finally:
+        with _LOCK:
+            if th in lst:
+                lst.remove(th)
     silent = json.dumps(dict(ok=False, live_skip=True, title='', steps=[], result='', check=''), ensure_ascii=False)
     if th.is_alive():
         inject_async_exc(th, E._Deadline)
@@ -1601,14 +1608,18 @@ _ACTIVE = []
 def precompute_clean():
     # قبل أي حساب عادي (مش live): يقتل خيوط live القديمة وأي خيط حساب يتيم،
     # زي ما بيحصل على الموبايل مع أول ضغطة بعد توقف الحساب المباشر.
-    for t_ in list(_LIVE):
+    with _LOCK:
+        live_threads = list(_LIVE)
+    for t_ in live_threads:
         inject_async_exc(t_, E._Deadline)
     E._kill_compute()
 
 def cancel_all():
     """زرار الإيقاف: يوقف كل الحسابات الشغالة فعلاً (استثناء داخل الخيوط)."""
     n = 0
-    for th in list(_ACTIVE):
+    with _LOCK:
+        active_threads = list(_ACTIVE)
+    for th in active_threads:
         if th.is_alive():
             if inject_async_exc(th, E._Deadline) == 1:
                 n += 1

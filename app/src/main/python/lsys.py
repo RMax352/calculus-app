@@ -1,7 +1,6 @@
 # -*- coding: utf-8 -*-
 """حل مفصّل لنظام خطي بمعاملات ثابتة X' = A X + F(t): مصفوفة، قيم/متجهات ذاتية، متجانس، خاص، عام، تحقق"""
 import sympy as sp
-import engine as E
 import trans as T
 from engine import S
 

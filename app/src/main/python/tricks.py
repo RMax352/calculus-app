@@ -7,9 +7,6 @@ Each function returns a dict(ok,title,steps,result,check) or None.
 """
 import sympy as sp
 
-def _T(S, e):
-    return S(e)
-
 def _bigexp_reduce(h, x):
     """Rewrite tan/cot in terms of a symbol T and powers of T as powers of U=T**g (g=gcd of exponents)."""
     T, U = sp.Symbol('T_'), sp.Symbol('U_')
@@ -39,7 +36,6 @@ def _sum_const(f, x, A, B):
             return g, None
         h = sp.cancel(sp.together(h))
         if h.has(S_) or h.has(C_):
-            h = sp.simplify(h.subs(S_ ** 2, 1 - C_ ** 2)) if False else h
             try:
                 h = sp.simplify(h.subs(C_, sp.sqrt(1 - S_ ** 2)))
             except Exception:

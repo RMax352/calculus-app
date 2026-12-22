@@ -2,7 +2,6 @@
 """وحدات هندسية مع فحص الأبعاد (L, M, T, I, Θ)."""
 import re
 import sympy as sp
-from fractions import Fraction
 
 Z = (0, 0, 0, 0, 0)
 def D(L=0, M=0, T=0, I=0, TH=0): return (L, M, T, I, TH)
@@ -108,8 +107,7 @@ def looks_like_units(text):
 
 def evaluate(text):
     """يحسب تعبير فيه وحدات، مع 'to' للتحويل. يرجع dict."""
-    from engine import norm, TR, S
-    from sympy.parsing.sympy_parser import parse_expr
+    from engine import norm
     raw = text
     stripped = raw.strip()
     m = re.split(r'\s*(?:->|→)\s*|\s+(?:to|الى|إلى|ب)\s+', stripped, maxsplit=1, flags=re.IGNORECASE)
