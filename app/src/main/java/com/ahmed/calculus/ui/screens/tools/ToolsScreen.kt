@@ -101,6 +101,7 @@ import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.components.LatexView
+import com.ahmed.calculus.ui.components.LiveLatexEditorViewport
 import com.ahmed.calculus.ui.components.MathKeypadDock
 import com.ahmed.calculus.ui.components.QuickKeypadToken
 import com.ahmed.calculus.ui.components.StepsBottomSheet
@@ -2680,11 +2681,13 @@ private fun PracticeSection(
                                     buf.toLatex(showCursor = false)
                                 }.getOrElse { chk.expected }
                             }
-                            LatexView(
-                                tex = expTex,
-                                textSizeSp = 18f,
-                                color = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
-                            )
+                            Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                LatexView(
+                                    tex = expTex,
+                                    textSizeSp = 18f,
+                                    color = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+                                )
+                            }
                         }
                     }
                 }
@@ -2948,20 +2951,34 @@ private fun ClickableLatexField(
                 shape = RoundedCornerShape(12.dp)
             )
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .horizontalScroll(rememberScrollState()),
-            contentAlignment = Alignment.CenterStart
-        ) {
-            LatexView(
+        if (isActive) {
+            LiveLatexEditorViewport(
                 tex = tex,
-                modifier = Modifier.clearAndSetSemantics {},
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                contentAlignment = Alignment.CenterStart,
                 textSizeSp = 18f,
                 color = MaterialTheme.colorScheme.onSurface,
-                spokenDescription = spokenExpr
+                spokenDescription = spokenExpr,
+                latexModifier = Modifier.clearAndSetSemantics {}
             )
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .horizontalScroll(rememberScrollState()),
+                contentAlignment = Alignment.CenterStart
+            ) {
+                LatexView(
+                    tex = tex,
+                    modifier = Modifier.clearAndSetSemantics {},
+                    textSizeSp = 18f,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    spokenDescription = spokenExpr
+                )
+            }
         }
     }
 }

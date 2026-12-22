@@ -68,6 +68,7 @@ import com.ahmed.calculus.core.history.HistoryItem
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.ui.components.LatexView
+import com.ahmed.calculus.ui.components.LiveLatexEditorViewport
 import com.ahmed.calculus.ui.components.MathKeypad
 import com.ahmed.calculus.ui.components.StepsBottomSheet
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
@@ -100,11 +101,6 @@ fun CalculatorScreen(
             viewModel.setExpression(pendingExpression, autoSubmit = false)
             onConsumePendingExpression()
         }
-    }
-
-    val exprScrollState = rememberScrollState()
-    LaunchedEffect(uiState.exprLatex) {
-        exprScrollState.animateScrollTo(exprScrollState.maxValue)
     }
 
     Surface(
@@ -292,22 +288,15 @@ fun CalculatorScreen(
                     horizontalAlignment = Alignment.End,
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(exprScrollState),
-                        contentAlignment = Alignment.CenterEnd
-                    ) {
-                        LatexView(
-                            tex = uiState.exprLatex,
-                            textSizeSp = 28f,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            displayMode = true,
-                            spokenDescription = uiState.exprSpoken.ifBlank { null },
-                            keepPreviousWhileLoading = true,
-                            cacheable = false
-                        )
-                    }
+                    LiveLatexEditorViewport(
+                        tex = uiState.exprLatex,
+                        modifier = Modifier.fillMaxWidth(),
+                        contentAlignment = Alignment.CenterEnd,
+                        textSizeSp = 28f,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        displayMode = true,
+                        spokenDescription = uiState.exprSpoken.ifBlank { null }
+                    )
 
                     // Live Rust scalar OR SymPy symbolic output
                     val sympyRes = uiState.sympyResult
