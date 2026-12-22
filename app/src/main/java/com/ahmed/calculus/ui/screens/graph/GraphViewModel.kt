@@ -1078,12 +1078,6 @@ class GraphViewModel(
         _uiState.update { it.copy(inspectedPoint = hit) }
     }
 
-    fun clearInspectedPoint() {
-        if (_uiState.value.inspectedPoint != null) {
-            _uiState.update { it.copy(inspectedPoint = null) }
-        }
-    }
-
     fun toggleTraceMode() {
         _uiState.update { state ->
             val next = !state.traceMode

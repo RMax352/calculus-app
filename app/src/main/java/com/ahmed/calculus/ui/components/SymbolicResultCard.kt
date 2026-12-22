@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.ahmed.calculus.core.export.resolveVerificationText
 import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.core.sympy.SympySection
@@ -131,7 +132,7 @@ fun PdfExportErrorBanner(
             )
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(32.dp)
+                modifier = Modifier.size(48.dp)
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Close,
@@ -180,9 +181,7 @@ fun SymbolicResultCard(
                     fontWeight = FontWeight.SemiBold,
                     color = if (isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
                 )
-                val verif = result.verificationText.ifBlank {
-                    if (isPt) result.verificationPt else result.verificationEn
-                }.ifBlank { result.check }
+                val verif = resolveVerificationText(result, isPt)
                 if (verif.isNotBlank() && !isError) {
                     Icon(
                         imageVector = Icons.Rounded.CheckCircle,

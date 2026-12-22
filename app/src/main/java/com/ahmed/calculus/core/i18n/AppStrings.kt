@@ -142,10 +142,6 @@ data class UiStrings(
     val expandedState: String,
     val collapsedState: String,
     val backspace: String,
-    val moveCursorLeft: String,
-    val moveCursorRight: String,
-    val collapseScientificDrawer: String,
-    val expandScientificDrawer: String,
     val keyLabelSpoken: (String) -> String
 )
 
@@ -291,10 +287,6 @@ object AppStrings {
         expandedState = "Expandido",
         collapsedState = "Recolhido",
         backspace = "Apagar",
-        moveCursorLeft = "Mover cursor para a esquerda",
-        moveCursorRight = "Mover cursor para a direita",
-        collapseScientificDrawer = "Recolher painel científico",
-        expandScientificDrawer = "Expandir painel científico",
         keyLabelSpoken = { label -> spokenKeyPt(label) }
     )
 
@@ -439,10 +431,6 @@ object AppStrings {
         expandedState = "Expanded",
         collapsedState = "Collapsed",
         backspace = "Backspace",
-        moveCursorLeft = "Move cursor left",
-        moveCursorRight = "Move cursor right",
-        collapseScientificDrawer = "Collapse scientific drawer",
-        expandScientificDrawer = "Expand scientific drawer",
         keyLabelSpoken = { label -> spokenKeyEn(label) }
     )
 
@@ -452,7 +440,7 @@ object AppStrings {
         "(" -> "Abre parênteses"
         ")" -> "Fecha parênteses"
         "%" -> "Por cento"
-        "÷" -> "Dividir"
+        "÷", "/" -> "Dividir"
         "×" -> "Multiplicar"
         "−", "-" -> "Menos"
         "+" -> "Mais"
@@ -507,7 +495,7 @@ object AppStrings {
         "(" -> "Open parenthesis"
         ")" -> "Close parenthesis"
         "%" -> "Percent"
-        "÷" -> "Divide"
+        "÷", "/" -> "Divide"
         "×" -> "Multiply"
         "−", "-" -> "Minus"
         "+" -> "Plus"

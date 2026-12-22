@@ -69,6 +69,7 @@ import com.ahmed.calculus.core.rust.NyquistData
 import com.ahmed.calculus.core.rust.PhaseData
 import com.ahmed.calculus.core.rust.Point2D
 import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
+import com.ahmed.calculus.ui.theme.LocalUiStrings
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -78,7 +79,6 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.hypot
-import kotlin.math.ln
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -97,7 +97,7 @@ fun GraphCanvas(
     onOrbit3d: (dYaw: Float, dPitch: Float, zoomFactor: Float) -> Unit,
     onTraceWorldX: (worldX: Double) -> Unit = {},
     onTraceScreen: (screenX: Float, screenY: Float, canvasWidthPx: Float, canvasHeightPx: Float, hitRadiusPx: Float) -> Unit = { sx, _, w, _, _ ->
-        onTraceWorldX(screenXToWorld(sx, w, state.viewport))
+        onTraceWorldX(GraphHitTest.screenXToWorld(sx, w, state.viewport))
     },
     onTap2d: (screenX: Float, screenY: Float, canvasWidthPx: Float, canvasHeightPx: Float, hitRadiusPx: Float) -> Unit = { _, _, _, _, _ -> }
 ) {
@@ -113,6 +113,7 @@ fun GraphCanvas(
     val currentOnTap2d by rememberUpdatedState(onTap2d)
 
     val tokens = LocalCalculusDesignTokens.current
+    val strings = LocalUiStrings.current
     val bgColor = tokens.graphBackdropContainer
     val gridMajorColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.42f)
     val gridMinorColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.18f)
@@ -255,8 +256,8 @@ fun GraphCanvas(
                                 GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM -> {
                                     val vp = currentState.viewport
                                     if (abs(zoom - 1f) > 0.001f && centroid != Offset.Unspecified) {
-                                        val wx = screenXToWorld(centroid.x, w, vp)
-                                        val wy = screenYToWorld(centroid.y, h, vp)
+                                        val wx = GraphHitTest.screenXToWorld(centroid.x, w, vp)
+                                        val wy = GraphHitTest.screenYToWorld(centroid.y, h, vp)
                                         currentOnZoomAtWorld(wx, wy, zoom.toDouble())
                                     }
                                     if (pan != Offset.Zero) {
@@ -269,8 +270,8 @@ fun GraphCanvas(
                                     if (currentState.controlSubMode == ControlSubMode.PHASE) {
                                         val vp = currentState.viewport
                                         if (abs(zoom - 1f) > 0.001f && centroid != Offset.Unspecified) {
-                                            val wx = screenXToWorld(centroid.x, w, vp)
-                                            val wy = screenYToWorld(centroid.y, h, vp)
+                                            val wx = GraphHitTest.screenXToWorld(centroid.x, w, vp)
+                                            val wy = GraphHitTest.screenYToWorld(centroid.y, h, vp)
                                             currentOnZoomAtWorld(wx, wy, zoom.toDouble())
                                         }
                                         if (pan != Offset.Zero) {
@@ -416,6 +417,7 @@ fun GraphCanvas(
                     when (state.controlSubMode) {
                         ControlSubMode.BODE -> drawBodeScene(
                             bode = state.controlResult?.bode,
+                            isPortuguese = isPortuguese,
                             textMeasurer = textMeasurer,
                             gridColor = gridMajorColor,
                             axisColor = axisColor,
@@ -510,7 +512,7 @@ fun GraphCanvas(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isPortuguese) "Erro na expressão 3D" else "3D expression error",
+                        text = strings.graph3dErrorBadge,
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.error
                     )
@@ -599,18 +601,6 @@ fun GraphCanvas(
             }
         }
     }
-}
-
-private fun screenXToWorld(sx: Float, width: Float, vp: GraphViewport): Double =
-    vp.xMin + (sx.toDouble() / width.coerceAtLeast(1f)) * vp.width
-
-private fun screenYToWorld(sy: Float, height: Float, vp: GraphViewport): Double =
-    vp.yMax - (sy.toDouble() / height.coerceAtLeast(1f)) * vp.height
-
-private fun worldToScreen(wx: Double, wy: Double, size: androidx.compose.ui.geometry.Size, vp: GraphViewport): Offset {
-    val sx = ((wx - vp.xMin) / vp.width * size.width).toFloat()
-    val sy = ((vp.yMax - wy) / vp.height * size.height).toFloat()
-    return Offset(sx, sy)
 }
 
 private fun niceStep(span: Double, targetTicks: Int = 6): Double {
@@ -760,7 +750,7 @@ private fun DrawScope.drawCartesianGrid(
     }
 
     if (polarRings) {
-        val origin = worldToScreen(0.0, 0.0, size, vp)
+        val origin = GraphHitTest.worldToScreen(0.0, 0.0, size, vp)
         val pxPerUnitX = (size.width / vp.width).toFloat()
         val pxPerUnitY = (size.height / vp.height).toFloat()
         val maxR = max(
@@ -782,8 +772,8 @@ private fun DrawScope.drawCartesianGrid(
         }
         for (deg in listOf(30, 45, 60, 120, 135, 150)) {
             val rad = deg * PI / 180.0
-            val p1 = worldToScreen(-maxR * cos(rad), -maxR * sin(rad), size, vp)
-            val p2 = worldToScreen(maxR * cos(rad), maxR * sin(rad), size, vp)
+            val p1 = GraphHitTest.worldToScreen(-maxR * cos(rad), -maxR * sin(rad), size, vp)
+            val p2 = GraphHitTest.worldToScreen(maxR * cos(rad), maxR * sin(rad), size, vp)
             drawLine(gridMinor, p1, p2, strokeWidth = 1f)
         }
     }
@@ -840,10 +830,10 @@ private fun DrawScope.draw2dScene(
         val poly = curve.integralPoly
         if (poly != null && poly.size >= 3) {
             reusablePath.rewind()
-            val first = worldToScreen(poly.first().x, poly.first().y, size, vp)
+            val first = GraphHitTest.worldToScreen(poly.first().x, poly.first().y, size, vp)
             reusablePath.moveTo(first.x, first.y)
             for (i in 1 until poly.size) {
-                val pt = worldToScreen(poly[i].x, poly[i].y, size, vp)
+                val pt = GraphHitTest.worldToScreen(poly[i].x, poly[i].y, size, vp)
                 reusablePath.lineTo(pt.x, pt.y)
             }
             reusablePath.close()
@@ -865,7 +855,7 @@ private fun DrawScope.draw2dScene(
 
         // Critical points (roots & extrema)
         for (cp in curve.criticalPoints) {
-            val p = worldToScreen(cp.x, cp.y, size, vp)
+            val p = GraphHitTest.worldToScreen(cp.x, cp.y, size, vp)
             if (p.x in -10f..(size.width + 10f) && p.y in -10f..(size.height + 10f)) {
                 drawCircle(color = Color.White, radius = 4.5.dp.toPx(), center = p)
                 drawCircle(color = color, radius = 3.dp.toPx(), center = p)
@@ -875,7 +865,7 @@ private fun DrawScope.draw2dScene(
 
     // Intersections
     for (inter in eval.intersections) {
-        val p = worldToScreen(inter.x, inter.y, size, vp)
+        val p = GraphHitTest.worldToScreen(inter.x, inter.y, size, vp)
         if (p.x in -10f..(size.width + 10f) && p.y in -10f..(size.height + 10f)) {
             drawCircle(color = snapAccent, radius = 5.dp.toPx(), center = p)
             drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = p)
@@ -885,7 +875,7 @@ private fun DrawScope.draw2dScene(
     // Active highlight ring for direct-tap inspected point
     val inspected = state.inspectedPoint
     if (!state.traceMode && inspected != null && inspected.x.isFinite() && inspected.y.isFinite()) {
-        val p = worldToScreen(inspected.x, inspected.y, size, vp)
+        val p = GraphHitTest.worldToScreen(inspected.x, inspected.y, size, vp)
         if (p.x in -10f..(size.width + 10f) && p.y in -10f..(size.height + 10f)) {
             val ringColor = if (inspected.kind == "intersection") snapAccent else Color(inspected.colorArgb)
             drawCircle(color = ringColor.copy(alpha = 0.22f), radius = 14.dp.toPx(), center = p)
@@ -903,7 +893,7 @@ private fun DrawScope.draw2dScene(
     // Trace crosshair
     val trace = state.traceResult
     if (state.traceMode && trace != null && trace.ok && trace.x.isFinite() && trace.y.isFinite()) {
-        val tp = worldToScreen(trace.x, trace.y, size, vp)
+        val tp = GraphHitTest.worldToScreen(trace.x, trace.y, size, vp)
         drawLine(
             color = axisColor.copy(alpha = 0.55f),
             start = Offset(tp.x, 0f),
@@ -940,7 +930,7 @@ private fun DrawScope.drawPolyline(
             started = false
             continue
         }
-        val sp = worldToScreen(pt.x, pt.y, size, vp)
+        val sp = GraphHitTest.worldToScreen(pt.x, pt.y, size, vp)
         if (!started) {
             path.moveTo(sp.x, sp.y)
             started = true
@@ -1273,6 +1263,7 @@ private fun DrawScope.draw3dScene(
 
 private fun DrawScope.drawBodeScene(
     bode: BodeData?,
+    isPortuguese: Boolean,
     textMeasurer: TextMeasurer,
     gridColor: Color,
     axisColor: Color,
@@ -1351,7 +1342,7 @@ private fun DrawScope.drawBodeScene(
     )
 
     drawText(
-        textMeasurer.measure("Phase (°)", labelStyle),
+        textMeasurer.measure(if (isPortuguese) "Fase (°)" else "Phase (°)", labelStyle),
         topLeft = Offset(padL + 8.dp.toPx(), phTop + 4.dp.toPx())
     )
     drawText(textMeasurer.measure(fmtCompact(phMax), labelStyle), topLeft = Offset(6f, phTop))
@@ -1444,7 +1435,7 @@ private fun DrawScope.drawNyquistScene(
     )
 
     // (-1, 0) Nyquist critical point
-    val crit = worldToScreen(-1.0, 0.0, size, vp)
+    val crit = GraphHitTest.worldToScreen(-1.0, 0.0, size, vp)
     val d = 6.dp.toPx()
     drawLine(criticalColor, Offset(crit.x - d, crit.y - d), Offset(crit.x + d, crit.y + d), strokeWidth = 2.5f)
     drawLine(criticalColor, Offset(crit.x - d, crit.y + d), Offset(crit.x + d, crit.y - d), strokeWidth = 2.5f)
@@ -1505,7 +1496,7 @@ private fun DrawScope.drawPhaseScene(
         if (!mag.isFinite() || mag < 1e-12) continue
         val ux = (v.vx / mag).toFloat()
         val uy = (-v.vy / mag).toFloat() // y-inverted on screen
-        val p0 = worldToScreen(v.x, v.y, size, viewport)
+        val p0 = GraphHitTest.worldToScreen(v.x, v.y, size, viewport)
         val p1 = Offset(p0.x + ux * arrowLen, p0.y + uy * arrowLen)
         drawLine(vectorColor, p0, p1, strokeWidth = 1.6f)
         val ang = atan2(uy, ux)

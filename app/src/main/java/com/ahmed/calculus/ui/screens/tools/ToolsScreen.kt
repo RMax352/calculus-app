@@ -30,9 +30,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
-import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
@@ -100,6 +98,8 @@ import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
+import com.ahmed.calculus.ui.components.InlineNumericPad
+import com.ahmed.calculus.ui.components.InlineNumericPadLayout
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypadDock
 import com.ahmed.calculus.ui.components.QuickKeypadToken
@@ -2333,7 +2333,8 @@ private fun StatsSection(
             InlineNumericPad(
                 actionLabel = strings.compute,
                 decimalSeparator = decimalSeparator,
-                onDigit = onDigit,
+                layout = InlineNumericPadLayout.TOOLS,
+                onKey = onDigit,
                 onAction = onCompute
             )
         }
@@ -2458,7 +2459,8 @@ private fun UnitsSection(
             InlineNumericPad(
                 actionLabel = strings.compute,
                 decimalSeparator = decimalSeparator,
-                onDigit = onDigit,
+                layout = InlineNumericPadLayout.TOOLS,
+                onKey = onDigit,
                 onAction = onCompute
             )
         }
@@ -2817,76 +2819,6 @@ private fun DimensionStepper(
         Text(text = label, style = MaterialTheme.typography.labelLarge)
         IconButton(onClick = onPlus, enabled = canPlus, modifier = Modifier.size(48.dp)) {
             Icon(Icons.Rounded.Add, contentDescription = strings.increaseValue(label))
-        }
-    }
-}
-
-@Composable
-private fun InlineNumericPad(
-    actionLabel: String,
-    decimalSeparator: DecimalSeparator = DecimalSeparator.DOT,
-    onDigit: (String) -> Unit,
-    onAction: () -> Unit
-) {
-    val tokens = LocalCalculusDesignTokens.current
-    val strings = LocalUiStrings.current
-    val decKey = decimalSeparator.char.toString()
-    val rows = listOf(
-        listOf("7", "8", "9", "DEL"),
-        listOf("4", "5", "6", "AC"),
-        listOf("1", "2", "3", "-"),
-        listOf("0", decKey, "=")
-    )
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        rows.forEach { row ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                row.forEach { key ->
-                    val weight = if (key == "=") 2f else 1f
-                    val isAction = key == "="
-                    val keySpoken = when {
-                        isAction -> actionLabel
-                        key == "DEL" -> strings.backspace
-                        else -> strings.keyLabelSpoken(key)
-                    }
-                    Surface(
-                        onClick = { if (isAction) onAction() else onDigit(key) },
-                        modifier = Modifier
-                            .weight(weight)
-                            .height(tokens.minKeyHeight)
-                            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
-                            .semantics { contentDescription = keySpoken },
-                        shape = RoundedCornerShape(12.dp),
-                        color = if (isAction) {
-                            tokens.evaluateActionContainer
-                        } else {
-                            MaterialTheme.colorScheme.surfaceContainerHigh
-                        }
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            if (key == "DEL") {
-                                Icon(
-                                    Icons.AutoMirrored.Rounded.Backspace,
-                                    contentDescription = strings.backspace,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                            } else {
-                                Text(
-                                    text = if (isAction) actionLabel else key,
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = if (isAction) {
-                                        tokens.onEvaluateActionContainer
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-            }
         }
     }
 }
