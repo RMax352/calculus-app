@@ -4,6 +4,7 @@ import com.ahmed.calculus.core.rust.CriticalPoint
 import com.ahmed.calculus.core.rust.CurveData
 import com.ahmed.calculus.core.rust.Eval2dResult
 import com.ahmed.calculus.core.rust.IntersectionPoint
+import com.ahmed.calculus.core.rust.Point2D
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -366,5 +367,77 @@ class GraphHitTestTest {
         val hitC2 = InspectedGraphPoint("inflection", 1.0, 2.0, GraphPalette.CurveColors[1], listOf("c2"))
         val resolved = GraphHitTest.resolveTraceCurve(hitC2, curves, selectedCurveId = "c1")
         assertEquals("c2", resolved?.id)
+    }
+
+    @Test
+    fun findNearestCurvePoint2d_projectsOntoNearestBranchWithinHitRadius() {
+        val curves = listOf(
+            curveEntry("imp1", GraphPalette.CurveColors[0], visible = true),
+            curveEntry("impHidden", GraphPalette.CurveColors[1], visible = false)
+        )
+        // Upper branch y = 3 from x = -2 to x = 2; lower branch y = -3 from x = -2 to x = 2
+        val eval = Eval2dResult(
+            ok = true,
+            curves = listOf(
+                CurveData(
+                    id = "imp1",
+                    segments = listOf(
+                        listOf(Point2D(-2.0, 3.0), Point2D(2.0, 3.0)),
+                        listOf(Point2D(-2.0, -3.0), Point2D(2.0, -3.0))
+                    )
+                ),
+                CurveData(
+                    id = "impHidden",
+                    segments = listOf(
+                        listOf(Point2D(-2.0, 0.0), Point2D(2.0, 0.0))
+                    )
+                )
+            )
+        )
+
+        // Tap near midpoint of upper branch (0, 3) -> screen (500, 350); tap at (500, 370) -> 20px away
+        val upperHit = GraphHitTest.findNearestCurvePoint2d(
+            tapX = 500f,
+            tapY = 370f,
+            canvasWidthPx = canvasW,
+            canvasHeightPx = canvasH,
+            viewport = viewport,
+            curves = curves,
+            eval2dResult = eval,
+            hitRadiusPx = hitRadiusPx
+        )
+        assertNotNull(upperHit)
+        assertEquals("curve", upperHit!!.kind)
+        assertEquals(0.0, upperHit.x, 1e-6)
+        assertEquals(3.0, upperHit.y, 1e-6)
+        assertEquals(listOf("imp1"), upperHit.curveIds)
+
+        // Tap near lower branch (1, -3) -> screen (550, 650); tap at (550, 635) -> 15px away
+        val lowerHit = GraphHitTest.findNearestCurvePoint2d(
+            tapX = 550f,
+            tapY = 635f,
+            canvasWidthPx = canvasW,
+            canvasHeightPx = canvasH,
+            viewport = viewport,
+            curves = curves,
+            eval2dResult = eval,
+            hitRadiusPx = hitRadiusPx
+        )
+        assertNotNull(lowerHit)
+        assertEquals(1.0, lowerHit!!.x, 1e-6)
+        assertEquals(-3.0, lowerHit.y, 1e-6)
+
+        // Tap on hidden curve at (0, 0) -> screen (500, 500) is 150px from visible branches (> 72px hitRadiusPx)
+        val miss = GraphHitTest.findNearestCurvePoint2d(
+            tapX = 500f,
+            tapY = 500f,
+            canvasWidthPx = canvasW,
+            canvasHeightPx = canvasH,
+            viewport = viewport,
+            curves = curves,
+            eval2dResult = eval,
+            hitRadiusPx = hitRadiusPx
+        )
+        assertNull(miss)
     }
 }

@@ -117,7 +117,8 @@ data class Trace2dRequest(
     val xMin: Double,
     val xMax: Double,
     val snapPoints: List<CriticalPoint> = emptyList(),
-    val snapRadius: Double = 0.25
+    val snapRadius: Double = 0.25,
+    val y: Double? = null
 ) {
     fun toJsonString(): String = JSONObject().apply {
         put("expr", expr)
@@ -125,6 +126,9 @@ data class Trace2dRequest(
         put("exprY", exprY)
         put("params", JSONObject().apply { params.forEach { (k, v) -> put(k, v) } })
         put("x", x)
+        if (y != null && y.isFinite()) {
+            put("y", y)
+        }
         put("xMin", xMin)
         put("xMax", xMax)
         val snapArr = JSONArray()
