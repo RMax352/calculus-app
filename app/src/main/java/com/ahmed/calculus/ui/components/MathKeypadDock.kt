@@ -3,7 +3,6 @@ package com.ahmed.calculus.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,7 +26,6 @@ import androidx.compose.ui.unit.dp
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.AppSettings
-import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 
 data class QuickKeypadToken(
     val label: String,
@@ -63,20 +61,16 @@ fun MathKeypadDock(
                 .padding(horizontal = 10.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Box(
+            LiveLatexEditorViewport(
+                tex = editorLatex,
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(10.dp))
                     .background(MaterialTheme.colorScheme.surface)
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .horizontalScroll(rememberScrollState())
-            ) {
-                LatexView(
-                    tex = editorLatex.ifBlank { LocalCalculusDesignTokens.current.latexCursorTex },
-                    textSizeSp = 18f,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-            }
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                textSizeSp = 18f,
+                color = MaterialTheme.colorScheme.onSurface
+            )
             Spacer(Modifier.width(6.dp))
             FilledTonalIconButton(onClick = onHide) {
                 Icon(Icons.Rounded.Check, contentDescription = strings.close)

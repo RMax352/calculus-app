@@ -18,7 +18,7 @@ class SolutionExporterTest {
     @Test
     fun splitInlineLatex_plainTextWithoutDelimiters() {
         val parts = splitInlineLatex("Derivada simples sem formulas.")
-        assertEquals(listOf("Derivada simples sem formulas." to false), parts)
+        assertEquals(listOf(InlineLatexSegment.Text("Derivada simples sem formulas.")), parts)
     }
 
     @Test
@@ -26,11 +26,27 @@ class SolutionExporterTest {
         val parts = splitInlineLatex("Substitua \$u = x^2\$ para obter \$\\int u\\,du\$.")
         assertEquals(
             listOf(
-                "Substitua " to false,
-                "u = x^2" to true,
-                " para obter " to false,
-                "\\int u\\,du" to true,
-                "." to false
+                InlineLatexSegment.Text("Substitua "),
+                InlineLatexSegment.InlineMath("u = x^2"),
+                InlineLatexSegment.Text(" para obter "),
+                InlineLatexSegment.InlineMath("\\int u\\,du"),
+                InlineLatexSegment.Text(".")
+            ),
+            parts
+        )
+    }
+
+    @Test
+    fun splitInlineLatex_displayMathBlocksAndMixedInline() {
+        val input = "Considere \$x > 0\$ e a integral \$\$\\int_0^1 x^2\\,dx = \\frac{1}{3}\$\$ como exemplo."
+        val parts = splitInlineLatex(input)
+        assertEquals(
+            listOf(
+                InlineLatexSegment.Text("Considere "),
+                InlineLatexSegment.InlineMath("x > 0"),
+                InlineLatexSegment.Text(" e a integral "),
+                InlineLatexSegment.DisplayMath("\\int_0^1 x^2\\,dx = \\frac{1}{3}"),
+                InlineLatexSegment.Text(" como exemplo.")
             ),
             parts
         )
@@ -39,38 +55,60 @@ class SolutionExporterTest {
     @Test
     fun splitInlineLatex_emptyInputAndEmptyMathSpans() {
         assertTrue(splitInlineLatex("").isEmpty())
-        val parts = splitInlineLatex("Antes \$   \$ depois \$\$ fim")
+        val parts = splitInlineLatex("Antes \$   \$ depois \$\$   \$\$ fim")
         assertEquals(
-            listOf(
-                "Antes " to false,
-                " depois " to false,
-                " fim" to false
-            ),
+            listOf(InlineLatexSegment.Text("Antes  depois  fim")),
             parts
         )
     }
 
     @Test
     fun splitInlineLatex_unmatchedDelimiterFallsBackToPlainText() {
-        val parts = splitInlineLatex("Custo \$50 e \$x + 1\$ com sobra \$incompleto")
-        assertEquals(
-            listOf(
-                "Custo " to false,
-                "50 e" to true,
-                "x + 1" to false,
-                "com sobra" to true,
-                "incompleto" to false
-            ),
-            parts
-        )
-
         val singleTrailing = splitInlineLatex("Valor aproximado \$42")
         assertEquals(
-            listOf(
-                "Valor aproximado " to false,
-                "\$42" to false
-            ),
+            listOf(InlineLatexSegment.Text("Valor aproximado \$42")),
             singleTrailing
+        )
+
+        val unmatchedDisplay = splitInlineLatex("Antes \$\$ sem fechar e \$x + 1\$ fim")
+        assertEquals(
+            listOf(
+                InlineLatexSegment.Text("Antes \$\$ sem fechar e "),
+                InlineLatexSegment.InlineMath("x + 1"),
+                InlineLatexSegment.Text(" fim")
+            ),
+            unmatchedDisplay
+        )
+
+        val trailingDisplay = splitInlineLatex("Expressao \$\$")
+        assertEquals(
+            listOf(InlineLatexSegment.Text("Expressao \$\$")),
+            trailingDisplay
+        )
+    }
+
+    @Test
+    fun splitInlineLatex_preservesAdjacentPunctuationInFeynmanSteps() {
+        val powerRule = "The derivative of \$x^{n}\$ is \$n x^{n-1}\$: bring the exponent down and lower it by one."
+        assertEquals(
+            listOf(
+                InlineLatexSegment.Text("The derivative of "),
+                InlineLatexSegment.InlineMath("x^{n}"),
+                InlineLatexSegment.Text(" is "),
+                InlineLatexSegment.InlineMath("n x^{n-1}"),
+                InlineLatexSegment.Text(": bring the exponent down and lower it by one.")
+            ),
+            splitInlineLatex(powerRule)
+        )
+
+        val quotientRule = "For a quotient: \$\\left(\\frac{f}{g}\\right)' = \\frac{f'g - fg'}{g^{2}}\$."
+        assertEquals(
+            listOf(
+                InlineLatexSegment.Text("For a quotient: "),
+                InlineLatexSegment.InlineMath("\\left(\\frac{f}{g}\\right)' = \\frac{f'g - fg'}{g^{2}}"),
+                InlineLatexSegment.Text(".")
+            ),
+            splitInlineLatex(quotientRule)
         )
     }
 

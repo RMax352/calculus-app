@@ -288,7 +288,7 @@ object SolutionExporter {
                     if (text.isBlank()) return null
                     val parts = splitInlineLatex(text)
                     if (parts.isEmpty()) return null
-                    if (parts.none { it.second }) {
+                    if (parts.none { it is InlineLatexSegment.InlineMath || it is InlineLatexSegment.DisplayMath }) {
                         return measureWrappedText(text, paint, indent, rightPadding)
                     }
 
@@ -364,40 +364,53 @@ object SolutionExporter {
                         }
                     }
 
-                    for ((content, isMath) in parts) {
-                        if (!isMath) {
-                            appendPlainText(content)
-                        } else {
-                            val drawable = runCatching {
-                                val sanitized = content
-                                    .replace("\\color{", "\\fgcolor{")
-                                    .replace("\\displaystyle", "")
-                                    .trim()
-                                JLatexMathDrawable.builder(sanitized)
-                                    .textSize(mathSize)
-                                    .color(paint.color)
-                                    .padding(2)
-                                    .build()
-                            }.getOrNull()
-
-                            if (drawable != null) {
-                                flushTextBuffer()
-                                val dw = drawable.intrinsicWidth.coerceAtLeast(1)
-                                val dh = drawable.intrinsicHeight.coerceAtLeast(1)
-                                val scale = if (dw > availW) availW / dw.toFloat() else 1f
-                                val drawW = dw * scale
-                                val drawH = dh * scale
-                                val gapBefore = if (currentItems.isNotEmpty()) INLINE_GAP else 0f
-                                if (currentX > 0f && currentX + gapBefore + drawW > availW) {
+                    for (segment in parts) {
+                        when (segment) {
+                            is InlineLatexSegment.Text -> appendPlainText(segment.content)
+                            is InlineLatexSegment.InlineMath,
+                            is InlineLatexSegment.DisplayMath -> {
+                                val content = segment.content
+                                val isDisplay = segment is InlineLatexSegment.DisplayMath
+                                if (isDisplay) {
                                     flushLine()
                                 }
-                                val xPos = if (currentItems.isNotEmpty()) currentX + INLINE_GAP else currentX
-                                currentItems.add(xPos to MixedToken.MathRun(drawable, dw, dh, scale, drawH))
-                                currentX = xPos + drawW + INLINE_GAP
-                            } else {
-                                val fallback = stripInlineLatexFallback(content)
-                                if (fallback.isNotEmpty()) {
-                                    appendPlainText(fallback)
+                                val drawable = runCatching {
+                                    val sanitized = JLatexMathSanitizer.sanitizeForJLatexMath(
+                                        raw = content,
+                                        displayMode = isDisplay
+                                    )
+                                    JLatexMathDrawable.builder(sanitized)
+                                        .textSize(mathSize)
+                                        .color(paint.color)
+                                        .padding(2)
+                                        .build()
+                                }.getOrNull()
+
+                                if (drawable != null) {
+                                    flushTextBuffer()
+                                    val dw = drawable.intrinsicWidth.coerceAtLeast(1)
+                                    val dh = drawable.intrinsicHeight.coerceAtLeast(1)
+                                    val scale = if (dw > availW) availW / dw.toFloat() else 1f
+                                    val drawW = dw * scale
+                                    val drawH = dh * scale
+                                    val gapBefore = if (currentItems.isNotEmpty()) INLINE_GAP else 0f
+                                    if (currentX > 0f && currentX + gapBefore + drawW > availW) {
+                                        flushLine()
+                                    }
+                                    val xPos = if (currentItems.isNotEmpty()) currentX + INLINE_GAP else currentX
+                                    currentItems.add(xPos to MixedToken.MathRun(drawable, dw, dh, scale, drawH))
+                                    currentX = xPos + drawW + INLINE_GAP
+                                    if (isDisplay) {
+                                        flushLine()
+                                    }
+                                } else {
+                                    val fallback = stripInlineLatexFallback(content)
+                                    if (fallback.isNotEmpty()) {
+                                        appendPlainText(fallback)
+                                        if (isDisplay) {
+                                            flushLine()
+                                        }
+                                    }
                                 }
                             }
                         }
