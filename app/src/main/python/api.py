@@ -4,7 +4,7 @@ import json, math, re, sys, threading, time
 import sympy as sp
 import engine as E
 import pedagogy
-from engine import x, y, z, t, P, PR, S, same, InputError, norm, SESSION, DEFS
+from engine import x, y, z, t, P, PR, S, InputError, SESSION, DEFS
 from runtime_utils import get_logger, inject_async_exc, log_suppressed, split_top_level
 
 _LOG = get_logger("api")
@@ -854,8 +854,8 @@ def smart(text, opts=None):
         return dict(route='ode_ivp', args=(st,))
     if re.search(r"y'|y''|y\s*\(x\)'", st) and '=' in st:
         return dict(route='ode', args=(st, ''))
-    _a = _assign(st)
-    if _a is not None: return dict(route='assign', args=(st,), res=_a)
+    _a = _assign(st, commit=False)
+    if _a is not None: return dict(route='assign', args=(st,))
     st = _vsub(st)
     if re.search(r'(?i)^(c|p|ncr|npr)\(\d+\s*,\s*\d+\)$|^\d+!$', st.replace(' ', '')):
         return dict(route='comb', args=(st,))
@@ -889,7 +889,7 @@ def _vsub(st):
         return ''.join(('(' + str(vs[c]) + ')') if c in vs else c for c in w)
     return re.sub(r'(?<![A-Za-z_\\])[A-Za-z]+(?![A-Za-z_(])', rep, st)
 
-def _assign(st):
+def _assign(st, commit=True):
     m = _VNAME.match(st)
     if not m or re.search(r'[<>≤≥]|==', st) or ';' in st: return None
     name, rhs = m.group(1), m.group(2)
@@ -900,7 +900,8 @@ def _assign(st):
         return None
     if v.free_symbols or v.has(sp.zoo, sp.nan, sp.oo, -sp.oo): return None
     v = sp.nsimplify(v) if v.is_Float else sp.simplify(v)
-    E.SESSION.setdefault('vars', {})[name] = v
+    if commit:
+        E.SESSION.setdefault('vars', {})[name] = v
     return dict(ok=True, title="تخزين متغيّر", steps=[], result=f"{name} = {S(v)}", check="")
 
 
@@ -1405,12 +1406,10 @@ def _cache_lookup(key, kind, live=False):
 
 def run(kind, a="", b="", c="", d="", include_curves=True):
     if kind != 'smart' and kind not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
-    is_assign = (kind == 'smart' and bool(_VNAME.match(a or '')))
     key = _cache_key(kind, a, b, c, d, include_curves)
-    if not is_assign:
-        cached = _cache_lookup(key, kind, getattr(_TL, 'live', False))
-        if cached is not None:
-            return cached
+    cached = _cache_lookup(key, kind, getattr(_TL, 'live', False))
+    if cached is not None:
+        return cached
     try:
         out = _run(kind, a, b, c, d, include_curves=include_curves)
     except InputError as e:
@@ -1439,13 +1438,13 @@ def run(kind, a="", b="", c="", d="", include_curves=True):
         out['result'] = 'مفيش ناتج للعملية دي. جرّب تكتب المسألة بشكل تاني.' if not out.get('ok') else 'النتيجة في الخطوات'
         out['latex'] = ''
     s = json.dumps(out, ensure_ascii=False, default=str)
-    if out.get('ok') and kind not in ('practice',) and not is_assign and out.get('title') != "تخزين متغيّر":
+    if out.get('ok') and kind not in ('practice',) and out.get('kind') != 'assign' and out.get('title') != "تخزين متغيّر":
         ans_res = out['result'] if (kind == 'smart' and out.get('result') and not out.get('curves')) else None
         with _LOCK:
             while len(_CACHE) > 200: _CACHE.pop(next(iter(_CACHE)))
             _CACHE[key] = (s, ans_res)
-        _FAILCACHE.pop(key, None)
-    elif kind == 'smart':
+            _FAILCACHE.pop(key, None)
+    elif kind == 'smart' and not out.get('ok'):
         with _LOCK:
             while len(_FAILCACHE) > 100: _FAILCACHE.pop(next(iter(_FAILCACHE)))
             _FAILCACHE[key] = (s, time.time())
@@ -1562,7 +1561,6 @@ def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True):
         _commit_ans(a); return json.dumps(dict(ok=True, title='', steps=[], result='', check=''))
     """يشغّل run في خيط ويوقفه فعلاً (استثناء داخل الخيط) لو عدّى الوقت، عشان ما يفضلش يستهلك المعالج.
     kind='live' = حساب تلقائي أثناء الكتابة: بيتلغي لو اتضغط = ، وأي فشل بيرجع صامت."""
-    import ctypes
     live = (kind == 'live')
     inner = 'smart' if live else kind
     if live and b in ('laplace', 'ilaplace', 'ftrans', 'iftrans', 'ztrans', 'iztrans'): inner = b; b = ''
@@ -1579,8 +1577,16 @@ def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True):
         try: box['r'] = run(inner, a, b, c, d, include_curves=include_curves)
         except BaseException as ex: box['e'] = ex
     lst = _LIVE if live else _ACTIVE
-    th = threading.Thread(target=w, daemon=True); lst.append(th); th.start(); th.join(secs)
-    if th in lst: lst.remove(th)
+    th = threading.Thread(target=w, daemon=True)
+    with _LOCK:
+        lst.append(th)
+    try:
+        th.start()
+        th.join(secs)
+    finally:
+        with _LOCK:
+            if th in lst:
+                lst.remove(th)
     silent = json.dumps(dict(ok=False, live_skip=True, title='', steps=[], result='', check=''), ensure_ascii=False)
     if th.is_alive():
         inject_async_exc(th, E._Deadline)
@@ -1601,14 +1607,18 @@ _ACTIVE = []
 def precompute_clean():
     # قبل أي حساب عادي (مش live): يقتل خيوط live القديمة وأي خيط حساب يتيم،
     # زي ما بيحصل على الموبايل مع أول ضغطة بعد توقف الحساب المباشر.
-    for t_ in list(_LIVE):
+    with _LOCK:
+        live_threads = list(_LIVE)
+    for t_ in live_threads:
         inject_async_exc(t_, E._Deadline)
     E._kill_compute()
 
 def cancel_all():
     """زرار الإيقاف: يوقف كل الحسابات الشغالة فعلاً (استثناء داخل الخيوط)."""
     n = 0
-    for th in list(_ACTIVE):
+    with _LOCK:
+        active_threads = list(_ACTIVE)
+    for th in active_threads:
         if th.is_alive():
             if inject_async_exc(th, E._Deadline) == 1:
                 n += 1

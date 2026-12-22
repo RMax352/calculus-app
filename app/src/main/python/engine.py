@@ -1202,10 +1202,23 @@ def autovar(f):
 
 import sys as _sys, time as _time
 class _Deadline(BaseException): pass
+class _LocalDeadline(BaseException): pass
+def _check_deadline(min_remaining=0.05):
+    end = getattr(_TLS, 'end', None)
+    if end is not None and (end - _time.time()) <= min_remaining:
+        raise _Deadline()
 def with_deadline(fn, secs):
-    end = _time.time() + secs
+    now = _time.time()
+    parent_end = getattr(_TLS, 'end', None)
+    if parent_end is not None and now >= parent_end:
+        raise _Deadline()
+    end = now + secs
     def tr(frame, event, arg):
-        if _time.time() > end: raise _Deadline()
+        t = _time.time()
+        if parent_end is not None and t >= parent_end:
+            raise _Deadline()
+        if t > end:
+            raise _LocalDeadline()
         return tr
     old = _sys.gettrace(); _sys.settrace(tr)
     try: return fn()
@@ -1342,8 +1355,9 @@ def _integral_sym(expr, a=None, b=None):
             if _err is not None: raise RuntimeError('steps')
             _n0 = len(st); _rule_ar(rule, st)
             st[_n0:] = [re.sub(r'(?<![A-Za-z])_u\b', 'u', s_).replace('d_u', 'du') for s_ in st[_n0:]]
-        except BaseException:
+        except Exception:
             st.append(f"مفيش قاعدة مباشرة تنطبق على ∫ {S(f)} d{x}، فبنحسبها بالطريقة الرمزية ونتحقق منها بالاشتقاق")
+        _check_deadline()
         F = sp.integrate(f, x)
     if F.has(sp.Piecewise) or F.has(sp.meijerg):
         try:
@@ -1376,21 +1390,25 @@ def _integral_sym(expr, a=None, b=None):
         def _simp(z):
             if sp.count_ops(z) > 40 or z.has(sp.log): return z
             try: return with_deadline(lambda: sp.simplify(z), 5)
-            except BaseException: return z
+            except (_LocalDeadline, Exception): return z
         try:
             import mpmath as _mp
             _fn = sp.lambdify(x, f, 'mpmath')
             if A.is_number and B.is_number and A.is_finite and B.is_finite:
                 _q = _mp.quad(_fn, [float(A), float(B)])
                 if not (abs(complex(sp.N(val)) - complex(_q)) <= 1e-6 * (1 + abs(_q))):
+                    _check_deadline()
                     val = sp.integrate(f, (x, A, B))
             else:
+                _check_deadline()
                 val = sp.integrate(f, (x, A, B))
         except Exception:
+            _check_deadline()
             val = sp.integrate(f, (x, A, B))
         try:
             if A.is_number and B.is_number and A.is_finite and B.is_finite and len(st) < 40:
                 from sympy.integrals import manualintegrate as _mi
+                _check_deadline()
                 _F = _mi.manualintegrate(f, x)
                 if not _F.has(sp.Integral) and not _F.has(sp.Abs) and _num_same(sp.diff(_F, x), f, x) is not False:
                     _fb, _fa = _F.subs(x, B), _F.subs(x, A)
@@ -1426,19 +1444,22 @@ def _integral_sym(expr, a=None, b=None):
 
 _CAPPED = []  # كل خيوط الحساب الحية (ومنها أحفاد _run_capped) عشان الإلغاء يوصلها كلها
 import threading as _threading
+_CAPPED_LOCK = _threading.Lock()
 _TLS = _threading.local()  # مهلة الغطاء الحالي (وقت مطلق) — الأغطية المتداخلة ترثها
 def _kill_compute():
     # يقتل كل خيط حساب لسه شغال: _Deadline BaseException فسيمبي مش بيمسكه.
     # حقنة ممكن تتبلع من except فاضية جوه سيمبي، فبنكرر الحقن مع join محدود لحد ما يموت فعلاً.
     n = 0
     for _round in range(3):
-        alive = [th for th in _CAPPED if th.is_alive()]
+        with _CAPPED_LOCK:
+            alive = [th for th in _CAPPED if th.is_alive()]
         if not alive: break
         for th in alive:
             if inject_async_exc(th, _Deadline) == 1:
                 n += 1
         for th in alive: th.join(0.3)
-    _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
+    with _CAPPED_LOCK:
+        _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
     return n
 def _run_capped(fn, secs):
     import threading, time as _t
@@ -1455,8 +1476,12 @@ def _run_capped(fn, secs):
         finally:
             if prev is None: _TLS.__dict__.pop('end', None)
             else: _TLS.end = prev
-    _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
-    th = threading.Thread(target=w, daemon=True); _CAPPED.append(th); th.start(); th.join(secs)
+    th = threading.Thread(target=w, daemon=True)
+    with _CAPPED_LOCK:
+        _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
+        _CAPPED.append(th)
+    th.start()
+    th.join(secs)
     # عند انتهاء الوقت: احقن وانتظر موت الخيط بحدود، وكرر لو الحقنة اتبلعت — مفيش خيط يتيم يفضل ياكل المعالج
     for _round in range(3):
         if not th.is_alive(): break
@@ -1638,7 +1663,6 @@ def _abs_antiderivative(expr):
         F = sp.integrate(f, rv)
         if F.has(sp.Integral): return None
         d = sp.diff(F, rv)
-        import random as _rn
         for t in (0.37, 1.9, -0.83, 2.6, -1.7, 4.9, 7.5, -7.3, 12.2, -12.9):
             try:
                 a1 = complex(sp.N(d.subs(rv, t))); a2 = complex(sp.N(f.subs(rv, t)))
@@ -2288,7 +2312,6 @@ def ode(eq, ic=''):
     implicit = sol.lhs != yx
     def _resid_ok(rel):
         """residual check: substitute the solution back into the ODE at several points; reject wrong answers."""
-        import random
         try:
             cs_ = sorted(rel.free_symbols - {x}, key=str)
             if implicit:

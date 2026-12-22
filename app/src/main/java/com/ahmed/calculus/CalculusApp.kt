@@ -45,10 +45,13 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.ahmed.calculus.core.handoff.CalculatorHandoffPayload
+import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.i18n.Translator
@@ -58,9 +61,11 @@ import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.ui.screens.calculator.CalculatorScreen
 import com.ahmed.calculus.ui.screens.calculator.CalculatorViewModel
 import com.ahmed.calculus.ui.screens.graph.GraphScreen
+import com.ahmed.calculus.ui.screens.graph.GraphViewModel
 import com.ahmed.calculus.ui.screens.library.LibraryScreen
 import com.ahmed.calculus.ui.screens.settings.SettingsScreen
 import com.ahmed.calculus.ui.screens.tools.ToolsScreen
+import com.ahmed.calculus.ui.screens.tools.ToolsViewModel
 import com.ahmed.calculus.ui.theme.CalculusTheme
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
 import com.ahmed.calculus.ui.theme.ProvideAdaptiveLayout
@@ -68,12 +73,85 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 
-private object Routes {
+internal object Routes {
     const val CALCULATOR = "calculator"
     const val GRAPH = "graph"
     const val TOOLS = "tools"
     const val LIBRARY = "library"
     const val SETTINGS = "settings"
+}
+
+internal interface CalculusNavigator {
+    val currentRoute: String?
+    fun popBackStack(route: String, inclusive: Boolean): Boolean
+    fun navigateSingleTop(route: String)
+    fun navigateTopLevel(
+        route: String,
+        popUpToRoute: String,
+        saveState: Boolean,
+        launchSingleTop: Boolean,
+        restoreState: Boolean
+    )
+}
+
+internal fun navigateTopLevelRoute(
+    navigator: CalculusNavigator,
+    target: String
+) {
+    val activeRoute = navigator.currentRoute ?: Routes.CALCULATOR
+    if (target == activeRoute) return
+
+    if (target == Routes.SETTINGS) {
+        navigator.navigateSingleTop(Routes.SETTINGS)
+        return
+    }
+
+    if (activeRoute == Routes.SETTINGS) {
+        navigator.popBackStack(Routes.SETTINGS, inclusive = true)
+        if (navigator.currentRoute == target) {
+            return
+        }
+    }
+
+    navigator.navigateTopLevel(
+        route = target,
+        popUpToRoute = Routes.CALCULATOR,
+        saveState = true,
+        launchSingleTop = true,
+        restoreState = true
+    )
+}
+
+private class NavControllerCalculusNavigator(
+    private val navController: NavHostController
+) : CalculusNavigator {
+    override val currentRoute: String?
+        get() = navController.currentDestination?.route
+
+    override fun popBackStack(route: String, inclusive: Boolean): Boolean =
+        navController.popBackStack(route, inclusive)
+
+    override fun navigateSingleTop(route: String) {
+        navController.navigate(route) {
+            launchSingleTop = true
+        }
+    }
+
+    override fun navigateTopLevel(
+        route: String,
+        popUpToRoute: String,
+        saveState: Boolean,
+        launchSingleTop: Boolean,
+        restoreState: Boolean
+    ) {
+        navController.navigate(route) {
+            popUpTo(popUpToRoute) {
+                this.saveState = saveState
+            }
+            this.launchSingleTop = launchSingleTop
+            this.restoreState = restoreState
+        }
+    }
 }
 
 private data class DrawerEntry(
@@ -98,36 +176,35 @@ fun CalculusApp(
         val navBackStackEntry by navController.currentBackStackEntryAsState()
         val currentRoute = navBackStackEntry?.destination?.route ?: Routes.CALCULATOR
 
-        var pendingGraphExpr by rememberSaveable { mutableStateOf<String?>(null) }
-        var pendingCalcExpr by rememberSaveable { mutableStateOf<String?>(null) }
+        var pendingGraphHandoff by rememberSaveable(stateSaver = GraphHandoffPayload.Saver) {
+            mutableStateOf<GraphHandoffPayload?>(null)
+        }
+        var pendingCalcHandoff by rememberSaveable(stateSaver = CalculatorHandoffPayload.Saver) {
+            mutableStateOf<CalculatorHandoffPayload?>(null)
+        }
 
         val strings = AppStrings.forLanguage(settings.language.code)
         val calcColors = LocalCalculusColors.current
+
+        val navigator: CalculusNavigator = remember(navController) {
+            NavControllerCalculusNavigator(navController)
+        }
 
         val openDrawer: () -> Unit = remember(scope, drawerState) {
             {
                 scope.launch { drawerState.open() }
             }
         }
-        val openSettings: () -> Unit = remember(navController) {
+        val openSettings: () -> Unit = remember(navigator) {
             {
-                navController.navigate(Routes.SETTINGS) { launchSingleTop = true }
+                navigateTopLevelRoute(navigator, Routes.SETTINGS)
             }
         }
 
-        val navigateToRoute: (String) -> Unit = remember(scope, drawerState, navController) {
+        val navigateToRoute: (String) -> Unit = remember(scope, drawerState, navigator) {
             { target ->
                 scope.launch { drawerState.close() }
-                val activeRoute = navController.currentDestination?.route ?: Routes.CALCULATOR
-                if (target != activeRoute) {
-                    navController.navigate(target) {
-                        popUpTo(Routes.CALCULATOR) {
-                            saveState = true
-                        }
-                        launchSingleTop = true
-                        restoreState = true
-                    }
-                }
+                navigateTopLevelRoute(navigator, target)
             }
         }
 
@@ -148,6 +225,8 @@ fun CalculusApp(
                 historyRepository = historyRepository
             )
         )
+        val graphViewModel: GraphViewModel = viewModel()
+        val toolsViewModel: ToolsViewModel = viewModel()
 
         ModalNavigationDrawer(
             drawerState = drawerState,
@@ -228,13 +307,13 @@ fun CalculusApp(
                     CalculatorScreen(
                         viewModel = calculatorViewModel,
                         settings = settings,
-                        pendingExpression = pendingCalcExpr,
-                        onConsumePendingExpression = { pendingCalcExpr = null },
+                        pendingHandoff = pendingCalcHandoff,
+                        onConsumePendingHandoff = { pendingCalcHandoff = null },
                         onOpenDrawer = openDrawer,
                         onOpenSettings = openSettings,
-                        onPlotInGraph = { expr ->
-                            pendingGraphExpr = expr
-                            navController.navigate(Routes.GRAPH) { launchSingleTop = true }
+                        onPlotInGraph = { payload ->
+                            pendingGraphHandoff = payload
+                            navigateToRoute(Routes.GRAPH)
                         },
                         onOpenGraph = { navigateToRoute(Routes.GRAPH) },
                         onOpenTools = { navigateToRoute(Routes.TOOLS) }
@@ -243,11 +322,12 @@ fun CalculusApp(
 
                 composable(Routes.GRAPH) {
                     GraphScreen(
-                        initialExpression = pendingGraphExpr,
-                        onConsumeInitialExpression = { pendingGraphExpr = null },
+                        initialHandoff = pendingGraphHandoff,
+                        onConsumeInitialHandoff = { pendingGraphHandoff = null },
                         settings = settings,
                         onOpenDrawer = openDrawer,
-                        onOpenSettings = openSettings
+                        onOpenSettings = openSettings,
+                        viewModel = graphViewModel
                     )
                 }
 
@@ -258,17 +338,15 @@ fun CalculusApp(
                         translatorDeferred = translatorDeferred,
                         onOpenDrawer = openDrawer,
                         onOpenSettings = openSettings,
-                        onPlotInGraph = { expr ->
-                            pendingGraphExpr = expr
-                            navController.navigate(Routes.GRAPH) { launchSingleTop = true }
+                        onPlotInGraph = { payload ->
+                            pendingGraphHandoff = payload
+                            navigateToRoute(Routes.GRAPH)
                         },
-                        onOpenInCalculator = { expr ->
-                            pendingCalcExpr = expr
-                            navController.navigate(Routes.CALCULATOR) {
-                                popUpTo(Routes.CALCULATOR) { inclusive = false }
-                                launchSingleTop = true
-                            }
-                        }
+                        onOpenInCalculator = { payload ->
+                            pendingCalcHandoff = payload
+                            navigateToRoute(Routes.CALCULATOR)
+                        },
+                        viewModel = toolsViewModel
                     )
                 }
 
@@ -278,16 +356,13 @@ fun CalculusApp(
                         historyRepository = historyRepository,
                         onOpenDrawer = openDrawer,
                         onOpenSettings = openSettings,
-                        onOpenInCalculator = { expr ->
-                            pendingCalcExpr = expr
-                            navController.navigate(Routes.CALCULATOR) {
-                                popUpTo(Routes.CALCULATOR) { inclusive = false }
-                                launchSingleTop = true
-                            }
+                        onOpenInCalculator = { payload ->
+                            pendingCalcHandoff = payload
+                            navigateToRoute(Routes.CALCULATOR)
                         },
-                        onOpenInGraph = { expr ->
-                            pendingGraphExpr = expr
-                            navController.navigate(Routes.GRAPH) { launchSingleTop = true }
+                        onOpenInGraph = { payload ->
+                            pendingGraphHandoff = payload
+                            navigateToRoute(Routes.GRAPH)
                         }
                     )
                 }

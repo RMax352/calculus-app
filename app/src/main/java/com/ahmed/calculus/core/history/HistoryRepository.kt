@@ -150,6 +150,25 @@ class HistoryRepository(
         }
     }
 
+    suspend fun restoreEntry(item: HistoryItem, index: Int = 0) {
+        dataStore.edit { prefs ->
+            val current = decodeHistory(prefs[Keys.HISTORY_JSON].orEmpty()).toMutableList()
+            current.removeAll { it.id == item.id }
+            val targetIndex = index.coerceIn(0, current.size)
+            current.add(targetIndex, item)
+            val trimmed = trimHistory(current, MAX_HISTORY_ITEMS)
+            prefs[Keys.HISTORY_JSON] = encodeHistory(trimmed)
+        }
+    }
+
+    suspend fun restoreHistory(snapshot: List<HistoryItem>) {
+        dataStore.edit { prefs ->
+            val deduplicated = snapshot.distinctBy { it.id }
+            val trimmed = trimHistory(deduplicated, MAX_HISTORY_ITEMS)
+            prefs[Keys.HISTORY_JSON] = encodeHistory(trimmed)
+        }
+    }
+
     fun searchHistory(items: List<HistoryItem>, query: String): List<HistoryItem> {
         val q = query.trim().lowercase()
         if (q.isEmpty()) return items

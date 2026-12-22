@@ -204,11 +204,9 @@ class SympyBridgeTest {
         assertFalse("Arabic leaked in title: ${res.title}", arabicRegex.containsMatchIn(res.title))
         assertFalse("Arabic leaked in check: ${res.check}", arabicRegex.containsMatchIn(res.check))
 
-        bridge.commitAns("2*x")
         bridge.cancelAll()
         advanceUntilIdle()
 
-        assertTrue(gateway.runCalls.any { it[0] == "commit" && it[1] == "2*x" })
         assertEquals(1, gateway.cancelAllCalls)
     }
 }

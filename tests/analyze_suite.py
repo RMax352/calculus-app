@@ -37,4 +37,4 @@ for t in fs:
                 if ivs and not inside(val.real): bad += 1; print('OUT OF RANGE', t, v, val, rm.group(1))
             except Exception: pass
 print('analyze_suite cases', n, 'fails', bad)
-sys.exit(1 if bad else 0)
+sys.exit(1 if bad > 0 else 0)

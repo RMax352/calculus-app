@@ -2,6 +2,7 @@ package com.ahmed.calculus.ui.screens.graph
 
 import android.graphics.Bitmap
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -31,7 +32,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CenterFocusStrong
 import androidx.compose.material.icons.rounded.Check
@@ -54,7 +54,6 @@ import androidx.compose.material.icons.rounded.ZoomOut
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -79,7 +78,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.remember
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -107,17 +105,19 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.ahmed.calculus.core.export.SolutionExporter
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
+import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.settings.AppSettings
+import com.ahmed.calculus.core.settings.DecimalSeparator
+import com.ahmed.calculus.ui.components.InlineNumericPad
+import com.ahmed.calculus.ui.components.InlineNumericPadLayout
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypadDock
 import com.ahmed.calculus.ui.components.QuickKeypadToken
-import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import java.util.Locale
 
 private val GRAPH_QUICK_TOKENS = listOf(
     QuickKeypadToken("a", MathKeyToken.Variable("a")),
@@ -131,13 +131,14 @@ private val GRAPH_QUICK_TOKENS = listOf(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun GraphScreen(
-    initialExpression: String? = null,
-    onConsumeInitialExpression: () -> Unit = {},
+    initialHandoff: GraphHandoffPayload? = null,
+    onConsumeInitialHandoff: () -> Unit = {},
     settings: AppSettings,
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
+    viewModel: GraphViewModel = viewModel(),
 ) {
-    val vm: GraphViewModel = viewModel()
+    val vm = viewModel
     val state by vm.uiState.collectAsStateWithLifecycle()
     val strings = AppStrings.forLanguage(settings.language.code)
     val isPt = settings.language.code.startsWith("pt")
@@ -159,10 +160,10 @@ fun GraphScreen(
         }
     }
 
-    LaunchedEffect(initialExpression) {
-        if (!initialExpression.isNullOrBlank()) {
-            vm.consumeInitialExpression(initialExpression)
-            onConsumeInitialExpression()
+    LaunchedEffect(initialHandoff) {
+        if (initialHandoff != null) {
+            vm.consumeInitialExpression(initialHandoff)
+            onConsumeInitialHandoff()
         }
     }
 
@@ -181,6 +182,10 @@ fun GraphScreen(
                 }
             }
         }
+    }
+
+    BackHandler(enabled = state.keypadVisible) {
+        vm.closeKeypad()
     }
 
     Scaffold(
@@ -346,7 +351,7 @@ fun GraphScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.End
                 ) {
-                    if (state.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) {
+                    if (state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) {
                         SmallFloatingActionButton(
                             onClick = vm::toggleTraceMode,
                             modifier = Modifier.size(48.dp),
@@ -571,6 +576,7 @@ fun GraphScreen(
         TableOfValuesSheet(
             state = state,
             isPt = isPt,
+            decimalSeparator = settings.decimalSeparator,
             onDismiss = vm::closeTableSheet,
             onRangeChange = vm::updateTableRange,
             onSelectRow = vm::jumpTraceToParam
@@ -622,6 +628,12 @@ private fun PinnedParamSliderBar(
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
     ) {
+        Text(
+            text = strings.parametersTitle,
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(bottom = 2.dp)
+        )
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -648,7 +660,7 @@ private fun PinnedParamSliderBar(
                 ) {
                     IconButton(
                         onClick = { onTogglePlay(name) },
-                        modifier = Modifier.size(34.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = if (isPlaying) {
@@ -656,7 +668,11 @@ private fun PinnedParamSliderBar(
                             } else {
                                 Icons.Rounded.PlayArrow
                             },
-                            contentDescription = name,
+                            contentDescription = if (isPlaying) {
+                                strings.pauseParameter(name)
+                            } else {
+                                strings.playParameter(name)
+                            },
                             modifier = Modifier.size(20.dp)
                         )
                     }
@@ -687,7 +703,7 @@ private fun PinnedParamSliderBar(
                     )
                     IconButton(
                         onClick = { onOpenBounds(name) },
-                        modifier = Modifier.size(32.dp)
+                        modifier = Modifier.size(48.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Tune,
@@ -892,6 +908,7 @@ private fun ImplicitPresetsStrip(
 private fun TableOfValuesSheet(
     state: GraphUiState,
     isPt: Boolean,
+    decimalSeparator: DecimalSeparator,
     onDismiss: () -> Unit,
     onRangeChange: (start: String, end: String, step: String) -> Unit,
     onSelectRow: (Double) -> Unit
@@ -994,9 +1011,20 @@ private fun TableOfValuesSheet(
 
             AnimatedVisibility(visible = activeField != null) {
                 InlineNumericPad(
-                    doneLabel = if (isPt) "Pronto" else "Done",
-                    onKey = { key ->
+                    actionLabel = if (isPt) "Pronto" else "Done",
+                    decimalSeparator = decimalSeparator,
+                    layout = InlineNumericPadLayout.GRAPH,
+                    onKey = { rawKey ->
                         val field = activeField ?: return@InlineNumericPad
+                        val key = when {
+                            rawKey == "DEL" -> InlineNumericKey.Backspace
+                            rawKey == "π" -> InlineNumericKey.Pi
+                            rawKey == "/" -> InlineNumericKey.Slash
+                            rawKey == "-" -> InlineNumericKey.Minus
+                            rawKey == "." || rawKey == "," -> InlineNumericKey.Dot
+                            rawKey.length == 1 && rawKey[0].isDigit() -> InlineNumericKey.Digit(rawKey[0])
+                            else -> return@InlineNumericPad
+                        }
                         when (field) {
                             TableRangeField.START -> onRangeChange(
                                 applyInlineNumericKey(state.tableStart, key),
@@ -1015,7 +1043,7 @@ private fun TableOfValuesSheet(
                             )
                         }
                     },
-                    onDone = { activeField = null }
+                    onAction = { activeField = null }
                 )
             }
 
@@ -1778,131 +1806,6 @@ private fun TableRangePill(
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
-private fun InlineNumericPad(
-    doneLabel: String,
-    onKey: (InlineNumericKey) -> Unit,
-    onDone: () -> Unit
-) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainer,
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(8.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                InlinePadButton("7", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('7')) }
-                InlinePadButton("8", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('8')) }
-                InlinePadButton("9", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('9')) }
-                Surface(
-                    onClick = { onKey(InlineNumericKey.Backspace) },
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Backspace,
-                            contentDescription = "Backspace",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                InlinePadButton("4", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('4')) }
-                InlinePadButton("5", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('5')) }
-                InlinePadButton("6", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('6')) }
-                InlinePadButton(
-                    label = "π",
-                    modifier = Modifier.weight(1f),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.primary
-                ) { onKey(InlineNumericKey.Pi) }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                InlinePadButton("1", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('1')) }
-                InlinePadButton("2", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('2')) }
-                InlinePadButton("3", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('3')) }
-                InlinePadButton(
-                    label = "/",
-                    modifier = Modifier.weight(1f),
-                    containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    contentColor = MaterialTheme.colorScheme.primary
-                ) { onKey(InlineNumericKey.Slash) }
-            }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                InlinePadButton("-", Modifier.weight(1f)) { onKey(InlineNumericKey.Minus) }
-                InlinePadButton("0", Modifier.weight(1f)) { onKey(InlineNumericKey.Digit('0')) }
-                InlinePadButton(".", Modifier.weight(1f)) { onKey(InlineNumericKey.Dot) }
-                Surface(
-                    onClick = onDone,
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(44.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Text(
-                            text = doneLabel,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onTertiary,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun InlinePadButton(
-    label: String,
-    modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surfaceContainerLow,
-    contentColor: Color = MaterialTheme.colorScheme.onSurface,
-    onClick: () -> Unit
-) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(12.dp),
-        color = containerColor,
-        modifier = modifier.height(44.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
-                fontWeight = FontWeight.Medium,
-                color = contentColor
             )
         }
     }

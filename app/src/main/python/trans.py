@@ -2,7 +2,7 @@
 """شاشة التحويلات: لابلاس، معكوسه، فورييه، Z — خطوات بالـLaTeX مع قاعدة الجدول المستخدمة."""
 import re
 import sympy as sp
-from engine import x, P, PR, S, InputError
+from engine import P, PR, S, InputError
 import engine as E
 import adv
 from runtime_utils import get_logger, log_suppressed, split_top_level
@@ -261,10 +261,13 @@ def ztransform(expr, inverse=False):
         steps = [_st("المطلوب", ('m', r"\mathcal{Z}^{-1}\{X(z)\},\;X(z)=" + _fx(P(expr))))]
         steps.append(_st("نقسم على z ونفكك بالكسور الجزئية", ('m', r"\frac{X(z)}{z}=" + _fx(sp.apart(sp.cancel(P(expr) / z_), z_)))))
         steps.append(_st("من الجدول", ('m', r"\mathcal{Z}^{-1}\left\{\frac{z}{z-a}\right\}=a^{n}")))
-    steps.append(_st("الناتج", ('m', _fx(PR(r['result'].split('   ')[0])) if True else "")))
+    try:
+        res_tex = _fx(PR(r['result'].split('   ')[0]))
+        steps.append(_st("الناتج", ('m', res_tex)))
+        r['latex'] = res_tex + ("\\quad(n\\ge 0)" if inverse else "")
+    except Exception:
+        pass
     r['steps'] = steps
-    try: r['latex'] = _fx(PR(r['result'].split('   ')[0])) + ("\\quad(n\\ge 0)" if inverse else "")
-    except Exception: pass
     return r
 
 def ftransform(expr, inverse=False):
@@ -285,9 +288,6 @@ def ftransform(expr, inverse=False):
 def _split_top(s):
     return split_top_level(s, seps=',;', strip=True, drop_empty=True)
 
-def is_ivp(text):
-    return bool(re.search(r"y'*\s*\(\s*0\s*\)\s*=", text)) and bool(re.search(r"y'|y''|y'''", text))
-
 def ode_ivp(text):
     """معادلة تفاضلية مع شروط ابتدائية بطريقة لابلاس: y''+3y'+2y=f(t) , y(0)=1 , y'(0)=0"""
     import re as _re
@@ -299,9 +299,8 @@ def ode_ivp(text):
         if m: ics[len(m.group(1))] = PR(m.group(2))
         elif '=' in p_ and eq is None: eq = p_
     if eq is None: raise InputError("⚠ ناقص")
-    order = max([len(m_) for m_ in _re.findall(r"y('*)(?!\s*\()", eq.replace('y(t)', 'y').replace('y(x)', 'y'))] or [1])
     eq = eq.replace('y(t)', 'y').replace('y(x)', 'y')
-    order = max(len(m_) for m_ in _re.findall(r"y('*)", eq))
+    order = max([len(m_) for m_ in _re.findall(r"y('*)(?!\s*\()", eq)] or [1])
     PH = [sp.Symbol('omega'), sp.Symbol('rho'), sp.Symbol('phi'), sp.Symbol('theta')]  # y, y', y'', y'''
     def conv(sd):
         for k in (3, 2, 1):

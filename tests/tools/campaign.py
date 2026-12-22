@@ -559,3 +559,4 @@ for cat, name, q, ck in CASES:
     stats.setdefault(cat, [0, 0]); stats[cat][0] += st == 'PASS'; stats[cat][1] += 1
     print('%-8s %-20s %-18s %5.1fs %s' % (st, cat, name, time.time() - t, note), flush=True)
 print('---'); [print('%-22s %d/%d' % (k, v[0], v[1])) for k, v in stats.items()]
+sys.exit(1 if any(v[0] < v[1] for v in stats.values()) else 0)

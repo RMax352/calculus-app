@@ -5,7 +5,7 @@ import functools
 import re
 import sympy as sp
 import engine as E
-from engine import P, PR, S
+from engine import P, PR
 from runtime_utils import get_logger, log_suppressed
 
 _LOG = get_logger("pedagogy")

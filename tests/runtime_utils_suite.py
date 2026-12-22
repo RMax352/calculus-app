@@ -193,6 +193,141 @@ class TestDoitBudgetAndDeadCode(unittest.TestCase):
         self.assertFalse(hasattr(E, "partial"))
 
 
+class TestDeadlinePropagationAndExitGuard(unittest.TestCase):
+    def test_integral_sym_propagates_deadline_without_calling_sp_integrate(self):
+        import sympy as sp
+
+        with mock.patch.object(E, "_run_capped", side_effect=E._Deadline()):
+            with mock.patch.object(sp, "integrate") as mock_integrate:
+                with self.assertRaises(E._Deadline):
+                    E._integral_sym("x^2 + 1")
+                mock_integrate.assert_not_called()
+
+    def test_integral_sym_checks_tls_deadline_before_sp_integrate(self):
+        import time
+        import sympy as sp
+
+        prev = getattr(E._TLS, "end", None)
+        E._TLS.end = time.time() - 1.0
+        try:
+            with mock.patch.object(E, "_run_capped", return_value=(None, "timeout")):
+                with mock.patch.object(sp, "integrate") as mock_integrate:
+                    with self.assertRaises(E._Deadline):
+                        E._integral_sym("x^2 + 1")
+                    mock_integrate.assert_not_called()
+        finally:
+            if prev is None:
+                E._TLS.__dict__.pop("end", None)
+            else:
+                E._TLS.end = prev
+
+    def test_definite_integral_fallback_checks_tls_deadline(self):
+        import time
+        import sympy as sp
+
+        prev = getattr(E._TLS, "end", None)
+        E._TLS.end = time.time() + 10.0
+        call_count = {"n": 0}
+        orig_integrate = sp.integrate
+
+        def guarded_integrate(*args, **kwargs):
+            call_count["n"] += 1
+            if call_count["n"] == 1:
+                # First call is indefinite sp.integrate(f, x); expire deadline before definite check
+                E._TLS.end = time.time() - 1.0
+                return orig_integrate(*args, **kwargs)
+            raise AssertionError("sp.integrate fallback should not be called after deadline expired")
+
+        try:
+            with mock.patch.object(E, "_run_capped", return_value=(None, "steps")):
+                with mock.patch.object(sp, "integrate", side_effect=guarded_integrate):
+                    with self.assertRaises(E._Deadline):
+                        E._integral_sym("x^2", "0", "oo")
+            self.assertEqual(call_count["n"], 1)
+        finally:
+            if prev is None:
+                E._TLS.__dict__.pop("end", None)
+            else:
+                E._TLS.end = prev
+
+    def test_simp_separates_local_deadline_from_outer_deadline(self):
+        import time
+        import sympy as sp
+
+        # 1) Local with_deadline timeout raises _LocalDeadline, which _simp catches
+        def slow_fn():
+            for _ in range(1000000):
+                pass
+            return 1
+
+        with self.assertRaises(E._LocalDeadline):
+            E.with_deadline(slow_fn, 0.001)
+
+        # 2) Outer _Deadline raised inside _simp propagates out of _integral_sym
+        with mock.patch.object(E, "with_deadline", side_effect=E._Deadline()):
+            with self.assertRaises(E._Deadline):
+                E._integral_sym("x^2", "0", "1")
+
+        # 3) Local _LocalDeadline raised inside _simp is caught and returns a valid result
+        with mock.patch.object(E, "with_deadline", side_effect=E._LocalDeadline()):
+            res = E._integral_sym("x^2", "0", "1")
+            self.assertTrue(res.get("ok"))
+
+        # 4) with_deadline honors expired outer _TLS.end by raising _Deadline
+        prev = getattr(E._TLS, "end", None)
+        E._TLS.end = time.time() - 1.0
+        try:
+            with self.assertRaises(E._Deadline):
+                E.with_deadline(lambda: 42, 5)
+        finally:
+            if prev is None:
+                E._TLS.__dict__.pop("end", None)
+            else:
+                E._TLS.end = prev
+
+    def test_run_capped_integral_sym_unwinds_cleanly_with_no_orphan_threads(self):
+        import time
+        import sympy as sp
+        from sympy.integrals import manualintegrate as mi
+
+        def hang_steps(_f, _x):
+            while True:
+                time.sleep(0.02)
+
+        with mock.patch.object(mi, "integral_steps", side_effect=hang_steps):
+            with mock.patch.object(sp, "integrate") as mock_integrate:
+                res, err = E._run_capped(lambda: E._integral_sym("x^2 + 1"), 0.25)
+                self.assertIsNone(res)
+                self.assertEqual(err, "timeout")
+                mock_integrate.assert_not_called()
+        E._kill_compute()
+        alive = [t for t in E._CAPPED if t.is_alive()]
+        self.assertEqual(alive, [])
+
+    def test_has_exit_guard_rejects_caught_assert_and_raise(self):
+        import ast
+
+        tests_dir = os.path.dirname(os.path.abspath(__file__))
+        if tests_dir not in sys.path:
+            sys.path.insert(0, tests_dir)
+        import run_ci_suites
+
+        caught_assert = ast.parse("try:\n    assert False\nexcept Exception:\n    pass\n")
+        self.assertFalse(run_ci_suites._has_exit_guard(caught_assert))
+
+        caught_raise = ast.parse("try:\n    raise RuntimeError('x')\nexcept Exception:\n    pass\n")
+        self.assertFalse(run_ci_suites._has_exit_guard(caught_raise))
+
+        bare_except = ast.parse("try:\n    assert False\nexcept:\n    pass\n")
+        self.assertFalse(run_ci_suites._has_exit_guard(bare_except))
+
+        with_sys_exit = ast.parse("import sys\ntry:\n    assert False\nexcept Exception:\n    pass\nsys.exit(1)\n")
+        self.assertTrue(run_ci_suites._has_exit_guard(with_sys_exit))
+
+        uncaught_assert = ast.parse("assert 1 == 1\n")
+        self.assertTrue(run_ci_suites._has_exit_guard(uncaught_assert))
+
+
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     result = unittest.TextTestRunner(verbosity=2).run(suite)

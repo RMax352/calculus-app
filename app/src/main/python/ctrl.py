@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Bode / Nyquist / phase portrait. Pure Python (no numpy)."""
-import math, re, cmath
+import math, re
 import sympy as sp
 import engine as E
 from engine import P, InputError

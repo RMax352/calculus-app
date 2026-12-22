@@ -82,6 +82,26 @@ class RustModelsTest {
         assertEquals(1.0, trace.x, 1e-12)
         assertEquals(2.0, trace.dy!!, 1e-12)
         assertNotNull(trace.snapped)
+
+        val traceReqWithoutY = Trace2dRequest(
+            expr = "x^2",
+            mode = "cart",
+            x = 1.5,
+            xMin = -5.0,
+            xMax = 5.0
+        ).toJsonString()
+        assertFalse(traceReqWithoutY.contains("\"y\":"))
+
+        val traceReqWithY = Trace2dRequest(
+            expr = "(x^2 + y^2) - (9)",
+            mode = "implicit",
+            x = 1.8,
+            y = 2.4,
+            xMin = -8.0,
+            xMax = 8.0
+        ).toJsonString()
+        assertTrue(traceReqWithY.contains("\"mode\":\"implicit\""))
+        assertTrue(traceReqWithY.contains("\"y\":2.4"))
     }
 
     @Test

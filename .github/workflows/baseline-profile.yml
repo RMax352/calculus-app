@@ -1,0 +1,96 @@
+name: Baseline Profile Capture
+
+on:
+  workflow_dispatch:
+  release:
+    types: [published]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  capture-baseline-profiles:
+    name: Capture ART Startup & Baseline Profiles (GMD pixel6Api31)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-linux-android
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+      - name: Cache cargo-ndk binary
+        uses: actions/cache@v4
+        id: cargo-ndk-cache
+        with:
+          path: ~/.cargo/bin/cargo-ndk
+          key: cargo-ndk-${{ runner.os }}-4.1.2
+      - name: Install cargo-ndk
+        if: steps.cargo-ndk-cache.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-ndk --version 4.1.2
+      - name: Ensure Android NDK is available
+        run: |
+          NDK_DIR="${ANDROID_NDK_HOME:-${ANDROID_NDK_ROOT:-}}"
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            NDK_DIR="$(find "${ANDROID_HOME}/ndk" -mindepth 1 -maxdepth 1 -type d 2>/dev/null | sort -V | tail -n 1)"
+          fi
+          if [ -z "$NDK_DIR" ] || [ ! -d "$NDK_DIR" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;27.2.12479018"
+            NDK_DIR="${ANDROID_HOME}/ndk/27.2.12479018"
+          fi
+          echo "Using Android NDK: $NDK_DIR"
+          echo "ANDROID_NDK_HOME=$NDK_DIR" >> "$GITHUB_ENV"
+      - name: Cross-compile libcalc_core.so (x86_64) for Gradle Managed Device
+        working-directory: rust/calc-core
+        run: |
+          cargo ndk -t x86_64 -o ../../app/src/main/jniLibs build --release --features android
+          ls -lh ../../app/src/main/jniLibs/x86_64/libcalc_core.so
+      - name: Enable KVM permissions for headless Android emulator
+        run: |
+          if [ -e /dev/kvm ]; then
+            echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+            sudo udevadm control --reload-rules
+            sudo udevadm trigger --name-match=kvm
+            ls -la /dev/kvm
+          else
+            echo "WARNING: /dev/kvm is not present on this runner"
+          fi
+      - name: Generate release Startup & Baseline Profiles on pixel6Api31 (aosp-atd)
+        run: |
+          ./gradlew :app:generateReleaseBaselineProfile \
+            -Pabis=x86_64 \
+            -Pandroid.testoptions.manageddevices.emulator.gpu=swiftshader_indirect \
+            --stacktrace
+      - name: Verify generated profile files
+        run: |
+          STARTUP="app/src/release/generated/baselineProfiles/startup-prof.txt"
+          BASELINE="app/src/release/generated/baselineProfiles/baseline-prof.txt"
+          if [ ! -s "$STARTUP" ]; then
+            echo "ERROR: $STARTUP is missing or empty"
+            exit 1
+          fi
+          if [ ! -s "$BASELINE" ]; then
+            echo "ERROR: $BASELINE is missing or empty"
+            exit 1
+          fi
+          wc -l "$STARTUP" "$BASELINE"
+          git diff --stat app/src/release/generated/baselineProfiles/
+      - name: Upload captured baseline profiles as workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: baseline-profiles-release
+          path: |
+            app/src/release/generated/baselineProfiles/startup-prof.txt
+            app/src/release/generated/baselineProfiles/baseline-prof.txt
+          retention-days: 30

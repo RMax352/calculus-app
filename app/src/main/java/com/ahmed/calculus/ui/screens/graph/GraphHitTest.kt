@@ -1,5 +1,7 @@
 package com.ahmed.calculus.ui.screens.graph
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import com.ahmed.calculus.core.rust.CriticalPoint
 import com.ahmed.calculus.core.rust.Eval2dResult
 import kotlin.math.abs
@@ -17,6 +19,12 @@ object GraphHitTest {
 
     fun worldToScreenY(wy: Double, canvasHeightPx: Float, viewport: GraphViewport): Float =
         ((viewport.yMax - wy) / viewport.height * canvasHeightPx.coerceAtLeast(1f)).toFloat()
+
+    fun worldToScreen(wx: Double, wy: Double, size: Size, viewport: GraphViewport): Offset =
+        Offset(
+            x = worldToScreenX(wx, size.width, viewport),
+            y = worldToScreenY(wy, size.height, viewport)
+        )
 
     fun screenXToWorld(sx: Float, canvasWidthPx: Float, viewport: GraphViewport): Double =
         viewport.xMin + (sx.toDouble() / canvasWidthPx.coerceAtLeast(1f)) * viewport.width
@@ -112,6 +120,85 @@ object GraphHitTest {
                     curveIds = ids
                 )
             )
+        }
+
+        return bestPoint
+    }
+
+    /**
+     * Projects a screen-space touch coordinate onto rendered curve polylines (e.g., Marching Squares
+     * implicit contours) across visible curves within [hitRadiusPx] in 2D screen-space distance.
+     */
+    fun findNearestCurvePoint2d(
+        tapX: Float,
+        tapY: Float,
+        canvasWidthPx: Float,
+        canvasHeightPx: Float,
+        viewport: GraphViewport,
+        curves: List<GraphCurveEntry>,
+        eval2dResult: Eval2dResult?,
+        hitRadiusPx: Float,
+        allowedCurveIds: Set<String>? = null
+    ): InspectedGraphPoint? {
+        if (eval2dResult == null || !eval2dResult.ok || canvasWidthPx <= 0f || canvasHeightPx <= 0f || hitRadiusPx < 0f) {
+            return null
+        }
+
+        val visibleById = curves
+            .filter { it.visible && (allowedCurveIds == null || it.id in allowedCurveIds) }
+            .associateBy { it.id }
+        if (visibleById.isEmpty()) return null
+
+        var bestPoint: InspectedGraphPoint? = null
+        var bestDist = Double.POSITIVE_INFINITY
+        val maxDist = hitRadiusPx.toDouble()
+
+        for (curveData in eval2dResult.curves) {
+            val entry = visibleById[curveData.id] ?: continue
+            for (seg in curveData.segments) {
+                if (seg.size < 2) continue
+                for (i in 0 until seg.size - 1) {
+                    val a = seg[i]
+                    val b = seg[i + 1]
+                    if (!a.x.isFinite() || !a.y.isFinite() || !b.x.isFinite() || !b.y.isFinite()) {
+                        continue
+                    }
+                    val ax = worldToScreenX(a.x, canvasWidthPx, viewport)
+                    val ay = worldToScreenY(a.y, canvasHeightPx, viewport)
+                    val bx = worldToScreenX(b.x, canvasWidthPx, viewport)
+                    val by = worldToScreenY(b.y, canvasHeightPx, viewport)
+
+                    val dx = bx - ax
+                    val dy = by - ay
+                    val lenSq = dx * dx + dy * dy
+                    val t = if (lenSq > 1e-12f) {
+                        (((tapX - ax) * dx + (tapY - ay) * dy) / lenSq).coerceIn(0f, 1f)
+                    } else {
+                        0f
+                    }
+                    val px = ax + t * dx
+                    val py = ay + t * dy
+                    if (px !in -10f..(canvasWidthPx + 10f) || py !in -10f..(canvasHeightPx + 10f)) {
+                        continue
+                    }
+
+                    val dist = hypot((px - tapX).toDouble(), (py - tapY).toDouble())
+                    if (dist <= maxDist && dist < bestDist - 1e-6) {
+                        val wx = a.x + t.toDouble() * (b.x - a.x)
+                        val wy = a.y + t.toDouble() * (b.y - a.y)
+                        if (wx.isFinite() && wy.isFinite()) {
+                            bestDist = dist
+                            bestPoint = InspectedGraphPoint(
+                                kind = "curve",
+                                x = wx,
+                                y = wy,
+                                colorArgb = entry.colorArgb,
+                                curveIds = listOf(curveData.id)
+                            )
+                        }
+                    }
+                }
+            }
         }
 
         return bestPoint

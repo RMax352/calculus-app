@@ -83,29 +83,6 @@ internal interface SympyApiExecutor {
     fun callCancelAll()
 }
 
-private class PyObjectSympyApiExecutor(
-    private val moduleProvider: () -> PyObject
-) : SympyApiExecutor {
-    override fun callRunSettings(payloadJson: String) {
-        moduleProvider().callAttr("run", "settings", payloadJson, "", "", "")
-    }
-
-    override fun callRunLimited(
-        kind: String,
-        a: String,
-        b: String,
-        c: String,
-        d: String,
-        timeoutSeconds: Int
-    ): String = moduleProvider().callAttr(
-        "run_limited", kind, a, b, c, d, timeoutSeconds, Kwarg("include_curves", false)
-    ).toString()
-
-    override fun callCancelAll() {
-        moduleProvider().callAttr("cancel_all")
-    }
-}
-
 class SympyBridge internal constructor(
     private val translatorDeferred: Deferred<Translator>,
     appContext: Context? = null,
@@ -311,22 +288,6 @@ class SympyBridge internal constructor(
         scope.launch {
             try {
                 gateway.cancelAll()
-            } catch (ce: CancellationException) {
-                throw ce
-            } catch (_: Throwable) {
-            }
-        }
-    }
-
-    suspend fun commitAns(resultText: String) {
-        if (resultText.isBlank() || !_isReady.value) return
-        withContext(ioDispatcher) {
-            try {
-                currentReadySignal().await()
-                callMutex.withLock {
-                    syncPendingAngleLocked()
-                    gateway.runLimited("commit", resultText, "", "", "", 5)
-                }
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
