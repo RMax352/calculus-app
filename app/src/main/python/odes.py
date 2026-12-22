@@ -575,13 +575,16 @@ def _fast_separable(F, Ys, v, yv, order):
             return e_
         def _branch_real(b_):
             """some one constant makes the branch real at >=2 sample points, like the family sampling status (kills never-real asin families; a sqrt family real only on part of the line still counts)."""
-            for cv_ in (sp.Rational(3, 10), sp.Rational(-1, 2), 2, -2):
+            for cv_ in (sp.Rational(3, 10), sp.Rational(-1, 2), 2, -2, 5, -5, 20, -20, 100, -100):
+                bc_ = b_.subs(C1, cv_)
                 rp = 0
-                for xv_ in (sp.Rational(37, 100), sp.Rational(71, 100), sp.Rational(11, 10), 2, 5, 10):
+                for xv_ in (sp.Rational(37, 100), sp.Rational(71, 100), sp.Rational(11, 10), 2, 5, 10, sp.Rational(-3, 10), -1, -2, -5):
                     try:
-                        if abs(complex(sp.N(b_.subs(C1, cv_).subs(v, xv_), 20)).imag) <= 1e-12: rp += 1
+                        val = complex(sp.N(bc_.subs(v, xv_), 20))
+                        if math.isfinite(val.real) and abs(val.imag) <= 1e-12:
+                            rp += 1
+                            if rp >= 2: return True
                     except Exception: pass
-                if rp >= 2: return True
             return False
         if len(s) != 1:
             # several branches: show them explicitly when they are short, clean and real (y^2-y+t^2/2-5t/2=C -> y=(1±sqrt(..))/2);
@@ -653,7 +656,7 @@ def _solve_ode(text):
                 rel = _SEPREL[0]; _ys0 = sp.Symbol('y'); _Cc = sp.Symbol('C')
                 rel = sp.Eq(rel.lhs - (rel.rhs - _Cc), _Cc)   # G(x,y) = C: the app's implicit format (x and y on the left, constant on the right)
                 _cst = list(_SEPROOTS)   # constant solutions (roots of the factor we divided by), shown like the main path does
-                _parts = ["y = " + S(q) for q in _cst] + [S(rel.lhs) + " = " + S(rel.rhs)]
+                _parts = ["y = " + S(q) for q in _cst] + [S(rel.lhs.subs(yv, _ys0)) + " = " + S(rel.rhs.subs(yv, _ys0))]
                 _lx = ["y=" + _fx(q) for q in _cst] + [_fx(rel.lhs.subs(yv, _ys0)) + "=" + _fx(rel.rhs)]
                 return dict(ok=True, rel=True, title="معادلة تفاضلية", steps=steps + _sp0, result="  ،  ".join(_parts), latex=_stack(_lx), check="✓")
     hints = ()
@@ -857,7 +860,7 @@ def _solve_ode(text):
             rel = sp.Eq(sol.lhs.subs(cs[0]), sol.rhs.subs(cs[0]))
             steps.append(_st("الحل الخاص", ('m', _fx(rel.lhs.subs(yv, _ys)) + "=" + _fx(rel.rhs.subs(yv, _ys))), ('t', 'نعوض قيم الثوابت في الحل العام فنحصل على الحل الخاص')))
         ok_ = _resid_ok(rel)
-        return dict(ok=True, rel=True, title="معادلة تفاضلية", steps=steps, result=S(rel.lhs) + " = " + S(rel.rhs), latex=_fx(rel.lhs.subs(yv, _ys)) + "=" + _fx(rel.rhs.subs(yv, _ys)), check="✓" if ok_ else "")
+        return dict(ok=True, rel=True, title="معادلة تفاضلية", steps=steps, result=S(rel.lhs.subs(yv, _ys)) + " = " + S(rel.rhs.subs(yv, _ys)), latex=_fx(rel.lhs.subs(yv, _ys)) + "=" + _fx(rel.rhs.subs(yv, _ys)), check="✓" if ok_ else "")
     gen = sol.rhs
     if order == 1 and _SEPY and _fast is None and any('separable' in h for h in hints):
         try:
@@ -949,7 +952,7 @@ def _solve_ode(text):
                     dY = -sp.diff(Gc, v) / sp.diff(Gc, Ys[0])
                     ok_ = sp.simplify(F.subs(Ys[1], dY)) == 0
                 except Exception: ok_ = False
-            return dict(ok=True, rel=True, title="معادلة تفاضلية", steps=steps, result=S(rel.lhs) + " = " + S(rel.rhs), latex=_fx(rel.lhs.subs(yv, _ys)) + "=" + _fx(rel.rhs), check="✓" if ok_ else "")
+            return dict(ok=True, rel=True, title="معادلة تفاضلية", steps=steps, result=S(rel.lhs.subs(yv, _ys)) + " = " + S(rel.rhs.subs(yv, _ys)), latex=_fx(rel.lhs.subs(yv, _ys)) + "=" + _fx(rel.rhs), check="✓" if ok_ else "")
     elif len(sols) > 1:
         extra = [s_.rhs for s_ in sols[1:]]
     chk = ""
@@ -995,7 +998,7 @@ def _solve_ode(text):
                     steps[i_] = _st("الحل العام", ('m', _stack(["y=" + _fx(e_) for e_ in allr] + [_fx(q_.lhs.subs(sp.Function('y')(v), sp.Symbol('y'))) + "=" + _fx(q_.rhs) for q_ in _relp])))
     except Exception:
         if _STEP_STRICT: raise
-    return dict(ok=True, rel=True, title="معادلة تفاضلية", steps=steps, result="  ،  ".join(["y = " + S(e_) for e_ in allr] + [S(q_.lhs) + " = " + S(q_.rhs) for q_ in _relp]), latex=_stack(["y=" + _fx(e_) for e_ in allr] + [_fx(q_.lhs.subs(sp.Function('y')(v), sp.Symbol('y'))) + "=" + _fx(q_.rhs) for q_ in _relp]), check=("" if _relp else chk), **({"note": _note} if _note else {}))
+    return dict(ok=True, rel=True, title="معادلة تفاضلية", steps=steps, result="  ،  ".join(["y = " + S(e_) for e_ in allr] + [S(q_.lhs.subs(yv, sp.Symbol('y'))) + " = " + S(q_.rhs.subs(yv, sp.Symbol('y'))) for q_ in _relp]), latex=_stack(["y=" + _fx(e_) for e_ in allr] + [_fx(q_.lhs.subs(sp.Function('y')(v), sp.Symbol('y'))) + "=" + _fx(q_.rhs) for q_ in _relp]), check=("" if _relp else chk), **({"note": _note} if _note else {}))
 
 def solve_system(text):
     """نظام معادلات تفاضلية من الرتبة الأولى: x'=..; y'=.. مع شروط x(0)=.. اختيارية. المتغير t."""

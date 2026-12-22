@@ -1,4 +1,4 @@
-import sys,json,time
+import sys,json,time,re
 sys.path.insert(0,'app/src/main/python')
 import api
 CASES=[
@@ -17,5 +17,43 @@ for c in CASES:
     ok=('✓' in s) and 'Traceback' not in s
     dt=time.time()-t
     if not ok or dt>12: bad+=1; print('FAIL',c,round(dt,1),s[:300])
-print(len(CASES)-bad,'/',len(CASES))
+
+# Regression checks: explicit real branches for linear separable ellipse families
+# and clean plain-text symbols (no D(I) leakage) on implicit t-variable separable ODEs.
+EXPLICIT_DIFFFORM_CASES = [
+    ("(t+4) dt + (5*x-2) dx = 0", "t", "x"),
+    ("(x+5) dx + (2*z-1) dz = 0", "x", "z"),
+    ("(t+4) dt + (3*z-2) dz = 0", "t", "z"),
+]
+for q, indep, dep in EXPLICIT_DIFFFORM_CASES:
+    r = json.loads(api.run_limited('smart', q, '', '', ''))
+    res_text = r.get('result', '')
+    parts = [p.strip() for p in re.split(r'\s*،\s*', res_text) if p.strip()]
+    explicit_ok = (
+        r.get('ok') is True
+        and r.get('check') == '✓'
+        and len(parts) == 2
+        and all(re.match(r'^' + dep + r'\s*=\s*.+$', p) for p in parts)
+        and (dep + '(' + indep + ')') not in res_text
+    )
+    if not explicit_ok:
+        bad += 1
+        print('FAIL EXPLICIT_DIFFFORM', q, '=>', res_text, 'check=', r.get('check'))
+
+r_imp = json.loads(api.run_limited('smart', '(t^2+1) dt + (x^2+1) dx = 0', '', '', ''))
+imp_text = r_imp.get('result', '')
+imp_ok = (
+    r_imp.get('ok') is True
+    and r_imp.get('check') == '✓'
+    and 'x(t)' not in imp_text
+    and '= C' in imp_text
+    and 'x^3' in imp_text
+    and 't^3' in imp_text
+)
+if not imp_ok:
+    bad += 1
+    print('FAIL IMPLICIT_TEXT', '=>', imp_text, 'check=', r_imp.get('check'))
+
+total = len(CASES) + len(EXPLICIT_DIFFFORM_CASES) + 1
+print(total - bad, '/', total)
 sys.exit(1 if bad else 0)

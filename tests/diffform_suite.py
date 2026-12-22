@@ -44,8 +44,15 @@ for I, D in PAIRS:
                     if not r.get('ok'):
                         unsupp += 1; bad += 1; print('FAIL', q, r.get('result')); continue
                     ok = True
-                    parts = [p for p in re.split(r'\s*،\s*', r['result']) if p.strip()]
+                    res_text = r.get('result', '')
+                    if f"{D}({I})" in res_text or re.search(rf'\b{D}\s*\(\s*{I}\s*\)', res_text):
+                        ok = False
+                    parts = [p for p in re.split(r'\s*،\s*', res_text) if p.strip()]
+                    if not parts:
+                        ok = False
                     for p in parts:
+                        if not ok:
+                            break
                         m = re.match(r'^\s*([xyzt])\s*=\s*(.*)$', p)
                         if m and m.group(1) == D:
                             e = expr(m.group(2)); Is, Ds = sp.Symbol(I), sp.Symbol(D)
@@ -59,10 +66,11 @@ for I, D in PAIRS:
                                 except Exception: vals.append(9)
                             if max(vals) > 1e-6: ok = False; break
                             continue
+                        if name in ('sep', 'lin', 'sep2'):
+                            ok = False; break
                         m_imp = re.match(r'^\s*(.+?)\s*=\s*C1?\s*$', p)
                         if m_imp:
-                            lhs = re.sub(rf'\b{D}\s*\(\s*{I}\s*\)', D, m_imp.group(1))
-                            G = expr(lhs); Is, Ds = sp.Symbol(I), sp.Symbol(D)
+                            G = expr(m_imp.group(1)); Is, Ds = sp.Symbol(I), sp.Symbol(D)
                             if Ds not in G.free_symbols: ok = False; break
                             # G(I, D) = C => G_I + G_D * dD/dI = 0 => G_I * Md - G_D * Mi = 0
                             res = sp.diff(G, Is) * Md - sp.diff(G, Ds) * Mi
