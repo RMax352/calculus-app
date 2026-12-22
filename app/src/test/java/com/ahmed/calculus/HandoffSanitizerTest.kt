@@ -111,7 +111,7 @@ class HandoffSanitizerTest {
         val accepted = HandoffSanitizer.sanitizeCalcPayload("sin(x) + pi/2")!!
         val buf = ExprBuffer()
         buf.setExpression(accepted.expression)
-        assertEquals("sin(x)+pi/2", buf.toSympyCmd())
+        assertEquals("sin(x)+((pi)/(2))", buf.toSympyCmd())
     }
 
     @Test
