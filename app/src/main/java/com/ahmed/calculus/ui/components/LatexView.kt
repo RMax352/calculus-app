@@ -253,6 +253,7 @@ fun LatexView(
         PreviousBitmapHolder()
     }
 
+    @Suppress("ProduceStateDoesNotAssignValue")
     val renderResult by produceState<Pair<LatexCacheKey, LatexRenderState>>(
         initialValue = if (cachedBitmap != null) {
             renderKey to LatexRenderState.Ready(cachedBitmap)

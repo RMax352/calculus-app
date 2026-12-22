@@ -16,7 +16,7 @@ jobs:
     name: Rust Core Tests, Android JNI & Clippy
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy
@@ -37,8 +37,8 @@ jobs:
     name: Python 3.10 AST & Fast-Tier SymPy Suites
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.10"
       - name: Install SymPy & mpmath
@@ -70,39 +70,55 @@ jobs:
             tests/bridge_fastpath_cancel_suite.py
 
   android-jvm-tests:
-    name: Android Kotlin JVM Unit Tests
+    name: Android Kotlin JVM Tests, Lint & Baseline Profile Compile
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
       - name: Run Kotlin JVM unit tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace
+      - name: Run Android Lint (debug)
+        run: ./gradlew :app:lintDebug --stacktrace
+      - name: Compile baselineprofile module
+        run: ./gradlew :baselineprofile:compileNonMinifiedReleaseSources :baselineprofile:compileBenchmarkReleaseSources --stacktrace
 
   offline-manifest-check:
     name: Offline & Zero-WebView Policy Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
-      - uses: gradle/actions/setup-gradle@v4
-      - name: Check source files and app/build.gradle for network permissions, WebView, and online dependencies
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Check manifests, sources, resources, and app/build.gradle for network permissions, WebView, and network APIs
         run: |
-          if grep -rnE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)" app/src/main/AndroidManifest.xml app/src/main/java/; then
-            echo "ERROR: Network permission reference found in manifest or Kotlin sources"
+          if grep -rnE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|CHANGE_NETWORK_STATE|ACCESS_WIFI_STATE)" app/src/main/AndroidManifest.xml app/src/main/java/ app/src/release/ baselineprofile/src/; then
+            echo "ERROR: Forbidden network permission reference found in manifests or sources"
             exit 1
           fi
-          if grep -rnE "android\.webkit|\bWebView\b" app/src/main/java/; then
-            echo "ERROR: WebView or android.webkit reference found in Kotlin sources"
+          if grep -rnE "android\.webkit|\bWebView\b" app/src/main/java/ app/src/release/ baselineprofile/src/; then
+            echo "ERROR: WebView or android.webkit reference found in Kotlin sources or release/baselineprofile files"
             exit 1
           fi
-          if grep -inE "okhttp|retrofit|ktor-client|volley|cronet|firebase|play-services|admob|android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)|android\.webkit" app/build.gradle; then
+          if grep -rnE --include='*.xml' "\bWebView\b|android\.webkit" app/src/main/res/; then
+            echo "ERROR: XML WebView tag or android.webkit reference found in app/src/main/res/"
+            exit 1
+          fi
+          if grep -rnE "java\.net\.|javax\.net\.|android\.net\.(ConnectivityManager|NetworkCapabilities|NetworkRequest|WifiManager)|okhttp3\.|retrofit2\.|io\.ktor\.client|com\.android\.volley|org\.chromium\.net|\b(HttpURLConnection|HttpsURLConnection|ServerSocket|DatagramSocket)\b" app/src/main/java/; then
+            echo "ERROR: Forbidden network API reference found in Kotlin sources"
+            exit 1
+          fi
+          if grep -rnE --include='*.py' "\b(import|from)\s+(urllib|urllib3|http\.client|http\.server|socket|socketserver|requests|httpx|aiohttp|ftplib|smtplib|poplib|imaplib|xmlrpc)\b|\b(urllib\.request|http\.client|socket\.socket|requests\.(get|post|put|delete|head|patch|request|Session))\b" app/src/main/python/; then
+            echo "ERROR: Forbidden network API reference found in Python sources"
+            exit 1
+          fi
+          if grep -inE "okhttp|retrofit|ktor-client|volley|cronet|firebase|play-services|admob|android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|CHANGE_NETWORK_STATE|ACCESS_WIFI_STATE)|android\.webkit" app/build.gradle; then
             echo "ERROR: Forbidden online dependency or WebView/network permission reference found in app/build.gradle"
             exit 1
           fi
@@ -114,22 +130,24 @@ jobs:
             echo "ERROR: Legacy KaTeX asset app/src/main/assets/katex found"
             exit 1
           fi
-          echo "Source & Gradle offline policy checks passed"
-      - name: Generate Gradle-merged debug manifest
-        run: ./gradlew :app:processDebugMainManifest --stacktrace
-      - name: Audit Gradle-merged debug manifest for forbidden permissions and WebView
+          echo "Source, resource, manifest, and Gradle offline policy checks passed"
+      - name: Generate Gradle-merged debug and release manifests
+        run: ./gradlew :app:processDebugMainManifest :app:processReleaseMainManifest --stacktrace
+      - name: Audit Gradle-merged debug and release manifests for forbidden permissions and WebView
         run: |
-          MERGED_MANIFEST="$(find app/build/intermediates/merged_manifest/debug -name 'AndroidManifest.xml' | head -n 1)"
-          if [ -z "$MERGED_MANIFEST" ] || [ ! -f "$MERGED_MANIFEST" ]; then
-            echo "ERROR: Could not locate Gradle-merged debug AndroidManifest.xml"
-            exit 1
-          fi
-          echo "Auditing merged manifest: $MERGED_MANIFEST"
-          if grep -nE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)|android\.webkit" "$MERGED_MANIFEST"; then
-            echo "ERROR: Forbidden network permission or android.webkit found in merged debug manifest"
-            exit 1
-          fi
-          echo "Offline & Zero-WebView merged manifest audit passed"
+          for VARIANT in debug release; do
+            MERGED_MANIFEST="$(find "app/build/intermediates/merged_manifest/${VARIANT}" -name 'AndroidManifest.xml' | head -n 1)"
+            if [ -z "$MERGED_MANIFEST" ] || [ ! -f "$MERGED_MANIFEST" ]; then
+              echo "ERROR: Could not locate Gradle-merged ${VARIANT} AndroidManifest.xml"
+              exit 1
+            fi
+            echo "Auditing merged ${VARIANT} manifest: $MERGED_MANIFEST"
+            if grep -nE "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|CHANGE_NETWORK_STATE|ACCESS_WIFI_STATE)|android\.webkit" "$MERGED_MANIFEST"; then
+              echo "ERROR: Forbidden network permission or android.webkit found in merged ${VARIANT} manifest"
+              exit 1
+            fi
+          done
+          echo "Offline & Zero-WebView merged debug and release manifest audits passed"
 
   detect-release-changes:
     name: Detect Release Packaging Changes
@@ -137,7 +155,7 @@ jobs:
     outputs:
       should_run: ${{ steps.check.outputs.should_run }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         if: ${{ github.event_name == 'pull_request' }}
         with:
           fetch-depth: 0
@@ -150,16 +168,16 @@ jobs:
             exit 0
           fi
 
-          CHANGED_FILES="$(git diff --name-only "${{ github.event.pull_request.base.sha }}" "${{ github.event.pull_request.head.sha }}")"
+          CHANGED_FILES="$(git diff --name-only "${{ github.event.pull_request.base.sha }}...${{ github.event.pull_request.head.sha }}")"
           echo "Changed files in PR:"
           echo "$CHANGED_FILES"
 
-          if echo "$CHANGED_FILES" | grep -qE '^(app/build\.gradle|build\.gradle|settings\.gradle|gradle\.properties|gradle/wrapper/.*|app/proguard-rules\.pro|app/src/main/AndroidManifest\.xml|rust/Cargo\.toml|rust/calc-core/Cargo\.toml|rust/calc-core/src/jni_bridge\.rs|\.github/workflows/ci\.yml)$'; then
+          if echo "$CHANGED_FILES" | grep -qE '^(app/build\.gradle|build\.gradle|settings\.gradle|gradle\.properties|gradle/wrapper/.*|app/proguard-rules\.pro|app/src/main/AndroidManifest\.xml|app/src/main/java/.*|app/src/main/python/.*|app/src/main/res/.*|app/src/release/.*|rust/Cargo\.toml|rust/Cargo\.lock|rust/calc-core/Cargo\.toml|rust/calc-core/src/.*|baselineprofile/.*|\.github/workflows/ci\.yml)$'; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
-            echo "Build/manifest/ProGuard/JNI files changed: release-apk-verify enabled"
+            echo "Build/runtime/resource/native/profile files changed: release-apk-verify enabled"
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "No build/manifest/ProGuard/JNI changes: skipping release-apk-verify on PR"
+            echo "No build/runtime/resource/native/profile changes: skipping release-apk-verify on PR"
           fi
 
   release-apk-verify:
@@ -168,15 +186,15 @@ jobs:
     if: ${{ needs.detect-release-changes.outputs.should_run == 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: "17"
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.10"
-      - uses: gradle/actions/setup-gradle@v4
+      - uses: gradle/actions/setup-gradle@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: aarch64-linux-android
@@ -184,7 +202,7 @@ jobs:
         with:
           workspaces: rust -> target
       - name: Cache cargo-ndk binary
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         id: cargo-ndk-cache
         with:
           path: ~/.cargo/bin/cargo-ndk
@@ -211,7 +229,7 @@ jobs:
           ls -lh ../../app/src/main/jniLibs/arm64-v8a/libcalc_core.so
       - name: Build R8 release APK
         run: ./gradlew :app:assembleRelease -Pabis=arm64-v8a --stacktrace
-      - name: Verify libcalc_core.so packaging and zero network permissions via aapt2
+      - name: Verify libcalc_core.so, baseline profiles, and zero network permissions via aapt2
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK" ]; then
@@ -220,9 +238,18 @@ jobs:
           fi
           ls -lh "$APK"
 
-          echo "Checking native library packaging in APK..."
-          if ! unzip -l "$APK" | grep -q "lib/arm64-v8a/libcalc_core.so"; then
+          echo "Checking native library and baseline profile packaging in APK..."
+          APK_LISTING="$(unzip -l "$APK")"
+          if ! echo "$APK_LISTING" | grep -qE "lib/arm64-v8a/libcalc_core\.so$"; then
             echo "ERROR: lib/arm64-v8a/libcalc_core.so is missing from $APK"
+            exit 1
+          fi
+          if ! echo "$APK_LISTING" | grep -qE "assets/dexopt/baseline\.prof$"; then
+            echo "ERROR: assets/dexopt/baseline.prof is missing from $APK"
+            exit 1
+          fi
+          if ! echo "$APK_LISTING" | grep -qE "assets/dexopt/baseline\.profm$"; then
+            echo "ERROR: assets/dexopt/baseline.profm is missing from $APK"
             exit 1
           fi
 
@@ -235,8 +262,8 @@ jobs:
           PERMS="$("$AAPT2" dump permissions "$APK")"
           echo "$PERMS"
 
-          if echo "$PERMS" | grep -E "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE)"; then
+          if echo "$PERMS" | grep -E "android\.permission\.(INTERNET|ACCESS_NETWORK_STATE|CHANGE_NETWORK_STATE|ACCESS_WIFI_STATE)"; then
             echo "ERROR: Forbidden network permission found in release APK!"
             exit 1
           fi
-          echo "Release APK verified: libcalc_core.so present and zero network permissions"
+          echo "Release APK verified: libcalc_core.so, baseline.prof/baseline.profm present and zero network permissions"

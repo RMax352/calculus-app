@@ -42,7 +42,7 @@ def _has_exit_guard(tree):
 
 
 def audit_python310_ast():
-    py_files = sorted(glob.glob(os.path.join(PYTHON_DIR, '*.py')))
+    py_files = sorted(glob.glob(os.path.join(PYTHON_DIR, '**', '*.py'), recursive=True))
     py_files += sorted(glob.glob(os.path.join(TESTS_DIR, '**', '*.py'), recursive=True))
     errors = []
     for path in py_files:
