@@ -95,6 +95,14 @@ fn strip_trailing_zeros(s: String) -> String {
     }
 }
 
+fn scale_by_pow10(abs: f64, exp: i32) -> f64 {
+    if exp < -300 {
+        (abs * 1e300) / 10f64.powi(exp + 300)
+    } else {
+        abs / 10f64.powi(exp)
+    }
+}
+
 pub fn format_scientific(v: f64, precision: usize) -> String {
     if !v.is_finite() {
         return String::new();
@@ -107,12 +115,12 @@ pub fn format_scientific(v: f64, precision: usize) -> String {
     let abs = v.abs();
 
     let mut exp = abs.log10().floor() as i32;
-    let mut mant = abs / 10f64.powi(exp);
-    while mant >= 10.0 {
+    let mut mant = scale_by_pow10(abs, exp);
+    while mant.is_finite() && mant >= 10.0 {
         mant /= 10.0;
         exp += 1;
     }
-    while mant < 1.0 && mant > 0.0 {
+    while mant.is_finite() && mant < 1.0 && mant > 0.0 {
         mant *= 10.0;
         exp -= 1;
     }
@@ -140,12 +148,12 @@ pub fn format_engineering(v: f64, precision: usize) -> String {
     let abs = v.abs();
 
     let mut exp = (abs.log10().floor() as i32).div_euclid(3) * 3;
-    let mut mant = abs / 10f64.powi(exp);
-    while mant >= 1000.0 {
+    let mut mant = scale_by_pow10(abs, exp);
+    while mant.is_finite() && mant >= 1000.0 {
         mant /= 1000.0;
         exp += 3;
     }
-    while mant < 1.0 && mant > 0.0 {
+    while mant.is_finite() && mant < 1.0 && mant > 0.0 {
         mant *= 1000.0;
         exp -= 3;
     }
@@ -399,6 +407,65 @@ mod tests {
         // Normal auto-switches to scientific for very large / very small numbers
         assert_eq!(eval("1e13", "rad", "normal", 10).formatted, "1e13");
         assert_eq!(eval("1e-7", "rad", "normal", 10).formatted, "1e-7");
+    }
+
+    #[test]
+    fn test_subnormal_formatting_all_notations() {
+        for notation in ["normal", "scientific", "engineering"] {
+            let r_min = eval("5e-324", "rad", notation, 4);
+            assert!(r_min.ok, "5e-324 failed in {}", notation);
+            assert_eq!(r_min.formatted, "4.9407e-324");
+
+            let r_neg = eval("-5e-324", "rad", notation, 4);
+            assert!(r_neg.ok, "-5e-324 failed in {}", notation);
+            assert_eq!(r_neg.formatted, "-4.9407e-324");
+
+            let r_half = eval("1e-323 / 2", "rad", notation, 4);
+            assert!(r_half.ok, "1e-323/2 failed in {}", notation);
+            assert_eq!(r_half.formatted, "4.9407e-324");
+        }
+
+        // 1e-323 (exp -324) and 1e-322 across all three notations
+        assert_eq!(eval("1e-323", "rad", "normal", 4).formatted, "9.8813e-324");
+        assert_eq!(eval("1e-323", "rad", "scientific", 4).formatted, "9.8813e-324");
+        assert_eq!(eval("1e-323", "rad", "engineering", 4).formatted, "9.8813e-324");
+        assert_eq!(eval("1e-322", "rad", "normal", 4).formatted, "9.8813e-323");
+        assert_eq!(eval("1e-322", "rad", "scientific", 4).formatted, "9.8813e-323");
+        assert_eq!(eval("1e-322", "rad", "engineering", 4).formatted, "98.8131e-324");
+
+        // Rounding carry across 9.999... in the subnormal range
+        assert_eq!(eval("9.9999e-321", "rad", "scientific", 2).formatted, "1e-320");
+        assert_eq!(eval("9.9999e-321", "rad", "normal", 2).formatted, "1e-320");
+        assert_eq!(eval("9.9999999e-319", "rad", "engineering", 2).formatted, "1e-318");
+    }
+
+    #[test]
+    fn test_eval_scalar_propagates_depth_and_stack_errors() {
+        // Deep nesting returns parse error rather than aborting
+        let deep_parens = format!("{}1{}", "(".repeat(200), ")".repeat(200));
+        let r_deep = eval(&deep_parens, "rad", "normal", 10);
+        assert!(!r_deep.ok);
+        let deep_err = r_deep.error.unwrap_or_default();
+        assert!(
+            deep_err.contains("depth"),
+            "expected nesting depth error, got: {}",
+            deep_err
+        );
+
+        // VM stack overflow past STACK_CAP=64 returns explicit compile error, not math domain error
+        let mut deep_rhs = "1".to_string();
+        for _ in 0..64 {
+            deep_rhs = format!("1+({})", deep_rhs);
+        }
+        let r_stack = eval(&deep_rhs, "rad", "normal", 10);
+        assert!(!r_stack.ok);
+        let stack_err = r_stack.error.unwrap_or_default();
+        assert!(
+            stack_err.contains("stack"),
+            "expected VM stack capacity error, got: {}",
+            stack_err
+        );
+        assert!(!stack_err.contains("math domain"));
     }
 
     #[test]

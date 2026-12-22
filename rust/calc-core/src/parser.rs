@@ -215,14 +215,40 @@ fn parse_const(name: &str) -> Option<ConstKind> {
     }
 }
 
+const MAX_PARSE_DEPTH: usize = 128;
+
 struct Parser {
     tokens: Vec<(Token, usize)>,
     idx: usize,
+    depth: usize,
 }
 
 impl Parser {
     fn new(tokens: Vec<(Token, usize)>) -> Self {
-        Self { tokens, idx: 0 }
+        Self {
+            tokens,
+            idx: 0,
+            depth: 0,
+        }
+    }
+
+    fn with_depth<T>(
+        &mut self,
+        f: impl FnOnce(&mut Self) -> Result<T, ParseError>,
+    ) -> Result<T, ParseError> {
+        if self.depth >= MAX_PARSE_DEPTH {
+            return Err(ParseError {
+                message: format!(
+                    "Expression nesting exceeds maximum depth of {}",
+                    MAX_PARSE_DEPTH
+                ),
+                pos: self.peek_pos(),
+            });
+        }
+        self.depth += 1;
+        let res = f(self);
+        self.depth -= 1;
+        res
     }
 
     fn peek(&self) -> &Token {
@@ -251,7 +277,7 @@ impl Parser {
     }
 
     fn parse_expr(&mut self) -> Result<Expr, ParseError> {
-        self.parse_add_sub()
+        self.with_depth(|p| p.parse_add_sub())
     }
 
     fn parse_add_sub(&mut self) -> Result<Expr, ParseError> {
@@ -307,11 +333,11 @@ impl Parser {
         match self.peek() {
             Token::Plus => {
                 self.next();
-                self.parse_unary()
+                self.with_depth(|p| p.parse_unary())
             }
             Token::Minus => {
                 self.next();
-                let inner = self.parse_unary()?;
+                let inner = self.with_depth(|p| p.parse_unary())?;
                 Ok(Expr::Neg(Box::new(inner)))
             }
             _ => self.parse_power(),
@@ -322,7 +348,7 @@ impl Parser {
         let base = self.parse_postfix()?;
         if matches!(self.peek(), Token::Caret) {
             self.next();
-            let exp = self.parse_unary()?;
+            let exp = self.with_depth(|p| p.parse_unary())?;
             Ok(Expr::BinOp(BinOp::Pow, Box::new(base), Box::new(exp)))
         } else {
             Ok(base)
@@ -404,7 +430,7 @@ impl Parser {
                         }),
                     }
                 } else {
-                    let inner = self.parse_primary()?;
+                    let inner = self.with_depth(|p| p.parse_primary())?;
                     Ok(Expr::Call("sqrt".to_string(), vec![inner]))
                 }
             }
@@ -429,7 +455,7 @@ impl Parser {
                 } else if matches!(self.peek(), Token::Caret) && is_known_func(&name) {
                     // Support sin^2(x)
                     self.next(); // consume '^'
-                    let exp = self.parse_unary()?;
+                    let exp = self.with_depth(|p| p.parse_unary())?;
                     if !matches!(self.peek(), Token::LParen) {
                         return Err(ParseError {
                             message: format!("Expected '(' after '{name}^...'"),
@@ -572,5 +598,37 @@ mod tests {
         assert!(parse("1 @ 2").is_err());
         assert!(parse("sin^2 x").is_err());
         assert!(parse("1 + 2)").is_err());
+    }
+
+    #[test]
+    fn test_recursion_depth_limits() {
+        // Moderate nesting still parses cleanly
+        let ok_parens = format!("{}1{}", "(".repeat(32), ")".repeat(32));
+        assert!(parse(&ok_parens).is_ok());
+
+        // Deep parentheses
+        let deep_parens = format!("{}1{}", "(".repeat(500), ")".repeat(500));
+        let err = parse(&deep_parens).unwrap_err();
+        assert!(err.message.contains("depth"), "unexpected error: {}", err);
+
+        // Right-associative chains without parentheses
+        let deep_neg = format!("{}1", "-".repeat(500));
+        assert!(parse(&deep_neg).unwrap_err().message.contains("depth"));
+
+        let deep_plus = format!("{}1", "+".repeat(500));
+        assert!(parse(&deep_plus).unwrap_err().message.contains("depth"));
+
+        let deep_pow = format!("{}2", "2^".repeat(500));
+        assert!(parse(&deep_pow).unwrap_err().message.contains("depth"));
+
+        let deep_sqrt = format!("{}1", "√".repeat(500));
+        assert!(parse(&deep_sqrt).unwrap_err().message.contains("depth"));
+
+        // Nested function calls and abs bars
+        let deep_sin = format!("{}1{}", "sin(".repeat(500), ")".repeat(500));
+        assert!(parse(&deep_sin).unwrap_err().message.contains("depth"));
+
+        let deep_abs = format!("{}1{}", "|".repeat(500), "|".repeat(500));
+        assert!(parse(&deep_abs).unwrap_err().message.contains("depth"));
     }
 }

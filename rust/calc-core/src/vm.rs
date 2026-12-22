@@ -59,6 +59,7 @@ pub enum AngleMode {
 }
 
 const STACK_CAP: usize = 64;
+const MAX_EMIT_DEPTH: usize = 128;
 
 #[derive(Debug, Clone, Copy)]
 enum Op {
@@ -113,7 +114,6 @@ enum Op {
 pub struct CompiledExpr {
     ops: Vec<Op>,
     pub symbols: Vec<String>,
-    stack_valid: bool,
 }
 
 impl CompiledExpr {
@@ -122,13 +122,14 @@ impl CompiledExpr {
         let mut ops = Vec::with_capacity(32);
         let mut symbols = Vec::new();
         let mut sym_map: HashMap<String, u16> = HashMap::new();
-        Self::emit(&ast, &mut ops, &mut symbols, &mut sym_map)?;
-        let stack_valid = Self::validate_stack(&ops);
-        Ok(Self {
-            ops,
-            symbols,
-            stack_valid,
-        })
+        Self::emit(&ast, &mut ops, &mut symbols, &mut sym_map, 0)?;
+        if !Self::validate_stack(&ops) {
+            return Err(format!(
+                "Expression exceeds VM stack capacity ({})",
+                STACK_CAP
+            ));
+        }
+        Ok(Self { ops, symbols })
     }
 
     fn validate_stack(ops: &[Op]) -> bool {
@@ -197,7 +198,10 @@ impl CompiledExpr {
         sp == 1
     }
 
-    fn const_int_exponent(expr: &Expr) -> Option<i32> {
+    fn const_int_exponent(expr: &Expr, depth: usize) -> Option<i32> {
+        if depth > MAX_EMIT_DEPTH {
+            return None;
+        }
         match expr {
             Expr::Num(v) => {
                 if v.is_finite()
@@ -210,7 +214,9 @@ impl CompiledExpr {
                     None
                 }
             }
-            Expr::Neg(inner) => Self::const_int_exponent(inner).and_then(|n| n.checked_neg()),
+            Expr::Neg(inner) => {
+                Self::const_int_exponent(inner, depth + 1).and_then(|n| n.checked_neg())
+            }
             _ => None,
         }
     }
@@ -246,7 +252,14 @@ impl CompiledExpr {
         ops: &mut Vec<Op>,
         symbols: &mut Vec<String>,
         sym_map: &mut HashMap<String, u16>,
+        depth: usize,
     ) -> Result<(), String> {
+        if depth > MAX_EMIT_DEPTH {
+            return Err(format!(
+                "Expression nesting exceeds maximum depth of {}",
+                MAX_EMIT_DEPTH
+            ));
+        }
         match expr {
             Expr::Num(v) => ops.push(Op::PushNum(*v)),
             Expr::Const(c) => match c {
@@ -260,21 +273,21 @@ impl CompiledExpr {
                 ops.push(Op::LoadVar(idx));
             }
             Expr::Neg(inner) => {
-                Self::emit(inner, ops, symbols, sym_map)?;
+                Self::emit(inner, ops, symbols, sym_map, depth + 1)?;
                 ops.push(Op::Neg);
             }
             Expr::Fact(inner) => {
-                Self::emit(inner, ops, symbols, sym_map)?;
+                Self::emit(inner, ops, symbols, sym_map, depth + 1)?;
                 ops.push(Op::Fact);
             }
             Expr::Percent(inner) => {
-                Self::emit(inner, ops, symbols, sym_map)?;
+                Self::emit(inner, ops, symbols, sym_map, depth + 1)?;
                 ops.push(Op::Percent);
             }
             Expr::BinOp(op, lhs, rhs) => {
                 if *op == BinOp::Pow {
-                    if let Some(n) = Self::const_int_exponent(rhs) {
-                        Self::emit(lhs, ops, symbols, sym_map)?;
+                    if let Some(n) = Self::const_int_exponent(rhs, depth + 1) {
+                        Self::emit(lhs, ops, symbols, sym_map, depth + 1)?;
                         match n {
                             2 => ops.push(Op::Sq),
                             3 => ops.push(Op::Cube),
@@ -283,8 +296,8 @@ impl CompiledExpr {
                         return Ok(());
                     }
                 }
-                Self::emit(lhs, ops, symbols, sym_map)?;
-                Self::emit(rhs, ops, symbols, sym_map)?;
+                Self::emit(lhs, ops, symbols, sym_map, depth + 1)?;
+                Self::emit(rhs, ops, symbols, sym_map, depth + 1)?;
                 ops.push(match op {
                     BinOp::Add => Op::Add,
                     BinOp::Sub => Op::Sub,
@@ -296,7 +309,7 @@ impl CompiledExpr {
             }
             Expr::Call(name, args) => {
                 for arg in args {
-                    Self::emit(arg, ops, symbols, sym_map)?;
+                    Self::emit(arg, ops, symbols, sym_map, depth + 1)?;
                 }
                 let arity = args.len();
                 let op = match (name.as_str(), arity) {
@@ -372,12 +385,9 @@ impl CompiledExpr {
     }
 
     fn eval_f64_inner<const RAD_ONLY: bool>(&self, env: &[f64], to_rad: f64, from_rad: f64) -> f64 {
-        if !self.stack_valid {
-            return f64::NAN;
-        }
-
-        // SAFETY: `self.stack_valid` guarantees every read/mut accesses an index < sp that was
-        // previously written via `MaybeUninit::write`, every push has `sp < STACK_CAP`, and `sp == 1` at exit.
+        // SAFETY: `CompiledExpr::compile` validates `self.ops` via `Self::validate_stack`,
+        // guaranteeing every read/mut accesses an index < sp that was previously written via
+        // `MaybeUninit::write`, every push has `sp < STACK_CAP`, and `sp == 1` at exit.
         let mut stack = [MaybeUninit::<f64>::uninit(); STACK_CAP];
         let mut sp: usize = 0;
 
@@ -645,11 +655,8 @@ impl CompiledExpr {
 
     #[inline]
     pub fn eval_complex(&self, env: &[Complex64]) -> Complex64 {
-        if !self.stack_valid {
-            return Complex64::new(f64::NAN, f64::NAN);
-        }
-
-        // SAFETY: `self.stack_valid` guarantees every read/mut accesses an initialized slot and `sp == 1` at exit.
+        // SAFETY: `CompiledExpr::compile` validates `self.ops` via `Self::validate_stack`,
+        // guaranteeing every read/mut accesses an initialized slot and `sp == 1` at exit.
         let mut stack = [MaybeUninit::<Complex64>::uninit(); STACK_CAP];
         let mut sp: usize = 0;
 
@@ -923,7 +930,7 @@ fn gamma_lanczos(z: f64) -> f64 {
             x += c / (z + i as f64);
         }
         let t = z + 7.5;
-        (2.0 * PI).sqrt() * t.powf(z + 0.5) * (-t).exp() * x
+        (0.5 * (2.0 * PI).ln() + (z + 0.5) * t.ln() - t + x.ln()).exp()
     }
 }
 
@@ -935,7 +942,8 @@ pub fn factorial_f64(v: f64) -> f64 {
         if (v - v.round()).abs() < 1e-12 || v < -170.0 {
             return f64::NAN;
         }
-        return gamma_lanczos(v + 1.0);
+        let r = gamma_lanczos(v + 1.0);
+        return if r.is_finite() { r } else { f64::NAN };
     }
     if (v - v.round()).abs() < 1e-12 {
         let n = v.round() as u64;
@@ -945,7 +953,8 @@ pub fn factorial_f64(v: f64) -> f64 {
         }
         acc
     } else {
-        gamma_lanczos(v + 1.0)
+        let r = gamma_lanczos(v + 1.0);
+        if r.is_finite() { r } else { f64::NAN }
     }
 }
 
@@ -1045,6 +1054,25 @@ mod tests {
         assert!(factorial_f64(-171.5).is_nan());
         assert!(factorial_f64(f64::NAN).is_nan());
         assert!(factorial_f64(f64::INFINITY).is_nan());
+
+        // High non-integer factorials (log-space Lanczos avoids t.powf overflow >= 141.5!)
+        for &n in &[141.5_f64, 150.5, 169.5] {
+            let f_n = factorial_f64(n);
+            let f_prev = factorial_f64(n - 1.0);
+            assert!(f_n.is_finite() && f_n > 0.0, "{}! should be finite positive, got {}", n, f_n);
+            let rel_err = ((f_n / f_prev) - n).abs() / n;
+            assert!(rel_err < 1e-11, "{}! / {}! recurrence rel_err = {}", n, n - 1.0, rel_err);
+        }
+
+        // Negative non-integer factorials down to -169.5! stay finite and satisfy reflection
+        for &n in &[-141.5_f64, -150.5, -169.5] {
+            let f_n = factorial_f64(n);
+            let pos = factorial_f64(-n - 1.0); // Gamma(1 - (n + 1)) = Gamma(-n) = (-n - 1)!
+            assert!(f_n.is_finite() && f_n != 0.0, "{}! should be finite non-zero, got {}", n, f_n);
+            let expected_prod = PI / (PI * (n + 1.0)).sin();
+            let rel_err = ((f_n * pos) - expected_prod).abs() / expected_prod.abs();
+            assert!(rel_err < 1e-11, "reflection rel_err for {}! = {}", n, rel_err);
+        }
     }
 
     #[test]
@@ -1068,5 +1096,46 @@ mod tests {
         assert!(CompiledExpr::compile("sin(1, 2)").is_err());
         assert!(CompiledExpr::compile("min(1)").is_err());
         assert!(CompiledExpr::compile("atan2(1)").is_err());
+    }
+
+    #[test]
+    fn test_compile_rejects_vm_stack_overflow_and_emit_depth() {
+        // 63 right-nested additions require 64 stack slots == STACK_CAP -> succeeds
+        let mut ok_rhs = "1".to_string();
+        for _ in 0..63 {
+            ok_rhs = format!("1+({})", ok_rhs);
+        }
+        let compiled_ok = CompiledExpr::compile(&ok_rhs).expect("64 stack slots should compile");
+        assert!((compiled_ok.eval_f64(&[]) - 64.0).abs() < 1e-12);
+
+        // 64 right-nested additions require 65 stack slots > STACK_CAP -> compile Err
+        let mut overflow_rhs = "1".to_string();
+        for _ in 0..64 {
+            overflow_rhs = format!("1+({})", overflow_rhs);
+        }
+        let err = CompiledExpr::compile(&overflow_rhs).unwrap_err();
+        assert!(
+            err.contains("stack"),
+            "expected VM stack capacity error, got: {}",
+            err
+        );
+
+        // Long left-associative chain parsed iteratively is still bounded by emit depth
+        let long_sum = std::iter::repeat_n("1", 200).collect::<Vec<_>>().join("+");
+        let err_sum = CompiledExpr::compile(&long_sum).unwrap_err();
+        assert!(
+            err_sum.contains("depth"),
+            "expected emit depth error, got: {}",
+            err_sum
+        );
+
+        // Long postfix factorial chain is also bounded by emit depth
+        let long_fact = format!("1{}", "!".repeat(200));
+        let err_fact = CompiledExpr::compile(&long_fact).unwrap_err();
+        assert!(
+            err_fact.contains("depth"),
+            "expected emit depth error, got: {}",
+            err_fact
+        );
     }
 }
