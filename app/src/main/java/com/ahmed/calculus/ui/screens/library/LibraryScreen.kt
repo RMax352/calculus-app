@@ -125,7 +125,7 @@ fun LibraryScreen(
                 IconButton(onClick = onOpenDrawer) {
                     Icon(
                         imageVector = Icons.Rounded.Menu,
-                        contentDescription = strings.libraryTitle
+                        contentDescription = strings.openNavigationDrawer
                     )
                 }
                 Text(

@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -121,25 +122,31 @@ class BaselineProfileGenerator {
         device: UiDevice,
         vararg labels: String
     ) {
-        val drawerButton = listOf(
+        val drawerDescriptions = listOf(
             "Abrir menu de navegação",
-            "Open navigation menu",
-            "Calculadora", "Calculator",
-            "Gráficos", "Graphing",
-            "Ferramentas", "Tools",
-            "Biblioteca e Histórico", "Library & History",
-            "Configurações", "Settings"
-        ).firstNotNullOfOrNull { desc ->
+            "Open navigation menu"
+        )
+        val drawerButton = drawerDescriptions.firstNotNullOfOrNull { desc ->
             device.findObject(By.desc(desc))
+        } ?: drawerDescriptions.firstNotNullOfOrNull { desc ->
+            device.wait(Until.findObject(By.desc(desc)), 2_000)
         }
 
-        drawerButton?.click()
+        assertNotNull(
+            "Navigation drawer button not found (expected one of: $drawerDescriptions)",
+            drawerButton
+        )
+        drawerButton!!.click()
         device.waitForIdle()
 
         val destination = labels.firstNotNullOfOrNull { label ->
             device.wait(Until.findObject(By.text(label)), 2_000)
         }
-        destination?.click()
+        assertNotNull(
+            "Navigation drawer destination not found (expected one of: ${labels.joinToString()})",
+            destination
+        )
+        destination!!.click()
         device.waitForIdle()
     }
 }
