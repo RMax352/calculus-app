@@ -98,6 +98,8 @@ pub struct Trace2dInput {
     #[serde(default)]
     pub params: HashMap<String, f64>,
     pub x: f64,
+    #[serde(default)]
+    pub y: Option<f64>,
     pub x_min: f64,
     pub x_max: f64,
     #[serde(default)]
@@ -871,8 +873,190 @@ pub fn trace_2d(input: Trace2dInput) -> Result<Trace2dOutput, String> {
                 snapped,
             })
         }
+        "implicit" => trace_implicit(&input),
         other => Err(format!("Unsupported trace mode '{}'", other)),
     }
+}
+
+#[inline]
+fn eval_xy(
+    expr: &CompiledExpr,
+    env: &mut [f64],
+    x_slot: Option<usize>,
+    y_slot: Option<usize>,
+    x: f64,
+    y: f64,
+) -> f64 {
+    if let Some(xs) = x_slot {
+        env[xs] = x;
+    }
+    if let Some(ys) = y_slot {
+        env[ys] = y;
+    }
+    expr.eval_f64(env)
+}
+
+fn implicit_grad(
+    expr: &CompiledExpr,
+    env: &mut [f64],
+    x_slot: Option<usize>,
+    y_slot: Option<usize>,
+    x: f64,
+    y: f64,
+    h: f64,
+) -> (f64, f64) {
+    let fx = (eval_xy(expr, env, x_slot, y_slot, x + h, y)
+        - eval_xy(expr, env, x_slot, y_slot, x - h, y))
+        / (2.0 * h);
+    let fy = (eval_xy(expr, env, x_slot, y_slot, x, y + h)
+        - eval_xy(expr, env, x_slot, y_slot, x, y - h))
+        / (2.0 * h);
+    (fx, fy)
+}
+
+fn trace_implicit(input: &Trace2dInput) -> Result<Trace2dOutput, String> {
+    let expr = CompiledExpr::compile_cached(&input.expr)?;
+    let mut env = expr.prepare_env(&input.params);
+    let x_slot = expr.slot("x");
+    let y_slot = expr.slot("y");
+
+    let raw_x = input.x;
+    let raw_y = input.y.unwrap_or(0.0);
+    if !raw_x.is_finite() || !raw_y.is_finite() {
+        return Err("Invalid implicit trace seed".to_string());
+    }
+
+    // For multi-valued implicit curves, only snap in 2D Euclidean distance to avoid jumping branches.
+    let mut snapped: Option<CriticalPoint> = None;
+    if input.snap_radius > 0.0 && !input.snap_points.is_empty() {
+        let mut best_d = input.snap_radius;
+        for pt in &input.snap_points {
+            let d = (pt.x - raw_x).hypot(pt.y - raw_y);
+            if d <= best_d {
+                best_d = d;
+                snapped = Some(pt.clone());
+            }
+        }
+    }
+
+    let seed_x = snapped.as_ref().map(|p| p.x).unwrap_or(raw_x);
+    let seed_y = snapped.as_ref().map(|p| p.y).unwrap_or(raw_y);
+
+    let span = (input.x_max - input.x_min).abs().max(1e-3);
+    let h = (span * 1e-6).clamp(1e-7, 1e-4);
+    let max_step = (span * 0.1).max(0.25);
+    let max_drift = (span * 0.2).max(0.5);
+
+    let mut x = seed_x;
+    let mut y = seed_y;
+    let f_seed = eval_xy(&expr, &mut env, x_slot, y_slot, x, y);
+    if !f_seed.is_finite() {
+        return Ok(Trace2dOutput {
+            ok: true,
+            x: seed_x,
+            y: seed_y,
+            dy: None,
+            snapped,
+        });
+    }
+
+    let mut f_cur = f_seed;
+    let mut singular = false;
+
+    const MAX_ITERS: usize = 16;
+    const DAMPING: [f64; 5] = [1.0, 0.5, 0.25, 0.125, 0.0625];
+
+    for _ in 0..MAX_ITERS {
+        if f_cur.abs() <= 1e-12 {
+            break;
+        }
+        let (fx, fy) = implicit_grad(&expr, &mut env, x_slot, y_slot, x, y, h);
+        let grad_sq = fx * fx + fy * fy;
+        if !fx.is_finite() || !fy.is_finite() || grad_sq < 1e-18 {
+            singular = true;
+            break;
+        }
+
+        let mut step_x = -f_cur * fx / grad_sq;
+        let mut step_y = -f_cur * fy / grad_sq;
+        let step_len = step_x.hypot(step_y);
+        if !step_len.is_finite() {
+            singular = true;
+            break;
+        }
+        if step_len > max_step {
+            let scale = max_step / step_len;
+            step_x *= scale;
+            step_y *= scale;
+        }
+
+        let mut accepted = false;
+        for &alpha in &DAMPING {
+            let nx = x + alpha * step_x;
+            let ny = y + alpha * step_y;
+            if !nx.is_finite() || !ny.is_finite() {
+                continue;
+            }
+            if (nx - seed_x).hypot(ny - seed_y) > max_drift {
+                continue;
+            }
+            let nf = eval_xy(&expr, &mut env, x_slot, y_slot, nx, ny);
+            if nf.is_finite() && nf.abs() < f_cur.abs() {
+                x = nx;
+                y = ny;
+                f_cur = nf;
+                accepted = true;
+                break;
+            }
+        }
+        if !accepted {
+            break;
+        }
+    }
+
+    let drift = (x - seed_x).hypot(y - seed_y);
+    let converged = !singular
+        && x.is_finite()
+        && y.is_finite()
+        && f_cur.is_finite()
+        && drift <= max_drift
+        && (f_cur.abs() <= 1e-6 || (f_cur.abs() < f_seed.abs() && f_cur.abs() <= 1e-4));
+
+    if !converged {
+        return Ok(Trace2dOutput {
+            ok: true,
+            x: seed_x,
+            y: seed_y,
+            dy: None,
+            snapped,
+        });
+    }
+
+    let (fx, fy) = implicit_grad(&expr, &mut env, x_slot, y_slot, x, y, h);
+    let grad_norm = fx.hypot(fy);
+    let dy = if fx.is_finite()
+        && fy.is_finite()
+        && grad_norm > 1e-9
+        && fy.abs() > 1e-9
+        && fy.abs() > grad_norm * 1e-7
+    {
+        let slope = -fx / fy;
+        if slope.is_finite() && slope.abs() <= 1e8 {
+            Some(if slope.abs() < 1e-12 { 0.0 } else { slope })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    Ok(Trace2dOutput {
+        ok: true,
+        x,
+        y,
+        dy,
+        snapped,
+    })
 }
 
 fn format_table_value(v: f64) -> String {
@@ -1144,6 +1328,7 @@ mod tests {
             expr_y: String::new(),
             params: HashMap::new(),
             x: 1.98,
+            y: None,
             x_min: -5.0,
             x_max: 5.0,
             snap_points: vec![CriticalPoint { kind: "root".into(), x: 2.0, y: 4.0 }],
@@ -1161,6 +1346,7 @@ mod tests {
             expr_y: "t^2".to_string(),
             params: HashMap::new(),
             x: 3.0,
+            y: None,
             x_min: 0.0,
             x_max: 5.0,
             snap_points: vec![],
@@ -1171,17 +1357,148 @@ mod tests {
         assert!((param.y - 9.0).abs() < 1e-12);
         assert!((param.dy.unwrap() - 6.0).abs() < 1e-4);
 
-        let err = trace_2d(Trace2dInput {
-            expr: "x".to_string(),
+        let implicit = trace_2d(Trace2dInput {
+            expr: "(x^2 + y^2) - (9)".to_string(),
             mode: "implicit".to_string(),
             expr_y: String::new(),
             params: HashMap::new(),
+            x: 1.82,
+            y: Some(2.43),
+            x_min: -8.0,
+            x_max: 8.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        })
+        .unwrap();
+        assert!(implicit.ok);
+        let residual = (implicit.x * implicit.x + implicit.y * implicit.y - 9.0).abs();
+        assert!(residual < 1e-6, "expected residual < 1e-6, got {residual}");
+        let dy = implicit.dy.expect("expected finite slope on circle");
+        assert!((dy - (-0.75)).abs() < 0.05, "expected dy near -0.75, got {dy}");
+
+        let err = trace_2d(Trace2dInput {
+            expr: "x".to_string(),
+            mode: "unknown_mode".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
             x: 0.0,
+            y: None,
             x_min: -1.0,
             x_max: 1.0,
             snap_points: vec![],
             snap_radius: 0.0,
         });
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn test_trace2d_implicit_edge_cases_and_backwards_compat() {
+        // Exact point (1.8, 2.4) on circle x^2 + y^2 = 9 -> dy = -x/y = -0.75
+        let exact_circle = trace_2d(Trace2dInput {
+            expr: "(x^2 + y^2) - (9)".to_string(),
+            mode: "implicit".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
+            x: 1.8,
+            y: Some(2.4),
+            x_min: -8.0,
+            x_max: 8.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        })
+        .unwrap();
+        assert!((exact_circle.x * exact_circle.x + exact_circle.y * exact_circle.y - 9.0).abs() < 1e-9);
+        assert!((exact_circle.dy.unwrap() - (-0.75)).abs() < 1e-6);
+
+        // Vertical tangent at (3, 0) on x^2 + y^2 = 9 -> finite coords and dy = None
+        let vertical = trace_2d(Trace2dInput {
+            expr: "(x^2 + y^2) - (9)".to_string(),
+            mode: "implicit".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
+            x: 3.04,
+            y: Some(0.0),
+            x_min: -8.0,
+            x_max: 8.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        })
+        .unwrap();
+        assert!(vertical.x.is_finite() && vertical.y.is_finite());
+        assert!((vertical.x - 3.0).abs() < 1e-6);
+        assert!(vertical.y.abs() < 1e-6);
+        assert!(vertical.dy.is_none());
+
+        // Singular point at origin (0, 0) on lemniscate (x^2+y^2)^2 - 8*(x^2-y^2)
+        let singular = trace_2d(Trace2dInput {
+            expr: "((x^2+y^2)^2)-(8*(x^2-y^2))".to_string(),
+            mode: "implicit".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
+            x: 0.0,
+            y: Some(0.0),
+            x_min: -8.0,
+            x_max: 8.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        })
+        .unwrap();
+        assert!(singular.x.is_finite() && singular.y.is_finite());
+        assert!(singular.dy.is_none());
+
+        // Upper vs lower branch on lemniscate stays on touched branch
+        let upper = trace_2d(Trace2dInput {
+            expr: "((x^2+y^2)^2)-(8*(x^2-y^2))".to_string(),
+            mode: "implicit".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
+            x: 2.0,
+            y: Some(0.95),
+            x_min: -8.0,
+            x_max: 8.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        })
+        .unwrap();
+        let lower = trace_2d(Trace2dInput {
+            expr: "((x^2+y^2)^2)-(8*(x^2-y^2))".to_string(),
+            mode: "implicit".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
+            x: 2.0,
+            y: Some(-0.95),
+            x_min: -8.0,
+            x_max: 8.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        })
+        .unwrap();
+        assert!(upper.y > 0.5);
+        assert!(lower.y < -0.5);
+        assert!(upper.dy.is_some());
+        assert!(lower.dy.is_some());
+
+        // No real zero set -> falls back to seed point and dy = None
+        let no_root = trace_2d(Trace2dInput {
+            expr: "x^2 + y^2 + 1".to_string(),
+            mode: "implicit".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
+            x: 1.5,
+            y: Some(-2.0),
+            x_min: -8.0,
+            x_max: 8.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        })
+        .unwrap();
+        assert_eq!(no_root.x, 1.5);
+        assert_eq!(no_root.y, -2.0);
+        assert!(no_root.dy.is_none());
+
+        // JSON payload without "y" deserializes with y: None for backwards compatibility
+        let json = r#"{"expr":"x^2","mode":"cart","x":2.0,"xMin":-5.0,"xMax":5.0}"#;
+        let parsed: Trace2dInput = serde_json::from_str(json).unwrap();
+        assert!(parsed.y.is_none());
     }
 }

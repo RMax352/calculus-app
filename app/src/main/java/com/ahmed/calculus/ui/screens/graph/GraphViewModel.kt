@@ -69,6 +69,7 @@ class GraphViewModel(
     private val evalRequests = Channel<Boolean>(Channel.CONFLATED)
     private var settleJob: Job? = null
     private var traceJob: Job? = null
+    private var inspectJob: Job? = null
     private var tableJob: Job? = null
     private var lastAnimNanos: Long = 0L
     private val paramDirection = mutableMapOf<String, Double>()
@@ -232,6 +233,8 @@ class GraphViewModel(
             else -> GraphViewport.Default
         }
         val (defStart, defEnd, defStep) = defaultTableRangeFor(newMode, nextCurves, nextSelectedId)
+        traceJob?.cancel()
+        inspectJob?.cancel()
         _uiState.update {
             it.copy(
                 mode = newMode,
@@ -1056,6 +1059,7 @@ class GraphViewModel(
         canvasHeightPx: Float,
         hitRadiusPx: Float
     ) {
+        inspectJob?.cancel()
         val state = _uiState.value
         if (state.traceMode ||
             state.mode !in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)
@@ -1065,7 +1069,7 @@ class GraphViewModel(
             }
             return
         }
-        val hit = GraphHitTest.findNearestPoint2d(
+        val criticalHit = GraphHitTest.findNearestPoint2d(
             tapX = screenX,
             tapY = screenY,
             canvasWidthPx = canvasWidthPx,
@@ -1075,16 +1079,73 @@ class GraphViewModel(
             eval2dResult = state.eval2dResult,
             hitRadiusPx = hitRadiusPx
         )
-        _uiState.update { it.copy(inspectedPoint = hit) }
+        if (criticalHit != null) {
+            _uiState.update { it.copy(inspectedPoint = criticalHit) }
+            return
+        }
+
+        val implicitIds = visibleImplicitCurveIds(state)
+        val contourHit = if (implicitIds.isNotEmpty()) {
+            GraphHitTest.findNearestCurvePoint2d(
+                tapX = screenX,
+                tapY = screenY,
+                canvasWidthPx = canvasWidthPx,
+                canvasHeightPx = canvasHeightPx,
+                viewport = state.viewport,
+                curves = state.curves,
+                eval2dResult = state.eval2dResult,
+                hitRadiusPx = hitRadiusPx,
+                allowedCurveIds = implicitIds
+            )
+        } else {
+            null
+        }
+        _uiState.update { it.copy(inspectedPoint = contourHit) }
+
+        if (contourHit != null) {
+            val curveId = contourHit.curveIds.firstOrNull()
+            val targetCurve = state.curves.firstOrNull { it.id == curveId && it.visible } ?: return
+            val spec = GraphExprHelper.toCurveSpec(targetCurve, state.mode) ?: return
+            if (spec.mode != "implicit") return
+            inspectJob = viewModelScope.launch {
+                val res = withContext(evalDispatcher) {
+                    evaluator.trace2d(
+                        Trace2dRequest(
+                            expr = spec.expr,
+                            mode = spec.mode,
+                            exprY = spec.exprY,
+                            params = state.params,
+                            x = contourHit.x,
+                            y = contourHit.y,
+                            xMin = state.viewport.xMin,
+                            xMax = state.viewport.xMax,
+                            snapPoints = emptyList(),
+                            snapRadius = 0.0
+                        )
+                    )
+                }
+                if (res.ok && res.x.isFinite() && res.y.isFinite()) {
+                    _uiState.update { cur ->
+                        if (!cur.traceMode && cur.inspectedPoint == contourHit) {
+                            cur.copy(inspectedPoint = contourHit.copy(x = res.x, y = res.y))
+                        } else {
+                            cur
+                        }
+                    }
+                }
+            }
+        }
     }
 
     fun clearInspectedPoint() {
+        inspectJob?.cancel()
         if (_uiState.value.inspectedPoint != null) {
             _uiState.update { it.copy(inspectedPoint = null) }
         }
     }
 
     fun toggleTraceMode() {
+        inspectJob?.cancel()
         _uiState.update { state ->
             val next = !state.traceMode
             state.copy(
@@ -1103,9 +1164,9 @@ class GraphViewModel(
         hitRadiusPx: Float
     ) {
         val state = _uiState.value
-        if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) return
+        if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) return
 
-        val hit2d = GraphHitTest.findNearestPoint2d(
+        val criticalHit = GraphHitTest.findNearestPoint2d(
             tapX = screenX,
             tapY = screenY,
             canvasWidthPx = canvasWidthPx,
@@ -1115,19 +1176,114 @@ class GraphViewModel(
             eval2dResult = state.eval2dResult,
             hitRadiusPx = hitRadiusPx
         )
+        val implicitIds = visibleImplicitCurveIds(state)
+        val hit2d = criticalHit ?: if (implicitIds.isNotEmpty() &&
+            (state.mode == GraphMode.IMPLICIT ||
+                state.selectedCurveId in implicitIds ||
+                state.curves.firstOrNull { it.visible }?.id in implicitIds)
+        ) {
+            GraphHitTest.findNearestCurvePoint2d(
+                tapX = screenX,
+                tapY = screenY,
+                canvasWidthPx = canvasWidthPx,
+                canvasHeightPx = canvasHeightPx,
+                viewport = state.viewport,
+                curves = state.curves,
+                eval2dResult = state.eval2dResult,
+                hitRadiusPx = hitRadiusPx,
+                allowedCurveIds = implicitIds
+            ) ?: GraphHitTest.findNearestCurvePoint2d(
+                tapX = screenX,
+                tapY = screenY,
+                canvasWidthPx = canvasWidthPx,
+                canvasHeightPx = canvasHeightPx,
+                viewport = state.viewport,
+                curves = state.curves,
+                eval2dResult = state.eval2dResult,
+                hitRadiusPx = Float.POSITIVE_INFINITY,
+                allowedCurveIds = implicitIds
+            )
+        } else {
+            null
+        }
         val worldX = GraphHitTest.screenXToWorld(screenX, canvasWidthPx, state.viewport)
-        traceInternal(state = state, worldX = worldX, hit2d = hit2d)
+        val worldY = GraphHitTest.screenYToWorld(screenY, canvasHeightPx, state.viewport)
+        traceInternal(state = state, worldX = worldX, worldY = worldY, hit2d = hit2d)
     }
 
     fun traceAtWorldX(worldX: Double) {
         val state = _uiState.value
-        if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) return
-        traceInternal(state = state, worldX = worldX, hit2d = null)
+        if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) return
+        val fallbackY = state.traceResult?.y?.takeIf { it.isFinite() } ?: state.viewport.centerY
+        val implicitIds = visibleImplicitCurveIds(state)
+        val hit2d = if (implicitIds.isNotEmpty() &&
+            (state.mode == GraphMode.IMPLICIT ||
+                state.selectedCurveId in implicitIds ||
+                state.curves.firstOrNull { it.visible }?.id in implicitIds)
+        ) {
+            findNearestImplicitPointForWorldX(state, implicitIds, worldX, fallbackY)
+        } else {
+            null
+        }
+        traceInternal(state = state, worldX = worldX, worldY = fallbackY, hit2d = hit2d)
+    }
+
+    private fun visibleImplicitCurveIds(state: GraphUiState): Set<String> =
+        state.curves.asSequence()
+            .filter { it.visible && GraphExprHelper.toCurveSpec(it, state.mode)?.mode == "implicit" }
+            .map { it.id }
+            .toSet()
+
+    private fun findNearestImplicitPointForWorldX(
+        state: GraphUiState,
+        implicitIds: Set<String>,
+        worldX: Double,
+        referenceY: Double
+    ): InspectedGraphPoint? {
+        val eval = state.eval2dResult ?: return null
+        if (!eval.ok) return null
+        val visibleById = state.curves
+            .filter { it.visible && it.id in implicitIds }
+            .associateBy { it.id }
+        if (visibleById.isEmpty()) return null
+
+        val preferredId = state.selectedCurveId?.takeIf { it in visibleById }
+        val targetCurves = if (preferredId != null) {
+            eval.curves.filter { it.id == preferredId }
+        } else {
+            eval.curves.filter { it.id in visibleById }
+        }
+
+        var best: InspectedGraphPoint? = null
+        var bestScore = Double.POSITIVE_INFINITY
+        for (curveData in targetCurves) {
+            val entry = visibleById[curveData.id] ?: continue
+            for (seg in curveData.segments) {
+                for (pt in seg) {
+                    if (!pt.x.isFinite() || !pt.y.isFinite()) continue
+                    val dx = abs(pt.x - worldX)
+                    val dy = abs(pt.y - referenceY)
+                    val score = dx + 0.15 * dy
+                    if (score < bestScore) {
+                        bestScore = score
+                        best = InspectedGraphPoint(
+                            kind = "curve",
+                            x = pt.x,
+                            y = pt.y,
+                            colorArgb = entry.colorArgb,
+                            curveIds = listOf(curveData.id)
+                        )
+                    }
+                }
+            }
+        }
+        return best
     }
 
     private fun traceInternal(
         state: GraphUiState,
         worldX: Double,
+        worldY: Double?,
         hit2d: InspectedGraphPoint?
     ) {
         val targetCurve = GraphHitTest.resolveTraceCurve(
@@ -1136,9 +1292,11 @@ class GraphViewModel(
             selectedCurveId = state.selectedCurveId
         ) ?: return
         val spec = GraphExprHelper.toCurveSpec(targetCurve, state.mode) ?: return
-        if (spec.mode == "implicit") return
+        val isImplicit = spec.mode == "implicit"
 
-        val snapPoints = if (hit2d != null) {
+        val snapPoints = if (isImplicit) {
+            emptyList()
+        } else if (hit2d != null && hit2d.kind != "curve") {
             listOf(CriticalPoint(kind = hit2d.kind, x = hit2d.x, y = hit2d.y))
         } else {
             val evalData = state.eval2dResult
@@ -1165,7 +1323,8 @@ class GraphViewModel(
             }
             else -> hit2d?.x ?: worldX
         }
-        val snapRadius = state.viewport.width * 0.035
+        val queryY = if (isImplicit) (hit2d?.y ?: worldY) else null
+        val snapRadius = if (isImplicit) 0.0 else state.viewport.width * 0.035
 
         traceJob?.cancel()
         traceJob = viewModelScope.launch {
@@ -1177,6 +1336,7 @@ class GraphViewModel(
                         exprY = spec.exprY,
                         params = state.params,
                         x = queryX,
+                        y = queryY,
                         xMin = state.viewport.xMin,
                         xMax = state.viewport.xMax,
                         snapPoints = snapPoints,

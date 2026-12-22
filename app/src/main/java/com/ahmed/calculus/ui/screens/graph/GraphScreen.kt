@@ -346,7 +346,7 @@ fun GraphScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.End
                 ) {
-                    if (state.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) {
+                    if (state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) {
                         SmallFloatingActionButton(
                             onClick = vm::toggleTraceMode,
                             modifier = Modifier.size(48.dp),

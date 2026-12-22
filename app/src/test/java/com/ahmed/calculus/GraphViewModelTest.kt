@@ -208,4 +208,104 @@ class GraphViewModelTest {
             store.clear()
         }
     }
+
+    @Test
+    fun implicitMode_tapInspectionAndTracePassProjectedSeedAndRefine() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+
+        val implicitEvaluator = object : GraphEvaluator {
+            val traceRequests = mutableListOf<Trace2dRequest>()
+
+            override fun eval2d(request: Eval2dRequest): Eval2dResult {
+                return Eval2dResult(
+                    ok = true,
+                    curves = request.exprs.map { spec ->
+                        CurveData(
+                            id = spec.id,
+                            segments = listOf(
+                                // Upper arc segment near (1.8, 2.4) on x^2 + y^2 = 9
+                                listOf(Point2D(1.0, 2.8), Point2D(2.6, 2.0)),
+                                // Lower arc segment near (1.8, -2.4)
+                                listOf(Point2D(1.0, -2.8), Point2D(2.6, -2.0))
+                            )
+                        )
+                    }
+                )
+            }
+
+            override fun trace2d(request: Trace2dRequest): Trace2dResult {
+                traceRequests.add(request)
+                val seedY = request.y ?: 0.0
+                val refinedY = if (seedY >= 0.0) 2.4 else -2.4
+                val dy = if (refinedY != 0.0) -1.8 / refinedY else null
+                return Trace2dResult(ok = true, x = 1.8, y = refinedY, dy = dy)
+            }
+
+            override fun evalTable(request: EvalTableRequest) = EvalTableResult(ok = true)
+            override fun eval3d(request: Eval3dRequest) = Eval3dResult(ok = true)
+            override fun evalControl(request: ControlRequest) = ControlResult(ok = true)
+            override fun evalScalarWithParams(
+                expr: String,
+                params: Map<String, Double>,
+                angleMode: AngleMode,
+                notation: OutputNotation,
+                precision: Int,
+                decimalSeparator: DecimalSeparator
+            ) = ScalarEvalResult(ok = true, value = 0.0, formatted = "0")
+        }
+
+        try {
+            val vm = createViewModel(store, implicitEvaluator, dispatcher)
+            advanceUntilIdle()
+
+            vm.setMode(GraphMode.IMPLICIT)
+            advanceUntilIdle()
+
+            val vp = vm.uiState.value.viewport
+            val w = 800f
+            val h = 600f
+            val hitRadius = 48f
+
+            // Tap near upper arc midpoint (1.8, 2.4)
+            val upperTapX = GraphHitTest.worldToScreenX(1.8, w, vp)
+            val upperTapY = GraphHitTest.worldToScreenY(2.4, h, vp)
+            vm.inspectPointAtScreen(upperTapX, upperTapY, w, h, hitRadius)
+            advanceUntilIdle()
+
+            val inspected = vm.uiState.value.inspectedPoint
+            assertNotNull(inspected)
+            assertEquals(1.8, inspected!!.x, 1e-6)
+            assertEquals(2.4, inspected.y, 1e-6)
+            assertEquals("implicit", implicitEvaluator.traceRequests.last().mode)
+            assertNotNull(implicitEvaluator.traceRequests.last().y)
+            assertTrue(implicitEvaluator.traceRequests.last().y!! > 0.0)
+
+            // Tap empty space near origin (0, 0) -> dismisses callout
+            val emptyX = GraphHitTest.worldToScreenX(0.0, w, vp)
+            val emptyY = GraphHitTest.worldToScreenY(0.0, h, vp)
+            vm.inspectPointAtScreen(emptyX, emptyY, w, h, hitRadius)
+            advanceUntilIdle()
+            assertEquals(null, vm.uiState.value.inspectedPoint)
+
+            // Enable Trace Mode and trace lower branch near (1.8, -2.4)
+            vm.toggleTraceMode()
+            val lowerX = GraphHitTest.worldToScreenX(1.8, w, vp)
+            val lowerY = GraphHitTest.worldToScreenY(-2.4, h, vp)
+            vm.traceAtScreen(lowerX, lowerY, w, h, hitRadius)
+            advanceUntilIdle()
+
+            val traceReq = implicitEvaluator.traceRequests.last()
+            assertEquals("implicit", traceReq.mode)
+            assertTrue(traceReq.y!! < 0.0)
+            val traceRes = vm.uiState.value.traceResult
+            assertNotNull(traceRes)
+            assertEquals(1.8, traceRes!!.x, 1e-6)
+            assertEquals(-2.4, traceRes.y, 1e-6)
+            assertEquals(0.75, traceRes.dy!!, 1e-6)
+        } finally {
+            store.clear()
+        }
+    }
 }

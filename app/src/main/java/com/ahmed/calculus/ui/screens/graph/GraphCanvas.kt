@@ -217,7 +217,7 @@ fun GraphCanvas(
                     var totalPanDistance = 0f
 
                     if (currentState.traceMode &&
-                        currentState.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)
+                        currentState.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)
                     ) {
                         val w = canvasSizeHolder.size.width.coerceAtLeast(1).toFloat()
                         val h = canvasSizeHolder.size.height.coerceAtLeast(1).toFloat()
@@ -289,7 +289,7 @@ fun GraphCanvas(
                             lastPosition = change.position
 
                             if (currentState.traceMode &&
-                                currentState.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)
+                                currentState.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)
                             ) {
                                 currentOnTraceScreen(change.position.x, change.position.y, w, h, hitRadiusPx)
                                 if (change.positionChanged()) change.consume()
@@ -465,7 +465,7 @@ fun GraphCanvas(
         // Trace coordinate readout badge
         val trace = state.traceResult
         if (state.traceMode && trace != null && trace.ok &&
-            state.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)
+            state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)
         ) {
             val snapTag = GraphHitTest.formatKindLabel(trace.snapped?.kind, isPortuguese)
             Surface(
