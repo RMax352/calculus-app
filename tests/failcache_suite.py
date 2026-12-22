@@ -47,7 +47,18 @@ ck('no-empty-result-box', not empty, str(empty)[:200])
 r = run('integral sqrt(tan(x^2)) dx')
 ck('nonelem-label-explicit', r['result'].startswith('\u2204'), r['result'])
 
+# 5) تخزين المتغيرات والمعادلات أحادية الحرف الناجحة ما تدخلش _FAILCACHE أبداً
+api._FAILCACHE.clear(); api._CACHE.clear()
+api.E.SESSION['vars'] = {}
+r_a1 = run('a = 5')
+r_a2 = run('a = a + 1')
+r_eq = run('v = 3*t + 1')
+ck('assign-self-ref-once', r_a1.get('ok') is True and r_a2.get('ok') is True and r_a2.get('result') == 'a = 6', str(r_a2.get('result')))
+ck('assign-not-in-cache', all(k[1] not in ('a = 5', 'a = a + 1') for k in api._CACHE), str(list(api._CACHE.keys()))[:80])
+ck('single-letter-eq-in-cache', r_eq.get('ok') is True and any(k[1] == 'v = 3*t + 1' for k in api._CACHE), str(list(api._CACHE.keys()))[:80])
+ck('assign-and-eq-not-in-failcache', len(api._FAILCACHE) == 0, str(list(api._FAILCACHE.keys()))[:80])
+
 print('---')
 if FAIL:
     print('failcache_suite FAILED: %d' % len(FAIL)); sys.exit(1)
-print("failcache_suite ALL GREEN 8 checks")
+print("failcache_suite ALL GREEN 12 checks")

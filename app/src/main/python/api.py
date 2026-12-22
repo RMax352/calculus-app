@@ -854,8 +854,8 @@ def smart(text, opts=None):
         return dict(route='ode_ivp', args=(st,))
     if re.search(r"y'|y''|y\s*\(x\)'", st) and '=' in st:
         return dict(route='ode', args=(st, ''))
-    _a = _assign(st)
-    if _a is not None: return dict(route='assign', args=(st,), res=_a)
+    _a = _assign(st, commit=False)
+    if _a is not None: return dict(route='assign', args=(st,))
     st = _vsub(st)
     if re.search(r'(?i)^(c|p|ncr|npr)\(\d+\s*,\s*\d+\)$|^\d+!$', st.replace(' ', '')):
         return dict(route='comb', args=(st,))
@@ -889,7 +889,7 @@ def _vsub(st):
         return ''.join(('(' + str(vs[c]) + ')') if c in vs else c for c in w)
     return re.sub(r'(?<![A-Za-z_\\])[A-Za-z]+(?![A-Za-z_(])', rep, st)
 
-def _assign(st):
+def _assign(st, commit=True):
     m = _VNAME.match(st)
     if not m or re.search(r'[<>≤≥]|==', st) or ';' in st: return None
     name, rhs = m.group(1), m.group(2)
@@ -900,7 +900,8 @@ def _assign(st):
         return None
     if v.free_symbols or v.has(sp.zoo, sp.nan, sp.oo, -sp.oo): return None
     v = sp.nsimplify(v) if v.is_Float else sp.simplify(v)
-    E.SESSION.setdefault('vars', {})[name] = v
+    if commit:
+        E.SESSION.setdefault('vars', {})[name] = v
     return dict(ok=True, title="تخزين متغيّر", steps=[], result=f"{name} = {S(v)}", check="")
 
 
@@ -1405,12 +1406,10 @@ def _cache_lookup(key, kind, live=False):
 
 def run(kind, a="", b="", c="", d="", include_curves=True):
     if kind != 'smart' and kind not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
-    is_assign = (kind == 'smart' and bool(_VNAME.match(a or '')))
     key = _cache_key(kind, a, b, c, d, include_curves)
-    if not is_assign:
-        cached = _cache_lookup(key, kind, getattr(_TL, 'live', False))
-        if cached is not None:
-            return cached
+    cached = _cache_lookup(key, kind, getattr(_TL, 'live', False))
+    if cached is not None:
+        return cached
     try:
         out = _run(kind, a, b, c, d, include_curves=include_curves)
     except InputError as e:
@@ -1439,13 +1438,13 @@ def run(kind, a="", b="", c="", d="", include_curves=True):
         out['result'] = 'مفيش ناتج للعملية دي. جرّب تكتب المسألة بشكل تاني.' if not out.get('ok') else 'النتيجة في الخطوات'
         out['latex'] = ''
     s = json.dumps(out, ensure_ascii=False, default=str)
-    if out.get('ok') and kind not in ('practice',) and not is_assign and out.get('title') != "تخزين متغيّر":
+    if out.get('ok') and kind not in ('practice',) and out.get('kind') != 'assign' and out.get('title') != "تخزين متغيّر":
         ans_res = out['result'] if (kind == 'smart' and out.get('result') and not out.get('curves')) else None
         with _LOCK:
             while len(_CACHE) > 200: _CACHE.pop(next(iter(_CACHE)))
             _CACHE[key] = (s, ans_res)
             _FAILCACHE.pop(key, None)
-    elif kind == 'smart':
+    elif kind == 'smart' and not out.get('ok'):
         with _LOCK:
             while len(_FAILCACHE) > 100: _FAILCACHE.pop(next(iter(_FAILCACHE)))
             _FAILCACHE[key] = (s, time.time())
