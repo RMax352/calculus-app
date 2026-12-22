@@ -57,12 +57,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.ahmed.calculus.core.format.NumberFormatter
 import com.ahmed.calculus.core.history.HistoryItem
 import com.ahmed.calculus.core.i18n.AppStrings
@@ -298,15 +300,33 @@ fun CalculatorScreen(
                             .horizontalScroll(exprScrollState),
                         contentAlignment = Alignment.CenterEnd
                     ) {
-                        LatexView(
-                            tex = uiState.exprLatex,
-                            textSizeSp = 28f,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            displayMode = true,
-                            spokenDescription = uiState.exprSpoken.ifBlank { null },
-                            keepPreviousWhileLoading = true,
-                            cacheable = false
-                        )
+                        if (uiState.isEmpty) {
+                            val cursorHeight = with(LocalDensity.current) {
+                                (28f * settings.fontScale).sp.toDp()
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .width(2.5.dp)
+                                    .height(cursorHeight)
+                                    .clip(RoundedCornerShape(percent = 50))
+                                    .background(tokens.evaluateActionContainer)
+                                    .semantics {
+                                        if (uiState.exprSpoken.isNotBlank()) {
+                                            contentDescription = uiState.exprSpoken
+                                        }
+                                    }
+                            )
+                        } else {
+                            LatexView(
+                                tex = uiState.exprLatex,
+                                textSizeSp = 28f,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                displayMode = true,
+                                spokenDescription = uiState.exprSpoken.ifBlank { null },
+                                keepPreviousWhileLoading = true,
+                                cacheable = false
+                            )
+                        }
                     }
 
                     // Live Rust scalar OR SymPy symbolic output
