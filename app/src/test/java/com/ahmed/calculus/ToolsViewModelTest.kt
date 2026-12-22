@@ -1,6 +1,9 @@
 package com.ahmed.calculus.ui.screens.tools
 
 import android.content.Context
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyPythonGateway
@@ -32,7 +35,8 @@ class ToolsViewModelTest {
         scope: TestScope,
         dispatcher: kotlinx.coroutines.CoroutineDispatcher,
         responseJson: String,
-        startImmediately: Boolean
+        startImmediately: Boolean,
+        onCancelAll: () -> Unit = {}
     ): SympyBridge {
         val translator = requireNotNull(Translator.fromAssetFileOrNull())
         val gateway = object : SympyPythonGateway {
@@ -46,7 +50,7 @@ class ToolsViewModelTest {
                 timeoutSeconds: Int
             ): String = responseJson
             override fun runSettings(payloadJson: String) = Unit
-            override fun cancelAll() = Unit
+            override fun cancelAll() = onCancelAll()
             override fun isStarted(): Boolean = true
         }
         return SympyBridge(
@@ -256,5 +260,109 @@ class ToolsViewModelTest {
         } finally {
             store.clear()
         }
+    }
+
+    private fun createStoredToolsViewModel(): Pair<ViewModelStore, ToolsViewModel> {
+        val store = ViewModelStore()
+        val factory = object : ViewModelProvider.Factory {
+            @Suppress("UNCHECKED_CAST")
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = ToolsViewModel() as T
+        }
+        val vm = ViewModelProvider(store, factory)[ToolsViewModel::class.java]
+        return store to vm
+    }
+
+    @Test
+    fun onCleared_cancelsActiveSolvesAndSkipsIdleBridge() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        // 1. Active executePayload solve is cancelled on ViewModel clear
+        var executeCancelCount = 0
+        val (store1, vm1) = createStoredToolsViewModel()
+        vm1.selectTool(ToolId.FUNC_ANALYZE)
+        val activeExecuteBridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"title":"Analyze","result":"x^2"}""",
+            startImmediately = false,
+            onCancelAll = { executeCancelCount++ }
+        )
+        vm1.computeCurrentTool(activeExecuteBridge, "en")
+        testScheduler.runCurrent()
+        assertTrue(vm1.uiState.value.isLoading)
+
+        store1.clear()
+        advanceUntilIdle()
+        assertEquals(1, executeCancelCount)
+
+        // 2. Active generatePracticeProblem solve is cancelled on ViewModel clear
+        var genCancelCount = 0
+        val (store2, vm2) = createStoredToolsViewModel()
+        vm2.selectTool(ToolId.PRACTICE)
+        val activeGenBridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"problem":"d/dx x^2","expr":"x^2","topic":"diff","practice":true}""",
+            startImmediately = false,
+            onCancelAll = { genCancelCount++ }
+        )
+        vm2.generatePracticeProblem(activeGenBridge, "en")
+        testScheduler.runCurrent()
+        assertTrue(vm2.uiState.value.isLoading)
+
+        store2.clear()
+        advanceUntilIdle()
+        assertEquals(1, genCancelCount)
+
+        // 3. Active checkPracticeAnswer solve is cancelled on ViewModel clear
+        var checkCancelCount = 0
+        val (store3, vm3) = createStoredToolsViewModel()
+        vm3.selectTool(ToolId.PRACTICE)
+        val readyGenBridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"problem":"d/dx x^2","expr":"x^2","topic":"diff","practice":true}""",
+            startImmediately = true
+        )
+        vm3.generatePracticeProblem(readyGenBridge, "en")
+        advanceUntilIdle()
+        vm3.openFieldEditor(ActiveEditorField.PracticeAnswer, "2*")
+        vm3.onInsertToken(com.ahmed.calculus.core.expr.MathKeyToken.Variable("x"))
+
+        val activeCheckBridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"correct":true,"result":"OK"}""",
+            startImmediately = false,
+            onCancelAll = { checkCancelCount++ }
+        )
+        vm3.checkPracticeAnswer(activeCheckBridge, "en")
+        testScheduler.runCurrent()
+        assertTrue(vm3.uiState.value.isLoading)
+
+        store3.clear()
+        advanceUntilIdle()
+        assertEquals(1, checkCancelCount)
+
+        // 4. Completed solve clears activeSympyBridge so later onCleared() does NOT call cancelAll()
+        var idleCancelCount = 0
+        val (store4, vm4) = createStoredToolsViewModel()
+        vm4.selectTool(ToolId.FUNC_ANALYZE)
+        val idleBridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"title":"Analyze","result":"done"}""",
+            startImmediately = true,
+            onCancelAll = { idleCancelCount++ }
+        )
+        vm4.computeCurrentTool(idleBridge, "en")
+        advanceUntilIdle()
+        assertFalse(vm4.uiState.value.isLoading)
+        assertEquals("done", vm4.uiState.value.result?.result)
+
+        store4.clear()
+        advanceUntilIdle()
+        assertEquals(0, idleCancelCount)
     }
 }

@@ -292,4 +292,70 @@ class CalculatorViewModelAnsTest {
             scope.cancel()
         }
     }
+
+    @Test
+    fun fetchOverviewSections_usesScopeOverrideWithoutMain_andCancelsOnAngleChange() = runBlocking {
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val ovStarted = java.util.concurrent.CountDownLatch(1)
+            val releaseOv = java.util.concurrent.CountDownLatch(1)
+            var blockOverview = false
+
+            val executor = FakeSympyExecutor { kind, _ ->
+                when (kind) {
+                    "ovsec" -> {
+                        if (blockOverview) {
+                            ovStarted.countDown()
+                            releaseOv.await(2, java.util.concurrent.TimeUnit.SECONDS)
+                        }
+                        """{"ok":true,"sections":[{"title":"Domain","body":"All real numbers"}]}"""
+                    }
+                    else -> """{"ok":true,"result":"sin(x)","latex":"\\sin(x)","pending_ov":true,"ov_arg":"sin(x)","ov_n":1}"""
+                }
+            }
+            val bridge = SympyBridge(
+                translatorDeferred = CompletableDeferred(Translator("{}")),
+                executorOverride = executor,
+                initialReady = true
+            )
+            val settingsRepo = SettingsRepository(InMemoryPreferencesDataStore())
+            val historyRepo = HistoryRepository(InMemoryPreferencesDataStore())
+
+            val vm = CalculatorViewModel(
+                sympyBridge = bridge,
+                settingsRepository = settingsRepo,
+                historyRepository = historyRepo,
+                scalarEvaluator = { _, _, _, _, _, _ -> ScalarEvalResult(ok = false) },
+                scopeOverride = scope,
+                evalDispatcher = Dispatchers.Unconfined
+            )
+
+            // 1. Overview fetch runs on scopeOverride (without Dispatchers.Main) and populates sections
+            vm.setExpression("sin(x)", autoSubmit = true)
+            awaitIdle {
+                val res = vm.uiState.value.sympyResult
+                res != null && !res.pendingOv && res.sections.isNotEmpty()
+            }
+
+            val res = vm.uiState.value.sympyResult
+            assertNotNull(res)
+            assertFalse(res!!.pendingOv)
+            assertEquals(1, res.sections.size)
+            assertEquals("Domain", res.sections.first().title)
+
+            // 2. Angle change while overviewJob is in flight invokes cancelAll() and clears sympyResult
+            blockOverview = true
+            vm.setExpression("sin(x)", autoSubmit = true)
+            assertTrue(ovStarted.await(2, java.util.concurrent.TimeUnit.SECONDS))
+
+            vm.onSettingsUpdated(AppSettings(angleMode = AngleMode.DEG))
+            releaseOv.countDown()
+            awaitIdle { executor.calls.contains("cancel_all") && vm.uiState.value.sympyResult == null }
+
+            assertTrue("Expected cancel_all on angle change during overview fetch, calls=${executor.calls}", executor.calls.contains("cancel_all"))
+            assertNull(vm.uiState.value.sympyResult)
+        } finally {
+            scope.cancel()
+        }
+    }
 }

@@ -326,6 +326,11 @@ fun CalculatorScreen(
 
                     // Live Rust scalar OR SymPy symbolic output
                     val sympyRes = uiState.sympyResult
+                    val sympyErrText = if (sympyRes != null && sympyRes.error) {
+                        sympyRes.errorMessage.ifBlank { sympyRes.result }
+                    } else {
+                        ""
+                    }
                     if (sympyRes != null && sympyRes.ok && !sympyRes.error) {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
@@ -382,6 +387,16 @@ fun CalculatorScreen(
                                 )
                             }
                         }
+                    } else if (sympyErrText.isNotBlank()) {
+                        Text(
+                            text = sympyErrText,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.error,
+                            textAlign = TextAlign.End,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth()
+                        )
                     } else if (uiState.liveScalar.isNotBlank()) {
                         Text(
                             text = "= ${uiState.liveScalar}",
@@ -392,85 +407,62 @@ fun CalculatorScreen(
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.fillMaxWidth()
                         )
-                    } else if (sympyRes != null && sympyRes.error) {
-                        val errText = sympyRes.errorMessage.ifBlank { sympyRes.result }
-                        if (errText.isNotBlank()) {
-                            Text(
-                                text = errText,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error,
-                                textAlign = TextAlign.End,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                        }
-                    } else if (uiState.liveScalar.isNotBlank()) {
-                        Text(
-                            text = "= ${uiState.liveScalar}",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            textAlign = TextAlign.End,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth()
-                        )
                     }
 
                     // Action pills: Ver passos (N), Plotar no gráfico, and SymPy suggestions
-                    val hasSteps = sympyRes?.steps?.isNotEmpty() == true
-                    val hasSections = sympyRes?.sections?.isNotEmpty() == true
-                    val hasDetails = hasSteps || hasSections
-                    val hasSuggest = sympyRes?.suggest?.isNotEmpty() == true
-                    val canPlot = uiState.graphHandoff != null && sympyRes != null
+                    if (sympyRes != null) {
+                        val hasSteps = sympyRes.steps.isNotEmpty()
+                        val hasSections = sympyRes.sections.isNotEmpty()
+                        val hasDetails = hasSteps || hasSections
+                        val hasSuggest = sympyRes.suggest.isNotEmpty()
+                        val canPlot = uiState.graphHandoff != null
 
-                    if (hasDetails || hasSuggest || canPlot) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState()),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (hasDetails && sympyRes != null) {
-                                val detailCount = if (hasSteps) sympyRes.steps.size else sympyRes.sections.size
-                                FilledTonalButton(
-                                    onClick = { viewModel.setShowStepsSheet(true) },
-                                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                                    shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.filledTonalButtonColors(
-                                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                                    )
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AutoAwesome,
-                                        contentDescription = null,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = strings.showStepsCount(detailCount),
-                                        style = MaterialTheme.typography.labelLarge
-                                    )
-                                }
-                            }
-
-                            if (uiState.graphHandoff != null && sympyRes != null) {
-                                AssistChip(
-                                    onClick = { uiState.graphHandoff?.let(onPlotInGraph) },
-                                    label = { Text(strings.plotInGraph) },
-                                    leadingIcon = {
+                        if (hasDetails || hasSuggest || canPlot) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (hasDetails) {
+                                    val detailCount = if (hasSteps) sympyRes.steps.size else sympyRes.sections.size
+                                    FilledTonalButton(
+                                        onClick = { viewModel.setShowStepsSheet(true) },
+                                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
+                                        shape = RoundedCornerShape(14.dp),
+                                        colors = ButtonDefaults.filledTonalButtonColors(
+                                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                        )
+                                    ) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Rounded.ShowChart,
+                                            imageVector = Icons.Rounded.AutoAwesome,
                                             contentDescription = null,
                                             modifier = Modifier.size(16.dp)
                                         )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = strings.showStepsCount(detailCount),
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
                                     }
-                                )
-                            }
+                                }
 
-                            if (sympyRes != null) {
+                                if (canPlot) {
+                                    AssistChip(
+                                        onClick = { uiState.graphHandoff?.let(onPlotInGraph) },
+                                        label = { Text(strings.plotInGraph) },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Rounded.ShowChart,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    )
+                                }
+
                                 for (sug in sympyRes.suggest.take(4)) {
                                     if (sug.l.isNotBlank()) {
                                         AssistChip(

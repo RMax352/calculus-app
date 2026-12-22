@@ -127,7 +127,8 @@ class CalculatorViewModel internal constructor(
             _uiState.update { it.copy(exprSpoken = exprBuffer.toSpokenText(isPt)) }
         }
         if (angleChanged) {
-            solveJob?.cancel()
+            cancelActiveSolve()
+            overviewJob?.cancel()
             _uiState.update {
                 it.copy(
                     sympyResult = null,
@@ -333,7 +334,7 @@ class CalculatorViewModel internal constructor(
     private fun fetchOverviewSections(ovArg: String, ovN: Int, lang: String) {
         if (ovArg.isBlank()) return
         overviewJob?.cancel()
-        overviewJob = viewModelScope.launch {
+        overviewJob = coroutineScope.launch {
             val indices = if (ovN > 0) (0 until ovN).map { it.toString() } else listOf("")
             for (idx in indices) {
                 val secRes = sympyBridge.run(
@@ -371,9 +372,11 @@ class CalculatorViewModel internal constructor(
     }
 
     private fun cancelActiveSolve() {
-        val wasActive = solveJob?.isActive == true
+        val wasActive = solveJob?.isCompleted == false || overviewJob?.isCompleted == false
         solveJob?.cancel()
         solveJob = null
+        overviewJob?.cancel()
+        overviewJob = null
         if (wasActive) {
             sympyBridge.cancelAll()
         }
