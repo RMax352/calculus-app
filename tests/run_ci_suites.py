@@ -28,17 +28,82 @@ CORE_SUITES = [
 ]
 
 
-def _has_exit_guard(tree):
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Assert, ast.Raise)):
-            return True
-        if isinstance(node, ast.Call):
-            fn = node.func
-            if isinstance(fn, ast.Attribute) and fn.attr == 'exit':
-                return True
-            if isinstance(fn, ast.Name) and fn.id in ('exit', 'SystemExit'):
-                return True
+def _handler_catches(handler):
+    """Return (catches_base, catches_exception, catches_assertion) for an ExceptHandler."""
+    if handler.type is None:
+        return True, True, True
+    names = set()
+
+    def _collect(node):
+        if isinstance(node, ast.Name):
+            names.add(node.id)
+        elif isinstance(node, ast.Tuple):
+            for elt in node.elts:
+                _collect(elt)
+
+    _collect(handler.type)
+    catches_base = 'BaseException' in names
+    catches_exc = catches_base or 'Exception' in names
+    catches_assert = catches_exc or 'AssertionError' in names
+    return catches_base, catches_exc, catches_assert
+
+
+def _is_system_exit_raise(node):
+    exc = node.exc
+    if isinstance(exc, ast.Name) and exc.id == 'SystemExit':
+        return True
+    if isinstance(exc, ast.Call) and isinstance(exc.func, ast.Name) and exc.func.id == 'SystemExit':
+        return True
     return False
+
+
+def _has_exit_guard(tree):
+    def _walk(node, caught_base=False, caught_exc=False, caught_assert=False):
+        if isinstance(node, ast.Assert):
+            if not caught_assert:
+                return True
+        elif isinstance(node, ast.Raise):
+            if _is_system_exit_raise(node):
+                if not caught_base:
+                    return True
+            elif not caught_exc:
+                return True
+        elif isinstance(node, ast.Call):
+            fn = node.func
+            if isinstance(fn, ast.Attribute) and fn.attr == 'exit' and not caught_base:
+                return True
+            if isinstance(fn, ast.Name) and fn.id in ('exit', 'SystemExit') and not caught_base:
+                return True
+        elif isinstance(node, ast.Try):
+            h_base = caught_base
+            h_exc = caught_exc
+            h_assert = caught_assert
+            for h in node.handlers:
+                cb, ce, ca = _handler_catches(h)
+                h_base = h_base or cb
+                h_exc = h_exc or ce
+                h_assert = h_assert or ca
+            for stmt in node.body:
+                if _walk(stmt, h_base, h_exc, h_assert):
+                    return True
+            for h in node.handlers:
+                for stmt in h.body:
+                    if _walk(stmt, caught_base, caught_exc, caught_assert):
+                        return True
+            for stmt in node.orelse:
+                if _walk(stmt, caught_base, caught_exc, caught_assert):
+                    return True
+            for stmt in node.finalbody:
+                if _walk(stmt, caught_base, caught_exc, caught_assert):
+                    return True
+            return False
+
+        for child in ast.iter_child_nodes(node):
+            if _walk(child, caught_base, caught_exc, caught_assert):
+                return True
+        return False
+
+    return _walk(tree)
 
 
 def audit_python310_ast():
