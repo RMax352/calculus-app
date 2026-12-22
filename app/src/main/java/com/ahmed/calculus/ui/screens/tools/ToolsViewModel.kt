@@ -164,6 +164,7 @@ class ToolsViewModel : ViewModel() {
     private val editBuffer = ExprBuffer()
     private val toolResults = mutableMapOf<ToolId, CachedToolResult>()
     private var activeJob: Job? = null
+    private var activeSympyBridge: SympyBridge? = null
     private var requestToken: Long = 0L
 
     private val _uiState = MutableStateFlow(ToolsUiState())
@@ -677,13 +678,20 @@ class ToolsViewModel : ViewModel() {
         ToolId.PRACTICE -> ToolsPayloadBuilder.buildPracticeGenerate(state.practiceTopic, state.practiceLevel)
     }
 
-    private fun cancelActiveSolve(sympyBridge: SympyBridge) {
-        val wasActive = activeJob?.isActive == true
+    private fun cancelActiveSolve(sympyBridge: SympyBridge? = activeSympyBridge) {
+        val wasActive = activeJob?.isCompleted == false || activeSympyBridge != null
+        val bridgeToCancel = activeSympyBridge ?: sympyBridge
         activeJob?.cancel()
         activeJob = null
+        activeSympyBridge = null
         if (wasActive) {
-            sympyBridge.cancelAll()
+            bridgeToCancel?.cancelAll()
         }
+    }
+
+    override fun onCleared() {
+        cancelActiveSolve()
+        super.onCleared()
     }
 
     private fun executePayload(
@@ -694,27 +702,35 @@ class ToolsViewModel : ViewModel() {
     ) {
         cancelActiveSolve(sympyBridge)
         val token = ++requestToken
+        activeSympyBridge = sympyBridge
         activeJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            val res = sympyBridge.run(
-                kind = payload.kind,
-                a = payload.a,
-                b = payload.b,
-                c = payload.c,
-                d = payload.d,
-                lang = lang
-            )
-            if (token != requestToken) return@launch
-            toolResults[targetTool] = CachedToolResult(res, lang)
-            _uiState.update {
-                if (it.selectedTool == targetTool) {
-                    it.copy(
-                        isLoading = false,
-                        result = res,
-                        resultLang = lang
-                    )
-                } else {
-                    it.copy(isLoading = false)
+            try {
+                _uiState.update { it.copy(isLoading = true) }
+                val res = sympyBridge.run(
+                    kind = payload.kind,
+                    a = payload.a,
+                    b = payload.b,
+                    c = payload.c,
+                    d = payload.d,
+                    lang = lang
+                )
+                if (token != requestToken) return@launch
+                toolResults[targetTool] = CachedToolResult(res, lang)
+                _uiState.update {
+                    if (it.selectedTool == targetTool) {
+                        it.copy(
+                            isLoading = false,
+                            result = res,
+                            resultLang = lang
+                        )
+                    } else {
+                        it.copy(isLoading = false)
+                    }
+                }
+            } finally {
+                if (token == requestToken) {
+                    activeSympyBridge = null
+                    activeJob = null
                 }
             }
         }
@@ -1365,24 +1381,32 @@ class ToolsViewModel : ViewModel() {
         val payload = ToolsPayloadBuilder.buildPracticeGenerate(state.practiceTopic, state.practiceLevel)
         cancelActiveSolve(sympyBridge)
         val token = ++requestToken
+        activeSympyBridge = sympyBridge
         activeJob = viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    isLoading = true,
-                    practiceError = null,
-                    practiceCheckResult = null,
-                    practiceCheckLang = null,
-                    keypadVisible = false,
-                    activeField = null
+            try {
+                _uiState.update {
+                    it.copy(
+                        isLoading = true,
+                        practiceError = null,
+                        practiceCheckResult = null,
+                        practiceCheckLang = null,
+                        keypadVisible = false,
+                        activeField = null
+                    )
+                }
+                val res = sympyBridge.run(
+                    kind = payload.kind,
+                    a = payload.a,
+                    lang = lang
                 )
+                if (token != requestToken) return@launch
+                applyPracticeGenerationResult(res, state.practiceTopic, lang)
+            } finally {
+                if (token == requestToken) {
+                    activeSympyBridge = null
+                    activeJob = null
+                }
             }
-            val res = sympyBridge.run(
-                kind = payload.kind,
-                a = payload.a,
-                lang = lang
-            )
-            if (token != requestToken) return@launch
-            applyPracticeGenerationResult(res, state.practiceTopic, lang)
         }
     }
 
@@ -1435,22 +1459,30 @@ class ToolsViewModel : ViewModel() {
         )
         cancelActiveSolve(sympyBridge)
         val token = ++requestToken
+        activeSympyBridge = sympyBridge
         activeJob = viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            val res = sympyBridge.run(
-                kind = payload.kind,
-                a = payload.a,
-                b = payload.b,
-                c = payload.c,
-                lang = lang
-            )
-            if (token != requestToken) return@launch
-            _uiState.update {
-                it.copy(
-                    isLoading = false,
-                    practiceCheckResult = res,
-                    practiceCheckLang = lang
+            try {
+                _uiState.update { it.copy(isLoading = true) }
+                val res = sympyBridge.run(
+                    kind = payload.kind,
+                    a = payload.a,
+                    b = payload.b,
+                    c = payload.c,
+                    lang = lang
                 )
+                if (token != requestToken) return@launch
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        practiceCheckResult = res,
+                        practiceCheckLang = lang
+                    )
+                }
+            } finally {
+                if (token == requestToken) {
+                    activeSympyBridge = null
+                    activeJob = null
+                }
             }
         }
     }

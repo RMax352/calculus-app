@@ -47,10 +47,12 @@ class CalculatorViewModelTest {
     }
 
     private class StubGateway(
-        private val responseJson: String = """{"ok":true,"title":"OK","result":"4","latex":"4","decimal":"4"}"""
+        private val responseJson: String = """{"ok":true,"title":"OK","result":"4","latex":"4","decimal":"4"}""",
+        private val runLimitedHandler: ((kind: String, a: String, b: String) -> String)? = null
     ) : SympyPythonGateway {
         val settingsPayloads = mutableListOf<String>()
         val committed = mutableListOf<String>()
+        var cancelAllCount = 0
         override fun ensureStarted(context: Context?) = Unit
         override fun runLimited(
             kind: String,
@@ -61,12 +63,14 @@ class CalculatorViewModelTest {
             timeoutSeconds: Int
         ): String {
             if (kind == "commit") committed.add(a)
-            return responseJson
+            return runLimitedHandler?.invoke(kind, a, b) ?: responseJson
         }
         override fun runSettings(payloadJson: String) {
             settingsPayloads.add(payloadJson)
         }
-        override fun cancelAll() = Unit
+        override fun cancelAll() {
+            cancelAllCount++
+        }
         override fun isStarted(): Boolean = true
     }
 
@@ -194,5 +198,79 @@ class CalculatorViewModelTest {
         vm.runSuggestion(SuggestItem(l = "Simplify", k = "simplify", a = "x+x"))
         advanceUntilIdle()
         assertFalse(vm.uiState.value.isSolving)
+    }
+
+    @Test
+    fun onSettingsUpdated_angleChangeCancelsActiveSolveAndOverviewAndCallsCancelAll() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val translator = requireNotNull(Translator.fromAssetFileOrNull())
+        var vmRef: CalculatorViewModel? = null
+        var ovsecCalls = 0
+        val gateway = StubGateway(
+            runLimitedHandler = { kind, _, _ ->
+                if (kind == "ovsec") {
+                    ovsecCalls++
+                    if (ovsecCalls == 1) {
+                        vmRef?.onSettingsUpdated(AppSettings(angleMode = AngleMode.GRAD))
+                    }
+                    """{"ok":true,"sections":[{"title":"Domain","body":"R"}]}"""
+                } else {
+                    """{"ok":true,"title":"Eval","result":"sin(x)","latex":"\\sin(x)","pending_ov":true,"ov_arg":"sin(x)","ov_n":2}"""
+                }
+            }
+        )
+        val bridge = SympyBridge(
+            translatorDeferred = CompletableDeferred(translator),
+            gateway = gateway,
+            ioDispatcher = dispatcher,
+            scope = this
+        )
+        val settingsRepo = SettingsRepository(
+            PreferenceDataStoreFactory.create(
+                scope = backgroundScope,
+                produceFile = { File(tempFolder.root, "angle_cancel_settings.preferences_pb") }
+            )
+        )
+        val historyRepo = HistoryRepository(
+            PreferenceDataStoreFactory.create(
+                scope = backgroundScope,
+                produceFile = { File(tempFolder.root, "angle_cancel_history.preferences_pb") }
+            )
+        )
+        val vm = CalculatorViewModel(
+            sympyBridge = bridge,
+            settingsRepository = settingsRepo,
+            historyRepository = historyRepo,
+            scalarEvaluator = ScalarEvaluator { _, _, _, _, _ -> ScalarEvalResult(ok = false) },
+            evalDispatcher = dispatcher
+        )
+        vmRef = vm
+
+        // 1. Angle change while solveJob is suspended waiting for SymPy readiness
+        vm.setExpression("sin(x)", autoSubmit = true)
+        testScheduler.runCurrent()
+        assertTrue(vm.uiState.value.isSolving)
+
+        vm.onSettingsUpdated(AppSettings(angleMode = AngleMode.DEG))
+        advanceUntilIdle()
+
+        assertEquals(1, gateway.cancelAllCount)
+        assertFalse(vm.uiState.value.isSolving)
+        assertNull(vm.uiState.value.sympyResult)
+
+        // Starting the bridge later must not deliver the cancelled solve
+        bridge.startAsync(null)
+        advanceUntilIdle()
+        assertNull(vm.uiState.value.sympyResult)
+
+        // 2. Angle change while overviewJob is active cancels overviewJob, skips remaining sections, and calls cancelAll()
+        vm.setExpression("sin(x)", autoSubmit = true)
+        advanceUntilIdle()
+
+        assertEquals(1, ovsecCalls)
+        assertEquals(2, gateway.cancelAllCount)
+        assertNull(vm.uiState.value.sympyResult)
     }
 }
