@@ -2,6 +2,7 @@ package com.ahmed.calculus.ui.screens.graph
 
 import android.graphics.Bitmap
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -136,8 +137,9 @@ fun GraphScreen(
     settings: AppSettings,
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
+    viewModel: GraphViewModel = viewModel(),
 ) {
-    val vm: GraphViewModel = viewModel()
+    val vm = viewModel
     val state by vm.uiState.collectAsStateWithLifecycle()
     val strings = AppStrings.forLanguage(settings.language.code)
     val isPt = settings.language.code.startsWith("pt")
@@ -181,6 +183,10 @@ fun GraphScreen(
                 }
             }
         }
+    }
+
+    BackHandler(enabled = state.keypadVisible) {
+        vm.closeKeypad()
     }
 
     Scaffold(

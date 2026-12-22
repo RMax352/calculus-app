@@ -123,8 +123,9 @@ fun ToolsScreen(
     onOpenSettings: () -> Unit,
     onPlotInGraph: (String) -> Unit,
     onOpenInCalculator: (String) -> Unit,
+    viewModel: ToolsViewModel = viewModel(),
 ) {
-    val vm: ToolsViewModel = viewModel()
+    val vm = viewModel
     val state by vm.uiState.collectAsStateWithLifecycle()
     val sympyReady by sympyBridge.isReady.collectAsStateWithLifecycle()
     val strings = AppStrings.forLanguage(settings.language.code)

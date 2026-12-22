@@ -208,4 +208,47 @@ class GraphViewModelTest {
             store.clear()
         }
     }
+
+    @Test
+    fun hoistedGraphViewModel_preservesCurvesSlidersAndClosesKeypadWithoutReset() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val fake = FakeGraphEvaluator()
+
+        try {
+            val vm = createViewModel(store, fake, dispatcher)
+            advanceUntilIdle()
+
+            // User customizes curve with parameter slider and zooms viewport
+            vm.consumeInitialExpression("a*sin(x)")
+            advanceUntilIdle()
+            vm.updateParam("a", 3.5)
+            vm.zoomCenter(0.5)
+            advanceUntilIdle()
+            val savedViewport = vm.uiState.value.viewport
+
+            // Open keypad to edit curve, then press system Back (closeKeypad)
+            val curveId = vm.uiState.value.curves.first().id
+            vm.startEditing(curveId, GraphEditField.EXPR_X)
+            assertTrue(vm.uiState.value.keypadVisible)
+
+            vm.closeKeypad()
+            assertFalse(vm.uiState.value.keypadVisible)
+            assertEquals(savedViewport, vm.uiState.value.viewport)
+            assertEquals(3.5, vm.uiState.value.params["a"]!!, 1e-9)
+
+            // Reusing the hoisted ViewModel for a new incoming expression keeps prior curve & slider value
+            val reusedVm = createViewModel(store, fake, dispatcher)
+            assertEquals(vm, reusedVm)
+            reusedVm.consumeInitialExpression("x^2 - 1")
+            advanceUntilIdle()
+
+            val exprs = reusedVm.uiState.value.curves.map { it.exprRaw }
+            assertEquals(listOf("a*sin(x)", "x^2 - 1"), exprs)
+            assertEquals(3.5, reusedVm.uiState.value.params["a"]!!, 1e-9)
+        } finally {
+            store.clear()
+        }
+    }
 }
