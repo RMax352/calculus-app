@@ -195,4 +195,32 @@ class CalculatorViewModelTest {
         advanceUntilIdle()
         assertFalse(vm.uiState.value.isSolving)
     }
+
+    @Test
+    fun emptyExpression_keepsExprLatexBlankOnInitBackspaceAndClear() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val (vm, _, _) = createDeps(this, dispatcher, "empty_latex")
+        advanceUntilIdle()
+
+        assertTrue(vm.uiState.value.isEmpty)
+        assertEquals("", vm.uiState.value.exprLatex)
+
+        vm.onInsertToken(MathKeyToken.Digit('7'))
+        assertFalse(vm.uiState.value.isEmpty)
+        assertTrue(vm.uiState.value.exprLatex.isNotBlank())
+
+        vm.onBackspace()
+        assertTrue(vm.uiState.value.isEmpty)
+        assertEquals("", vm.uiState.value.exprLatex)
+
+        vm.setExpression("2+2", autoSubmit = false)
+        assertFalse(vm.uiState.value.isEmpty)
+        assertTrue(vm.uiState.value.exprLatex.isNotBlank())
+
+        vm.onClear()
+        assertTrue(vm.uiState.value.isEmpty)
+        assertEquals("", vm.uiState.value.exprLatex)
+    }
 }

@@ -82,6 +82,9 @@ object JLatexMathInitializer {
     private val _isReady = MutableStateFlow(false)
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
 
+    internal val isInitStarted: Boolean
+        get() = initStarted.get()
+
     fun initAsync(appContext: Context) {
         if (_isReady.value) return
         if (!initStarted.compareAndSet(false, true)) return

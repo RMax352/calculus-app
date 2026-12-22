@@ -1,8 +1,11 @@
 package com.ahmed.calculus
 
+import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
+import com.ahmed.calculus.ui.components.JLatexMathInitializer
+import com.ahmed.calculus.ui.screens.calculator.CalculatorUiState
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
@@ -61,5 +64,22 @@ class LazyStartupTest {
             assertFalse("Arabic leaked in $lang title: ${parsed.title}", arabicRegex.containsMatchIn(parsed.title))
             assertFalse("Arabic leaked in $lang check: ${parsed.check}", arabicRegex.containsMatchIn(parsed.check))
         }
+    }
+
+    @Test
+    fun jLatexMathInitializer_remainsUnstartedAndNotReadyBeforePrewarm() {
+        assertFalse("JLatexMathInitializer should not start before prewarm", JLatexMathInitializer.isInitStarted)
+        assertFalse("JLatexMathInitializer should not be ready before prewarm", JLatexMathInitializer.isReady.value)
+    }
+
+    @Test
+    fun emptyCalculatorUiState_hasBlankExprLatexWhileExprBufferCursorUnchanged() {
+        val initialState = CalculatorUiState()
+        assertTrue("Initial CalculatorUiState should be empty", initialState.isEmpty)
+        assertEquals("Initial CalculatorUiState should keep exprLatex blank", "", initialState.exprLatex)
+
+        val emptyBuffer = ExprBuffer()
+        assertTrue(emptyBuffer.isEmpty())
+        assertEquals("\\fgcolor{#FFA451}{\\vert}", emptyBuffer.toLatex(true))
     }
 }

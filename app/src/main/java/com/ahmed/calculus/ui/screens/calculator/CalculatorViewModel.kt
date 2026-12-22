@@ -103,7 +103,6 @@ class CalculatorViewModel internal constructor(
 
     private val _uiState = MutableStateFlow(
         CalculatorUiState(
-            exprLatex = exprBuffer.toLatex(true),
             exprSpoken = exprBuffer.toSpokenText(isPortuguese = true)
         )
     )
@@ -159,7 +158,7 @@ class CalculatorViewModel internal constructor(
         exprBuffer.clear()
         val isPt = currentSettings.language.code.trim().lowercase().startsWith("pt")
         _uiState.value = CalculatorUiState(
-            exprLatex = exprBuffer.toLatex(showCursor = true),
+            exprLatex = "",
             exprSpoken = exprBuffer.toSpokenText(isPt),
             exprRaw = "",
             isEmpty = true,
@@ -383,7 +382,8 @@ class CalculatorViewModel internal constructor(
             overviewJob?.cancel()
         }
         val raw = exprBuffer.toSympyCmd()
-        val latex = exprBuffer.toLatex(showCursor = true)
+        val isEmpty = exprBuffer.isEmpty()
+        val latex = if (isEmpty) "" else exprBuffer.toLatex(showCursor = true)
         val isPt = currentSettings.language.code.trim().lowercase().startsWith("pt")
         val spoken = exprBuffer.toSpokenText(isPt)
         _uiState.update { state ->
@@ -391,7 +391,7 @@ class CalculatorViewModel internal constructor(
                 exprLatex = latex,
                 exprSpoken = spoken,
                 exprRaw = raw,
-                isEmpty = exprBuffer.isEmpty(),
+                isEmpty = isEmpty,
                 sympyResult = if (clearSympyResult) null else state.sympyResult,
                 showStepsSheet = if (clearSympyResult) false else state.showStepsSheet,
                 showInlineHistory = if (closeHistory) false else state.showInlineHistory,
