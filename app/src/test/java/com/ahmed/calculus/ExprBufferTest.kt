@@ -1,5 +1,7 @@
 package com.ahmed.calculus.core.expr
 
+import com.ahmed.calculus.core.history.HistoryRepository
+import com.ahmed.calculus.ui.screens.graph.GraphExprHelper
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -231,10 +233,10 @@ class ExprBufferTest {
         assertEquals("integral from 0 to pi of sin(x) dx", buf.toSympyCmd())
 
         buf.setExpression("lim x->0 sin(x)/x")
-        assertEquals("lim x->0 sin(x)/x", buf.toSympyCmd())
+        assertEquals("lim x->0 ((sin(x))/(x))", buf.toSympyCmd())
 
         buf.setExpression("sum n from 1 to oo of 1/n^2")
-        assertEquals("sum n from 1 to oo of 1/n^2", buf.toSympyCmd())
+        assertEquals("sum n from 1 to oo of ((1)/(n^2))", buf.toSympyCmd())
     }
 
     @Test
@@ -411,9 +413,9 @@ class ExprBufferTest {
         assertEquals("\\operatorname{factor}\\,{x}^{2}-9", buf.toLatex(showCursor = false))
 
         buf.setExpression("expand (x+1)^4")
-        assertEquals("expand ((x+1))^4", buf.toSympyCmd())
+        assertEquals("expand (x+1)^4", buf.toSympyCmd())
         assertNull(buf.toRustExpr())
-        assertTrue(buf.toLatex(showCursor = false).startsWith("\\operatorname{expand}\\,"))
+        assertEquals("\\operatorname{expand}\\,\\left(x+1\\right)^{4}", buf.toLatex(showCursor = false))
 
         buf.setExpression("laplace e^(3*t)")
         assertEquals("laplace e^(3*t)", buf.toSympyCmd())
@@ -437,7 +439,7 @@ class ExprBufferTest {
 
         // Additional symbolic command prefixes
         buf.setExpression("ilaplace 1/(s-1)")
-        assertEquals("ilaplace 1/(s-1)", buf.toSympyCmd())
+        assertEquals("ilaplace ((1)/(s-1))", buf.toSympyCmd())
         assertNull(buf.toRustExpr())
 
         buf.setExpression("inv [[1,2],[3,4]]")
@@ -445,7 +447,7 @@ class ExprBufferTest {
         assertNull(buf.toRustExpr())
 
         buf.setExpression("simplify (x^2-1)/(x-1)")
-        assertEquals("simplify (x^2-1)/(x-1)", buf.toSympyCmd())
+        assertEquals("simplify ((x^2-1)/(x-1))", buf.toSympyCmd())
         assertNull(buf.toRustExpr())
 
         buf.setExpression("solve x^2-4=0")
@@ -596,5 +598,272 @@ class ExprBufferTest {
         val infBuf = ExprBuffer()
         infBuf.insertConst(ConstKind.INF)
         assertNull(infBuf.toRustExpr())
+    }
+
+    private fun assertIdempotentRoundTrip(initial: ExprBuffer, label: String) {
+        val sympy1 = initial.toSympyCmd()
+        val latex1 = initial.toLatex(showCursor = false)
+        val rust1 = initial.toRustExpr()
+
+        val reopened = ExprBuffer()
+        reopened.setExpression(sympy1)
+        assertEquals("$label: toSympyCmd mismatch after reopen", sympy1, reopened.toSympyCmd())
+        assertEquals("$label: toLatex mismatch after reopen", latex1, reopened.toLatex(showCursor = false))
+        assertEquals("$label: toRustExpr mismatch after reopen", rust1, reopened.toRustExpr())
+
+        val reopenedTwice = ExprBuffer()
+        reopenedTwice.setExpression(reopened.toSympyCmd())
+        assertEquals("$label: toSympyCmd mismatch on 2nd reopen", sympy1, reopenedTwice.toSympyCmd())
+        assertEquals("$label: toLatex mismatch on 2nd reopen", latex1, reopenedTwice.toLatex(showCursor = false))
+        assertEquals("$label: toRustExpr mismatch on 2nd reopen", rust1, reopenedTwice.toRustExpr())
+    }
+
+    private fun containsOpKind(slot: Slot, kind: OpKind): Boolean {
+        for (node in slot.nodes) {
+            if (node is MathNode.Op && node.kind == kind) return true
+            if (node.childSlots().any { containsOpKind(it, kind) }) return true
+        }
+        return false
+    }
+
+    @Test
+    fun nthRootAndNestedCalculusCalls_roundTripIdempotently() {
+        val rootBuf = ExprBuffer()
+        rootBuf.insertSqrt(withIndex = true)
+        rootBuf.insertDigit('3')
+        assertTrue(rootBuf.moveRight())
+        rootBuf.insertDigit('8')
+        assertEquals("root(8,3)", rootBuf.toSympyCmd())
+        assertIdempotentRoundTrip(rootBuf, "root(8,3)")
+
+        val parsedRoot = ExprBuffer()
+        parsedRoot.setExpression("root(8,3)")
+        assertEquals(1, parsedRoot.root.nodes.size)
+        val sqrtNode = parsedRoot.root.nodes[0] as MathNode.Sqrt
+        assertNotNull(sqrtNode.index)
+        assertEquals("\\sqrt[3]{8}", parsedRoot.toLatex(showCursor = false))
+        assertEquals("(8^(1/3))", parsedRoot.toRustExpr())
+        assertEquals("root(8,3)", parsedRoot.toSympyCmd())
+
+        val derivSum = ExprBuffer()
+        derivSum.insertVar("x")
+        derivSum.insertOperator(OpKind.ADD)
+        derivSum.insertDeriv("x")
+        derivSum.insertVar("x")
+        derivSum.insertPower()
+        derivSum.insertDigit('2')
+        assertEquals("x+diff(x^2,x)", derivSum.toSympyCmd())
+        assertIdempotentRoundTrip(derivSum, "x+diff(x^2,x)")
+
+        val scaledIndefInt = ExprBuffer()
+        scaledIndefInt.insertDigit('2')
+        scaledIndefInt.insertOperator(OpKind.MUL)
+        scaledIndefInt.insertIntegral(definite = false, variable = "x")
+        scaledIndefInt.insertVar("x")
+        scaledIndefInt.insertPower()
+        scaledIndefInt.insertDigit('2')
+        assertEquals("2*integral(x^2,x)", scaledIndefInt.toSympyCmd())
+        assertIdempotentRoundTrip(scaledIndefInt, "2*integral(x^2,x)")
+
+        val shiftedDefInt = ExprBuffer()
+        shiftedDefInt.insertDigit('1')
+        shiftedDefInt.insertOperator(OpKind.ADD)
+        shiftedDefInt.insertIntegral(definite = true, variable = "x")
+        shiftedDefInt.insertDigit('0')
+        assertTrue(shiftedDefInt.moveUp())
+        shiftedDefInt.insertDigit('1')
+        assertTrue(shiftedDefInt.moveRight())
+        shiftedDefInt.insertVar("x")
+        shiftedDefInt.insertPower()
+        shiftedDefInt.insertDigit('2')
+        assertEquals("1+integral(x^2,(x,0,1))", shiftedDefInt.toSympyCmd())
+        assertIdempotentRoundTrip(shiftedDefInt, "1+integral(x^2,(x,0,1))")
+
+        val shiftedLim = ExprBuffer()
+        shiftedLim.insertDigit('1')
+        shiftedLim.insertOperator(OpKind.ADD)
+        shiftedLim.insertLimit("x")
+        shiftedLim.insertDigit('0')
+        assertTrue(shiftedLim.moveRight())
+        shiftedLim.insertFraction()
+        shiftedLim.insertFunction("sin")
+        shiftedLim.insertVar("x")
+        shiftedLim.moveDown()
+        shiftedLim.insertVar("x")
+        assertEquals("1+limit(((sin(x))/(x)),x,0)", shiftedLim.toSympyCmd())
+        assertIdempotentRoundTrip(shiftedLim, "1+limit(((sin(x))/(x)),x,0)")
+
+        val shiftedSum = ExprBuffer()
+        shiftedSum.insertDigit('1')
+        shiftedSum.insertOperator(OpKind.ADD)
+        shiftedSum.insertSum("n")
+        shiftedSum.insertDigit('1')
+        assertTrue(shiftedSum.moveUp())
+        shiftedSum.insertConst(ConstKind.INF)
+        assertTrue(shiftedSum.moveRight())
+        shiftedSum.insertFraction()
+        shiftedSum.insertDigit('1')
+        shiftedSum.moveDown()
+        shiftedSum.insertVar("n")
+        shiftedSum.insertPower()
+        shiftedSum.insertDigit('2')
+        assertEquals("1+sum(((1)/(n^2)),n,1,oo)", shiftedSum.toSympyCmd())
+        assertIdempotentRoundTrip(shiftedSum, "1+sum(((1)/(n^2)),n,1,oo)")
+    }
+
+    @Test
+    fun parenthesizedPowerBases_preventDuplicateParensAcrossRepeatedReopens() {
+        val expandBuf = ExprBuffer()
+        expandBuf.setExpression("expand (x+1)^4")
+        assertEquals("expand (x+1)^4", expandBuf.toSympyCmd())
+        assertEquals("\\operatorname{expand}\\,\\left(x+1\\right)^{4}", expandBuf.toLatex(showCursor = false))
+        assertFalse(expandBuf.toSympyCmd().contains("(("))
+        assertFalse(expandBuf.toLatex(showCursor = false).contains("\\left(("))
+        assertIdempotentRoundTrip(expandBuf, "expand (x+1)^4")
+
+        val eulerLim = ExprBuffer()
+        eulerLim.setExpression("lim x->oo (1+1/x)^x")
+        assertEquals("lim x->oo (1+((1)/(x)))^x", eulerLim.toSympyCmd())
+        assertEquals(
+            "\\lim_{x \\to \\infty }\\left(\\left(1+\\frac{1}{x}\\right)^{x}\\right)",
+            eulerLim.toLatex(showCursor = false)
+        )
+        assertFalse(eulerLim.toLatex(showCursor = false).contains("\\left(("))
+        assertIdempotentRoundTrip(eulerLim, "lim x->oo (1+1/x)^x")
+
+        // Manually typed outer parens inside Pow.base must also never double-wrap
+        val manualBuf = ExprBuffer()
+        manualBuf.insertPower(absorbLeft = false)
+        manualBuf.insertParen(true)
+        manualBuf.insertVar("x")
+        manualBuf.insertOperator(OpKind.ADD)
+        manualBuf.insertDigit('1')
+        manualBuf.insertParen(false)
+        assertTrue(manualBuf.moveUp())
+        manualBuf.insertDigit('4')
+        assertEquals("(x+1)^4", manualBuf.toSympyCmd())
+        assertEquals("{(x+1)}^{4}", manualBuf.toLatex(showCursor = false))
+    }
+
+    @Test
+    fun chainedPowers_nestRightAssociativelyWithValidLatexAndZeroRawPowOps() {
+        val buf = ExprBuffer()
+        buf.setExpression("e^x^2")
+        assertEquals(1, buf.root.nodes.size)
+        val outer = buf.root.nodes[0] as MathNode.Pow
+        assertEquals(listOf(MathNode.Const(ConstKind.E)), outer.base.nodes)
+        assertEquals(1, outer.exp.nodes.size)
+        val inner = outer.exp.nodes[0] as MathNode.Pow
+        assertEquals(listOf(MathNode.Var("x")), inner.base.nodes)
+        assertEquals(listOf(MathNode.Digit('2')), inner.exp.nodes)
+        assertFalse(containsOpKind(buf.root, OpKind.POW))
+        assertEquals("{e}^{{x}^{2}}", buf.toLatex(showCursor = false))
+        assertEquals("e^(x^2)", buf.toSympyCmd())
+        assertEquals("e^(x^2)", buf.toRustExpr())
+        assertIdempotentRoundTrip(buf, "e^x^2")
+
+        val triple = ExprBuffer()
+        triple.setExpression("2^3^4")
+        assertFalse(containsOpKind(triple.root, OpKind.POW))
+        assertEquals("{2}^{{3}^{4}}", triple.toLatex(showCursor = false))
+        assertEquals("2^(3^4)", triple.toSympyCmd())
+        assertIdempotentRoundTrip(triple, "2^3^4")
+
+        val negChain = ExprBuffer()
+        negChain.setExpression("e^-x^2")
+        assertFalse(containsOpKind(negChain.root, OpKind.POW))
+        assertEquals("{e}^{-{x}^{2}}", negChain.toLatex(showCursor = false))
+        assertEquals("e^(-x^2)", negChain.toSympyCmd())
+        assertIdempotentRoundTrip(negChain, "e^-x^2")
+
+        val leftGrouped = ExprBuffer()
+        leftGrouped.setExpression("(e^x)^2")
+        assertFalse(containsOpKind(leftGrouped.root, OpKind.POW))
+        assertEquals("\\left({e}^{x}\\right)^{2}", leftGrouped.toLatex(showCursor = false))
+        assertEquals("(e^x)^2", leftGrouped.toSympyCmd())
+        assertIdempotentRoundTrip(leftGrouped, "(e^x)^2")
+    }
+
+    @Test
+    fun fractionsReconstructAsFracNodesWithVerticalCursorNavigation() {
+        val cases = listOf(
+            "((x^2+1)/(x-1))" to "\\frac{{x}^{2}+1}{x-1}",
+            "sin(x)/x" to "\\frac{\\sin\\left(x\\right)}{x}",
+            "1/n^2" to "\\frac{1}{{n}^{2}}",
+            "((((1)/(2)))/(3))" to "\\frac{\\frac{1}{2}}{3}"
+        )
+        for ((expr, expectedLatex) in cases) {
+            val buf = ExprBuffer()
+            buf.setExpression(expr)
+            assertEquals("Expected single Frac node for $expr", 1, buf.root.nodes.size)
+            assertTrue("Expected MathNode.Frac for $expr", buf.root.nodes[0] is MathNode.Frac)
+            assertEquals("LaTeX mismatch for $expr", expectedLatex, buf.toLatex(showCursor = false))
+            assertIdempotentRoundTrip(buf, expr)
+
+            // Verify vertical cursor navigation between denominator and numerator
+            assertTrue("moveLeft should enter den for $expr", buf.moveLeft())
+            val denSlotId = buf.cursor.slotId
+            assertTrue("moveUp should move from den to num for $expr", buf.moveUp())
+            val numSlotId = buf.cursor.slotId
+            assertTrue("num and den slots must differ for $expr", numSlotId != denSlotId)
+            assertTrue("moveDown should return to den for $expr", buf.moveDown())
+            assertEquals(denSlotId, buf.cursor.slotId)
+        }
+    }
+
+    @Test
+    fun builtInLibraryFormulas_openCleanlyAndRoundTripIdempotently() {
+        for (formula in HistoryRepository.builtInFormulas) {
+            val buf = ExprBuffer()
+            buf.setExpression(formula.expression)
+            val latex = buf.toLatex(showCursor = false)
+            assertTrue("Empty LaTeX for ${formula.id}", latex.isNotBlank())
+            assertFalse("Double parens in LaTeX for ${formula.id}: $latex", latex.contains("\\left(("))
+            assertFalse("Raw OpKind.POW in ${formula.id}", containsOpKind(buf.root, OpKind.POW))
+            if (formula.expression.contains("/") && !formula.expression.startsWith("d/dx")) {
+                assertTrue("Expected \\frac in LaTeX for ${formula.id}: $latex", latex.contains("\\frac"))
+            }
+            if (formula.id == "calc_quot_rule") {
+                assertTrue("Expected \\frac for quotient rule: $latex", latex.contains("\\frac{{x}^{2}+1}{x-1}"))
+            }
+            assertIdempotentRoundTrip(buf, formula.id)
+        }
+    }
+
+    @Test
+    fun all14GraphFunctions_parseAsFuncNodesAndRenderInGraphExprHelper() {
+        val graphFunctions = listOf(
+            "log10" to "log10(x)",
+            "log2" to "log2(x)",
+            "floor" to "floor(x)",
+            "ceil" to "ceil(x)",
+            "round" to "round(x)",
+            "sign" to "sign(x)",
+            "sgn" to "sgn(x)",
+            "atan2" to "atan2(y,x)",
+            "arcsinh" to "arcsinh(x)",
+            "arccosh" to "arccosh(x)",
+            "arctanh" to "arctanh(x)",
+            "min" to "min(x,2)",
+            "max" to "max(x,0)",
+            "mod" to "mod(x,2)"
+        )
+
+        for ((name, expr) in graphFunctions) {
+            val buf = ExprBuffer()
+            buf.setExpression(expr)
+            assertEquals("Expected single MathNode.Func for $expr", 1, buf.root.nodes.size)
+            val fn = buf.root.nodes[0] as? MathNode.Func
+            assertNotNull("Expected MathNode.Func for $expr but got ${buf.root.nodes[0]}", fn)
+            assertEquals(name, fn!!.name)
+            assertEquals(expr, buf.toSympyCmd())
+            assertIdempotentRoundTrip(buf, expr)
+
+            val graphLatex = GraphExprHelper.toLatexDisplay(expr)
+            assertTrue(
+                "Expected \\operatorname{$name} in GraphExprHelper.toLatexDisplay($expr), got: $graphLatex",
+                graphLatex.contains("\\operatorname{$name}\\left(")
+            )
+        }
     }
 }
