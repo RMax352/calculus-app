@@ -4,6 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.expr.MathKeyToken
+import com.ahmed.calculus.core.handoff.GraphCurvePayload
+import com.ahmed.calculus.core.handoff.GraphHandoffMode
+import com.ahmed.calculus.core.handoff.GraphHandoffPayload
+import com.ahmed.calculus.core.handoff.HandoffSanitizer
 import com.ahmed.calculus.core.rust.ControlRequest
 import com.ahmed.calculus.core.rust.CriticalPoint
 import com.ahmed.calculus.core.rust.Eval2dRequest
@@ -271,35 +275,71 @@ class GraphViewModel(
     }
 
     fun consumeInitialExpression(rawExpr: String) {
-        val cleaned = GraphExprHelper.sanitizeIncomingExpr(rawExpr)
-        if (cleaned.isBlank()) return
+        val payload = HandoffSanitizer.sanitizeGraphPayload(rawExpr) ?: return
+        consumeInitialExpression(payload)
+    }
 
-        val isImplicitEq = cleaned.contains('=') &&
-            GraphExprHelper.containsVarY(cleaned) &&
-            !cleaned.matches(Regex("^\\s*y\\s*=.*", RegexOption.IGNORE_CASE))
-        val targetMode = if (isImplicitEq) GraphMode.IMPLICIT else GraphMode.TWO_D
+    fun consumeInitialExpression(payload: GraphHandoffPayload) {
+        val targetMode = when (payload.mode) {
+            GraphHandoffMode.TWO_D -> GraphMode.TWO_D
+            GraphHandoffMode.IMPLICIT -> GraphMode.IMPLICIT
+            GraphHandoffMode.THREE_D -> GraphMode.THREE_D
+        }
+
+        val cleanedCurves = payload.curves.mapNotNull { curve ->
+            val cleaned = GraphExprHelper.sanitizeIncomingExpr(curve.expression)
+            if (cleaned.isBlank()) null else curve.copy(expression = cleaned)
+        }
+        if (cleanedCurves.isEmpty()) return
 
         val cur = _uiState.value
-        if (cur.mode != targetMode) {
-            if (cur.mode != GraphMode.BODE) {
-                modeCurves[cur.mode] = cur.curves
-            }
+        if (cur.mode != targetMode && cur.mode != GraphMode.BODE) {
+            modeCurves[cur.mode] = cur.curves
         }
+
         val existingList = modeCurves[targetMode].orEmpty()
-        val duplicate = existingList.firstOrNull { it.exprRaw.trim() == cleaned }
-        val defaultSeed = if (targetMode == GraphMode.IMPLICIT) "x^2 + y^2 = 9" else "sin(x)"
-        val updatedList = if (duplicate != null) {
-            existingList.map { if (it.id == duplicate.id) it.copy(visible = true) else it }
-        } else {
-            val newEntry = createEntry(cleaned, colorIndex = existingList.size)
-            if (existingList.size == 1 && existingList.first().exprRaw == defaultSeed) {
-                listOf(newEntry)
-            } else {
-                existingList + newEntry
+        val updatedList: List<GraphCurveEntry>
+        val targetId: String
+
+        when {
+            targetMode == GraphMode.THREE_D -> {
+                val first = cleanedCurves.first()
+                val entry = createEntry(first.expression, colorIndex = 0)
+                updatedList = listOf(entry)
+                targetId = entry.id
+            }
+            cleanedCurves.size > 1 -> {
+                updatedList = cleanedCurves.mapIndexed { idx, curve ->
+                    createEntryWithBounds(curve, targetMode, colorIndex = idx)
+                }
+                targetId = updatedList.first().id
+            }
+            else -> {
+                val single = cleanedCurves.first()
+                val duplicate = existingList.firstOrNull { it.exprRaw.trim() == single.expression }
+                val defaultSeed = if (targetMode == GraphMode.IMPLICIT) "x^2 + y^2 = 9" else "sin(x)"
+                updatedList = if (duplicate != null) {
+                    existingList.map { entry ->
+                        if (entry.id == duplicate.id) {
+                            applyIntegralBounds(entry.copy(visible = true), single, targetMode)
+                        } else {
+                            entry
+                        }
+                    }
+                } else {
+                    val newEntry = createEntryWithBounds(single, targetMode, colorIndex = existingList.size)
+                    if (existingList.size == 1 && existingList.first().exprRaw == defaultSeed) {
+                        listOf(newEntry)
+                    } else {
+                        existingList + newEntry
+                    }
+                }
+                targetId = duplicate?.id ?: updatedList.last().id
             }
         }
+
         modeCurves[targetMode] = updatedList
-        val targetId = duplicate?.id ?: updatedList.last().id
+        val (defStart, defEnd, defStep) = defaultTableRangeFor(targetMode, updatedList, targetId)
         _uiState.update {
             it.copy(
                 mode = targetMode,
@@ -310,11 +350,41 @@ class GraphViewModel(
                 traceResult = null,
                 inspectedPoint = null,
                 keypadVisible = false,
-                showTableSheet = false
+                showTableSheet = false,
+                playingParam = null,
+                tableStart = defStart,
+                tableEnd = defEnd,
+                tableStep = defStep
             )
         }
         syncParamsFromState()
         requestEvaluate()
+    }
+
+    private fun createEntryWithBounds(
+        curve: GraphCurvePayload,
+        targetMode: GraphMode,
+        colorIndex: Int
+    ): GraphCurveEntry {
+        val base = createEntry(curve.expression, colorIndex = colorIndex)
+        return applyIntegralBounds(base, curve, targetMode)
+    }
+
+    private fun applyIntegralBounds(
+        entry: GraphCurveEntry,
+        curve: GraphCurvePayload,
+        targetMode: GraphMode
+    ): GraphCurveEntry {
+        val bounds = curve.integralBounds
+        return if (targetMode == GraphMode.TWO_D && bounds != null) {
+            entry.copy(
+                integralEnabled = true,
+                integralA = bounds.lower,
+                integralB = bounds.upper
+            )
+        } else {
+            entry
+        }
     }
 
     fun togglePanelExpanded() {

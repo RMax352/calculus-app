@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.expr.MathKeyToken
+import com.ahmed.calculus.core.handoff.GraphHandoffPayload
+import com.ahmed.calculus.core.handoff.HandoffSanitizer
 import com.ahmed.calculus.core.history.HistoryItem
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.rust.RustBridge
@@ -40,7 +42,8 @@ data class CalculatorUiState(
     val isSolving: Boolean = false,
     val showStepsSheet: Boolean = false,
     val showInlineHistory: Boolean = false,
-    val graphableExpr: String? = null
+    val graphableExpr: String? = null,
+    val graphHandoff: GraphHandoffPayload? = null
 )
 
 internal typealias ParamScalarEvaluator = (
@@ -168,7 +171,8 @@ class CalculatorViewModel internal constructor(
             isSolving = false,
             showStepsSheet = false,
             showInlineHistory = false,
-            graphableExpr = null
+            graphableExpr = null,
+            graphHandoff = null
         )
     }
 
@@ -246,13 +250,15 @@ class CalculatorViewModel internal constructor(
             val displayResult = res.result.ifBlank {
                 if (immediateScalar?.ok == true) immediateScalar.formatted else ""
             }
-            val graphExpr = inferGraphableExpr(cmd, res)
+            val graphHandoff = inferGraphHandoff(cmd, res)
+            val graphExpr = graphHandoff?.primaryExpression
 
             _uiState.update {
                 it.copy(
                     sympyResult = res,
                     isSolving = false,
-                    graphableExpr = graphExpr
+                    graphableExpr = graphExpr,
+                    graphHandoff = graphHandoff
                 )
             }
 
@@ -306,12 +312,13 @@ class CalculatorViewModel internal constructor(
                 c = item.c,
                 lang = settingsSnap.language.code
             )
-            val graphExpr = inferGraphableExpr(item.a.ifBlank { _uiState.value.exprRaw }, res)
+            val graphHandoff = inferGraphHandoff(item.a.ifBlank { _uiState.value.exprRaw }, res)
             _uiState.update {
                 it.copy(
                     sympyResult = res,
                     isSolving = false,
-                    graphableExpr = graphExpr
+                    graphableExpr = graphHandoff?.primaryExpression,
+                    graphHandoff = graphHandoff
                 )
             }
             if (res.ok && !res.error && res.pendingOv) {
@@ -386,6 +393,7 @@ class CalculatorViewModel internal constructor(
         val latex = exprBuffer.toLatex(showCursor = true)
         val isPt = currentSettings.language.code.trim().lowercase().startsWith("pt")
         val spoken = exprBuffer.toSpokenText(isPt)
+        val graphHandoff = inferGraphHandoff(raw, null)
         _uiState.update { state ->
             state.copy(
                 exprLatex = latex,
@@ -395,7 +403,8 @@ class CalculatorViewModel internal constructor(
                 sympyResult = if (clearSympyResult) null else state.sympyResult,
                 showStepsSheet = if (clearSympyResult) false else state.showStepsSheet,
                 showInlineHistory = if (closeHistory) false else state.showInlineHistory,
-                graphableExpr = inferGraphableExpr(raw, null)
+                graphableExpr = graphHandoff?.primaryExpression,
+                graphHandoff = graphHandoff
             )
         }
     }
@@ -463,25 +472,11 @@ class CalculatorViewModel internal constructor(
         }
     }
 
-    internal fun inferGraphableExpr(cmd: String, res: SympyResult?): String? {
-        val trimmed = cmd.trim()
-        if (trimmed.isEmpty()) return null
-        // Extract inner integrand/body if calculus wrapper, or direct expression with x
-        val derivMatch = DERIVATIVE_EXPR_REGEX.matchEntire(trimmed)
-        if (derivMatch != null) return derivMatch.groupValues[1].trim()
+    internal fun inferGraphHandoff(cmd: String, res: SympyResult?): GraphHandoffPayload? =
+        HandoffSanitizer.inferCalculatorGraphPayload(cmd, res)
 
-        val intMatch = INTEGRAL_EXPR_REGEX.matchEntire(trimmed)
-        if (intMatch != null) return intMatch.groupValues[1].trim()
-
-        if (STANDALONE_X_REGEX.containsMatchIn(trimmed) && !trimmed.startsWith("lim ", ignoreCase = true) && !trimmed.startsWith("sum ", ignoreCase = true)) {
-            return trimmed
-        }
-        val r = res?.result?.trim().orEmpty()
-        if (STANDALONE_X_REGEX.containsMatchIn(r) && !r.contains("=") && r.length < 80) {
-            return r
-        }
-        return null
-    }
+    internal fun inferGraphableExpr(cmd: String, res: SympyResult?): String? =
+        HandoffSanitizer.inferGraphableExpr(cmd, res)
 
     class Factory(
         private val sympyBridge: SympyBridge,
@@ -496,12 +491,6 @@ class CalculatorViewModel internal constructor(
 
     companion object {
         private const val LIVE_EVAL_DEBOUNCE_MS = 60L
-        private val DERIVATIVE_EXPR_REGEX = Regex("""^\s*d\s*/\s*d[a-zA-Z]\s*\((.+)\)\s*$""")
-        private val INTEGRAL_EXPR_REGEX = Regex(
-            """^\s*integral\s+(?:from\s+.+?\s+to\s+.+?\s+(?:of\s+)?)?(.+?)\s*dx\s*$""",
-            RegexOption.IGNORE_CASE
-        )
-        private val STANDALONE_X_REGEX = Regex("""\bx\b""")
         private val ANS_REF_REGEX = Regex("""(?<![a-zA-Z_])ans(?![a-zA-Z0-9_])""")
 
         internal fun referencesAns(rustExpr: String): Boolean = ANS_REF_REGEX.containsMatchIn(rustExpr)

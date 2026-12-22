@@ -40,6 +40,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.ahmed.calculus.core.handoff.CalculatorHandoffPayload
+import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.core.sympy.SympySection
@@ -148,15 +150,15 @@ fun SymbolicResultCard(
     result: SympyResult,
     strings: UiStrings,
     isPt: Boolean,
-    plotCandidate: String?,
-    calcCandidate: String?,
+    plotCandidate: GraphHandoffPayload?,
+    calcCandidate: CalculatorHandoffPayload?,
     isExportingPdf: Boolean,
     pdfExportError: Boolean,
     onDismissPdfError: () -> Unit,
     onOpenSteps: () -> Unit,
     onExportPdf: () -> Unit,
-    onPlotInGraph: (String) -> Unit,
-    onOpenInCalculator: (String) -> Unit,
+    onPlotInGraph: (GraphHandoffPayload) -> Unit,
+    onOpenInCalculator: (CalculatorHandoffPayload) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val isError = result.error || !result.ok
