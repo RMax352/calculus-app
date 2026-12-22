@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """قسم المعادلات التفاضلية: خطوات رياضية فقط (بدون جمل شرح)، الحل بأكتر من طريقة، شروط ابتدائية عند أي نقطة."""
-import re, math
+import re
 import sympy as sp
 import compact as CP
 import engine as E

@@ -168,6 +168,174 @@ canceled_obj = json.loads(result_box.get('raw', '{}'))
 ck('cancel-returns-stopped-marker', canceled_obj.get('ok') is False and canceled_obj.get('result') == '■', str(canceled_obj))
 
 
+# 5) Concurrent live-typing, precompute_clean, and cancel_all thread-safety
+reset_state()
+orig_internal_run = api._run
+conc_errors = []
+
+
+def concurrent_stub_run(kind, a, b, c, d, include_curves=True):
+    for _ in range(5):
+        time.sleep(0.005)
+    return dict(ok=True, title='', steps=[], result='42')
+
+
+api._run = concurrent_stub_run
+try:
+    threads = []
+
+    def live_worker(idx):
+        try:
+            for j in range(12):
+                raw = api.run_limited('live', 'live_probe_%d_%d' % (idx, j), '', '', '', 2)
+                obj = json.loads(raw)
+                if not isinstance(obj, dict):
+                    conc_errors.append('non-dict live result')
+        except BaseException as exc:
+            conc_errors.append('live_worker: %r' % (exc,))
+
+    def smart_worker(idx):
+        try:
+            for j in range(6):
+                raw = api.run_limited('smart', 'smart_probe_%d_%d' % (idx, j), '', '', '', 2)
+                obj = json.loads(raw)
+                if not isinstance(obj, dict):
+                    conc_errors.append('non-dict smart result')
+        except BaseException as exc:
+            conc_errors.append('smart_worker: %r' % (exc,))
+
+    def cancel_worker():
+        try:
+            for _ in range(15):
+                api.precompute_clean()
+                api.cancel_all()
+                time.sleep(0.005)
+        except BaseException as exc:
+            conc_errors.append('cancel_worker: %r' % (exc,))
+
+    for i in range(4):
+        threads.append(threading.Thread(target=live_worker, args=(i,), daemon=True))
+    for i in range(2):
+        threads.append(threading.Thread(target=smart_worker, args=(i,), daemon=True))
+    threads.append(threading.Thread(target=cancel_worker, daemon=True))
+
+    for th in threads:
+        th.start()
+    for th in threads:
+        th.join(10.0)
+    still_alive = [th for th in threads if th.is_alive()]
+finally:
+    api._run = orig_internal_run
+
+ck('concurrent-live-cancel-no-errors', len(conc_errors) == 0, str(conc_errors[:5]))
+ck('concurrent-live-cancel-no-deadlock', len(still_alive) == 0, 'alive=%d' % len(still_alive))
+with api._LOCK:
+    ck('concurrent-live-list-drained', len(api._LIVE) == 0, 'live=%d' % len(api._LIVE))
+    ck('concurrent-active-list-drained', len(api._ACTIVE) == 0, 'active=%d' % len(api._ACTIVE))
+
+
+# 6) Concurrent _FAILCACHE population, eviction, and promotion under _LOCK
+reset_state()
+orig_internal_run = api._run
+fc_errors = []
+promote_state = {'fail_first': True}
+
+
+def failcache_stub_run(kind, a, b, c, d, include_curves=True):
+    if a == 'promote_key':
+        if promote_state['fail_first']:
+            return dict(ok=False, title='err', steps=[], result='fail', check='', error=True)
+        return dict(ok=True, title='ok', steps=[], result='7', check='')
+    if a.startswith('fail_'):
+        return dict(ok=False, title='err', steps=[], result='fail', check='', error=True)
+    return dict(ok=True, title='ok', steps=[], result='1', check='')
+
+
+api._run = failcache_stub_run
+try:
+    # Seed promote_key into _FAILCACHE first
+    r_fail = json.loads(api.run('smart', 'promote_key', '', '', ''))
+    ck('failcache-promote-seed-failed', r_fail.get('ok') is False)
+    promote_key = api._cache_key('smart', 'promote_key', '', '', '', True)
+    with api._LOCK:
+        seeded = promote_key in api._FAILCACHE
+    ck('failcache-promote-in-failcache', seeded)
+
+    # Flip to succeed and expire timestamp so next run promotes and pops _FAILCACHE under _LOCK
+    promote_state['fail_first'] = False
+    with api._LOCK:
+        api._FAILCACHE[promote_key] = (api._FAILCACHE[promote_key][0], 0.0)
+
+    fc_threads = []
+
+    def fc_writer(idx):
+        try:
+            for j in range(40):
+                q = 'fail_%d_%d' % (idx, j) if (j % 2 == 0) else 'ok_%d_%d' % (idx, j)
+                api.run('smart', q, '', '', '')
+            if idx == 0:
+                api.run('smart', 'promote_key', '', '', '')
+        except BaseException as exc:
+            fc_errors.append('fc_writer: %r' % (exc,))
+
+    for i in range(4):
+        fc_threads.append(threading.Thread(target=fc_writer, args=(i,), daemon=True))
+    for th in fc_threads:
+        th.start()
+    for th in fc_threads:
+        th.join(10.0)
+    fc_alive = [th for th in fc_threads if th.is_alive()]
+finally:
+    api._run = orig_internal_run
+
+ck('concurrent-failcache-no-errors', len(fc_errors) == 0, str(fc_errors[:5]))
+ck('concurrent-failcache-no-deadlock', len(fc_alive) == 0, 'alive=%d' % len(fc_alive))
+with api._LOCK:
+    ck('failcache-promoted-to-cache', promote_key in api._CACHE and promote_key not in api._FAILCACHE)
+
+
+# 7) Concurrent E._run_capped (including nested) and E._kill_compute thread-safety
+ck('engine-capped-lock-exists', hasattr(E, '_CAPPED_LOCK'))
+cap_errors = []
+
+
+def cap_worker(idx):
+    try:
+        for j in range(10):
+            if j % 3 == 0:
+                def outer():
+                    return E._run_capped(lambda: (time.sleep(0.005), idx + j)[1], 1.0)[0]
+                E._run_capped(outer, 1.0)
+            else:
+                E._run_capped(lambda: (time.sleep(0.005), idx * j)[1], 1.0)
+    except BaseException as exc:
+        cap_errors.append('cap_worker: %r' % (exc,))
+
+
+def cap_killer():
+    try:
+        for _ in range(15):
+            E._kill_compute()
+            time.sleep(0.005)
+    except BaseException as exc:
+        cap_errors.append('cap_killer: %r' % (exc,))
+
+
+cap_threads = [threading.Thread(target=cap_worker, args=(i,), daemon=True) for i in range(4)]
+cap_threads.append(threading.Thread(target=cap_killer, daemon=True))
+for th in cap_threads:
+    th.start()
+for th in cap_threads:
+    th.join(10.0)
+cap_alive = [th for th in cap_threads if th.is_alive()]
+E._kill_compute()
+
+ck('concurrent-capped-no-errors', len(cap_errors) == 0, str(cap_errors[:5]))
+ck('concurrent-capped-no-deadlock', len(cap_alive) == 0, 'alive=%d' % len(cap_alive))
+with E._CAPPED_LOCK:
+    ck('concurrent-capped-pruned-clean', all(th.is_alive() for th in E._CAPPED))
+
+
 print('---')
 if FAIL:
     print('bridge_fastpath_cancel_suite FAILED: %d (%s)' % (len(FAIL), ', '.join(FAIL)))

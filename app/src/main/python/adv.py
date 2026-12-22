@@ -1,9 +1,8 @@
 # -*- coding: utf-8 -*-
 """ميزات متقدمة: معادلات، مصفوفات، لابلاس، فورييه، متجهات، أعداد مركبة، إحصاء، هندسة."""
-import json, math, random, re
+import math, random, re
 import sympy as sp
-from engine import (x, y, z, t, P, S, same, same_numeric_all, InputError, norm, LOCALS, TR, safe_parse)
-from sympy.parsing.sympy_parser import parse_expr
+from engine import (x, y, z, t, P, S, same, same_numeric_all, InputError, norm, LOCALS, safe_parse)
 from runtime_utils import get_logger, log_suppressed, split_top_level
 
 _LOG = get_logger("adv")
