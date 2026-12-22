@@ -1202,10 +1202,23 @@ def autovar(f):
 
 import sys as _sys, time as _time
 class _Deadline(BaseException): pass
+class _LocalDeadline(BaseException): pass
+def _check_deadline(min_remaining=0.05):
+    end = getattr(_TLS, 'end', None)
+    if end is not None and (end - _time.time()) <= min_remaining:
+        raise _Deadline()
 def with_deadline(fn, secs):
-    end = _time.time() + secs
+    now = _time.time()
+    parent_end = getattr(_TLS, 'end', None)
+    if parent_end is not None and now >= parent_end:
+        raise _Deadline()
+    end = now + secs
     def tr(frame, event, arg):
-        if _time.time() > end: raise _Deadline()
+        t = _time.time()
+        if parent_end is not None and t >= parent_end:
+            raise _Deadline()
+        if t > end:
+            raise _LocalDeadline()
         return tr
     old = _sys.gettrace(); _sys.settrace(tr)
     try: return fn()
@@ -1342,8 +1355,9 @@ def _integral_sym(expr, a=None, b=None):
             if _err is not None: raise RuntimeError('steps')
             _n0 = len(st); _rule_ar(rule, st)
             st[_n0:] = [re.sub(r'(?<![A-Za-z])_u\b', 'u', s_).replace('d_u', 'du') for s_ in st[_n0:]]
-        except BaseException:
+        except Exception:
             st.append(f"مفيش قاعدة مباشرة تنطبق على ∫ {S(f)} d{x}، فبنحسبها بالطريقة الرمزية ونتحقق منها بالاشتقاق")
+        _check_deadline()
         F = sp.integrate(f, x)
     if F.has(sp.Piecewise) or F.has(sp.meijerg):
         try:
@@ -1376,21 +1390,25 @@ def _integral_sym(expr, a=None, b=None):
         def _simp(z):
             if sp.count_ops(z) > 40 or z.has(sp.log): return z
             try: return with_deadline(lambda: sp.simplify(z), 5)
-            except BaseException: return z
+            except (_LocalDeadline, Exception): return z
         try:
             import mpmath as _mp
             _fn = sp.lambdify(x, f, 'mpmath')
             if A.is_number and B.is_number and A.is_finite and B.is_finite:
                 _q = _mp.quad(_fn, [float(A), float(B)])
                 if not (abs(complex(sp.N(val)) - complex(_q)) <= 1e-6 * (1 + abs(_q))):
+                    _check_deadline()
                     val = sp.integrate(f, (x, A, B))
             else:
+                _check_deadline()
                 val = sp.integrate(f, (x, A, B))
         except Exception:
+            _check_deadline()
             val = sp.integrate(f, (x, A, B))
         try:
             if A.is_number and B.is_number and A.is_finite and B.is_finite and len(st) < 40:
                 from sympy.integrals import manualintegrate as _mi
+                _check_deadline()
                 _F = _mi.manualintegrate(f, x)
                 if not _F.has(sp.Integral) and not _F.has(sp.Abs) and _num_same(sp.diff(_F, x), f, x) is not False:
                     _fb, _fa = _F.subs(x, B), _F.subs(x, A)
