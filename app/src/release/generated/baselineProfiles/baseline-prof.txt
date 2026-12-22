@@ -25,6 +25,8 @@ Lcom/ahmed/calculus/core/history/**;
 HSPLcom/ahmed/calculus/core/history/**;->**(**)**
 Lcom/ahmed/calculus/core/expr/**;
 HSPLcom/ahmed/calculus/core/expr/**;->**(**)**
+Lcom/ahmed/calculus/core/latex/**;
+HSPLcom/ahmed/calculus/core/latex/**;->**(**)**
 Lcom/ahmed/calculus/core/rust/**;
 HSPLcom/ahmed/calculus/core/rust/**;->**(**)**
 Lcom/ahmed/calculus/core/sympy/**;

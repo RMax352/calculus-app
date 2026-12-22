@@ -7,6 +7,7 @@ import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
 import androidx.test.uiautomator.Until
+import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -52,6 +53,7 @@ class BaselineProfileGenerator {
             // Trace navigation drawer and primary destinations in CalculusApp
             navigateViaDrawer(device, "Gráficos", "Graphing")
             navigateViaDrawer(device, "Ferramentas", "Tools")
+            navigateViaDrawer(device, "Biblioteca e Histórico", "Library & History")
             navigateViaDrawer(device, "Configurações", "Settings")
             navigateViaDrawer(device, "Calculadora", "Calculator")
         }
@@ -62,22 +64,30 @@ class BaselineProfileGenerator {
         ptLabel: String,
         enLabel: String
     ) {
-        val drawerButton = listOf(
-            "Calculadora", "Calculator",
-            "Gráficos", "Graphing",
-            "Ferramentas", "Tools",
-            "Biblioteca", "Library",
-            "Configurações", "Settings"
-        ).firstNotNullOfOrNull { desc ->
+        val drawerDescriptions = listOf(
+            "Abrir menu de navegação",
+            "Open navigation menu"
+        )
+        val drawerButton = drawerDescriptions.firstNotNullOfOrNull { desc ->
             device.findObject(By.desc(desc))
+        } ?: drawerDescriptions.firstNotNullOfOrNull { desc ->
+            device.wait(Until.findObject(By.desc(desc)), 2_000)
         }
 
-        drawerButton?.click()
+        assertNotNull(
+            "Navigation drawer button not found (expected one of: $drawerDescriptions)",
+            drawerButton
+        )
+        drawerButton!!.click()
         device.waitForIdle()
 
         val destination = device.wait(Until.findObject(By.text(ptLabel)), 2_000)
             ?: device.wait(Until.findObject(By.text(enLabel)), 2_000)
-        destination?.click()
+        assertNotNull(
+            "Navigation drawer destination not found (expected '$ptLabel' or '$enLabel')",
+            destination
+        )
+        destination!!.click()
         device.waitForIdle()
     }
 }

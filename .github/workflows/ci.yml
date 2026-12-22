@@ -81,6 +81,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Run Kotlin JVM unit tests
         run: ./gradlew :app:testDebugUnitTest --stacktrace
+      - name: Compile baseline profile generator module
+        run: ./gradlew :baselineprofile:compileNonMinifiedReleaseKotlin --stacktrace
 
   offline-manifest-check:
     name: Offline & Zero-WebView Policy Check
@@ -154,12 +156,12 @@ jobs:
           echo "Changed files in PR:"
           echo "$CHANGED_FILES"
 
-          if echo "$CHANGED_FILES" | grep -qE '^(app/build\.gradle|build\.gradle|settings\.gradle|gradle\.properties|gradle/wrapper/.*|app/proguard-rules\.pro|app/src/main/AndroidManifest\.xml|rust/Cargo\.toml|rust/calc-core/Cargo\.toml|rust/calc-core/src/jni_bridge\.rs|\.github/workflows/ci\.yml)$'; then
+          if echo "$CHANGED_FILES" | grep -qE '^(app/build\.gradle|build\.gradle|settings\.gradle|gradle\.properties|gradle/wrapper/.*|app/proguard-rules\.pro|app/src/main/AndroidManifest\.xml|app/src/release/.*|baselineprofile/.*|rust/Cargo\.toml|rust/calc-core/Cargo\.toml|rust/calc-core/src/jni_bridge\.rs|\.github/workflows/ci\.yml)$'; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
-            echo "Build/manifest/ProGuard/JNI files changed: release-apk-verify enabled"
+            echo "Build/manifest/ProGuard/baseline-profile/JNI files changed: release-apk-verify enabled"
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "No build/manifest/ProGuard/JNI changes: skipping release-apk-verify on PR"
+            echo "No build/manifest/ProGuard/baseline-profile/JNI changes: skipping release-apk-verify on PR"
           fi
 
   release-apk-verify:
@@ -211,7 +213,7 @@ jobs:
           ls -lh ../../app/src/main/jniLibs/arm64-v8a/libcalc_core.so
       - name: Build R8 release APK
         run: ./gradlew :app:assembleRelease -Pabis=arm64-v8a --stacktrace
-      - name: Verify libcalc_core.so packaging and zero network permissions via aapt2
+      - name: Verify libcalc_core.so, baseline.prof packaging, and zero network permissions via aapt2
         run: |
           APK="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK" ]; then
@@ -223,6 +225,12 @@ jobs:
           echo "Checking native library packaging in APK..."
           if ! unzip -l "$APK" | grep -q "lib/arm64-v8a/libcalc_core.so"; then
             echo "ERROR: lib/arm64-v8a/libcalc_core.so is missing from $APK"
+            exit 1
+          fi
+
+          echo "Checking baseline profile packaging in APK..."
+          if ! unzip -l "$APK" | grep -q "assets/dexopt/baseline.prof"; then
+            echo "ERROR: assets/dexopt/baseline.prof is missing from $APK"
             exit 1
           fi
 
@@ -239,4 +247,4 @@ jobs:
             echo "ERROR: Forbidden network permission found in release APK!"
             exit 1
           fi
-          echo "Release APK verified: libcalc_core.so present and zero network permissions"
+          echo "Release APK verified: libcalc_core.so and baseline.prof present, zero network permissions"
