@@ -1,6 +1,7 @@
-import json,time,re,mpmath as mp,sympy as sp,api,engine as E
+import json,sys,time,re,mpmath as mp,sympy as sp,api,engine as E
 P=E.P;x=E.x
 F=['x^9*ln(x^2+1)^3/(x^2+1)^5','(x^7*ln(x^2+3))/((x^2+3)^4)','x^2/(x+1)','sin(x)/x','(x^5*ln(x^2+1))/((x^2+1)^3)','ln(x)/x','1/(1+1/x)','(x+1)/(x^2+1)','x*sin(x)/(1+x^2)','e^x/(1+e^x)','sin(x)/cos(x)^2','(x^2+1)/(x^2-1)','1/(x*ln(x))','sqrt(x)/(1+x)','x^3/(x^2+1)','cos(x)/(1+sin(x)^2)','ln(x)/sqrt(x)','1/(x^2+4)','x/(x^2+1)^2','(2*x+3)/(x^2+3*x+5)','x*e^x/(1+x)^2','tan(x)']
+NON_ELEM_INT={'x*sin(x)/(1+x^2)'}
 bad=[];slow=[]
 def res(q):
     t=time.time();r=json.loads(api.run('smart',q,'','',''));dt=time.time()-t
@@ -22,11 +23,14 @@ for f in F:
     # integral
     r=res('integral '+f+' dx')
     try:
-        if not r.get('ok'): raise Exception('notok '+str(r.get('result'))[:50])
-        Fn=lambda t: val(r['result'],t)
-        for v in pts:
-            h=1e-5; ref=complex(fn(v)); got=(Fn(v+h)-Fn(v-h))/(2*h)
-            assert abs(got-ref)<1e-5*(1+abs(ref)),(got,ref)
+        if f in NON_ELEM_INT and not r.get('ok') and str(r.get('result','')).startswith('\u2204'):
+            pass
+        else:
+            if not r.get('ok'): raise Exception('notok '+str(r.get('result'))[:50])
+            Fn=lambda t: val(r['result'],t)
+            for v in pts:
+                h=1e-5; ref=complex(fn(v)); got=(Fn(v+h)-Fn(v-h))/(2*h)
+                assert abs(got-ref)<1e-5*(1+abs(ref)),(got,ref)
     except Exception as e: bad.append(('int',f,r.get('result'),repr(e)[:80]))
     # definite
     r=res('integral '+f+' from 2 to 3 dx')
@@ -42,3 +46,4 @@ for f,p,ref in lims:
         assert abs(got-ref)<1e-4,(got,ref)
     except Exception as e: bad.append(('lim',f,r.get('result'),repr(e)[:80]))
 print('FAILS',len(bad));[print(b) for b in bad];print('slow',slow)
+sys.exit(1 if bad else 0)

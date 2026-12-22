@@ -1,4 +1,4 @@
-import json, random, re, time, sympy as sp, api, engine as E
+import json, random, re, sys, time, sympy as sp, api, engine as E
 x = E.x; random.seed(11); bad = 0; n = 0
 fs = ['x^3-3x', 'x^2-4', 'x^4-2x^2', '1/(x-1)', 'x^2/(x^2+1)', 'ln(x)', 'sqrt(x)', 'x*e^(-x)', 'x^3+x', 'sin(x)', '(x^2-1)/(x^2+1)', 'e^x/(1+e^x)', 'abs(x)', '1/x']
 for _ in range(14):
@@ -37,3 +37,4 @@ for t in fs:
                 if ivs and not inside(val.real): bad += 1; print('OUT OF RANGE', t, v, val, rm.group(1))
             except Exception: pass
 print('analyze_suite cases', n, 'fails', bad)
+sys.exit(1 if bad else 0)

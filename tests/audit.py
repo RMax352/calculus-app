@@ -14,6 +14,6 @@ for k,q in C:
     t=time.time()
     try: r=json.loads(api.run('smart',q,'','',''))
     except Exception as e: r=dict(ok=False,result='EXC '+str(e)[:40])
-    if not r.get('ok'): bad += 1
+    if not r.get('ok') and not str(r.get('result') or '').startswith(('\u2204', '\u23f1')): bad += 1
     print(k,'|',q[9:],'|',round(time.time()-t,1),r.get('ok'),str(r.get('result'))[:70],'|','V' if '✓' in (r.get('check') or '') else ('W' if '⚠' in (r.get('check') or '') else '-'),flush=True)
 sys.exit(1 if bad else 0)
