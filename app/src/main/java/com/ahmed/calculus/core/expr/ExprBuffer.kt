@@ -125,10 +125,10 @@ class ExprBuffer {
         val numSlot = newSlot()
         val denSlot = newSlot()
         if (absorbLeft && idx > 0) {
-            val absorbed = extractPrecedingOperand(slot, idx)
+            val absorbed = extractPrecedingOperand(slot, idx, allowPow = true)
             if (absorbed != null) {
                 val (startIdx, nodes) = absorbed
-                numSlot.nodes.addAll(nodes)
+                numSlot.nodes.addAll(stripOuterParens(nodes))
                 val frac = MathNode.Frac(numSlot, denSlot)
                 slot.nodes.add(startIdx, frac)
                 cursor = Cursor(denSlot.id, 0)
@@ -149,7 +149,7 @@ class ExprBuffer {
             val absorbed = extractPrecedingOperand(slot, idx)
             if (absorbed != null) {
                 val (startIdx, nodes) = absorbed
-                baseSlot.nodes.addAll(nodes)
+                baseSlot.nodes.addAll(stripOuterParens(nodes))
                 val pow = MathNode.Pow(baseSlot, expSlot)
                 slot.nodes.add(startIdx, pow)
                 cursor = Cursor(expSlot.id, 0)
@@ -214,7 +214,11 @@ class ExprBuffer {
     /**
      * Extracts a contiguous operand immediately preceding [idx] in [slot] (for Pow/Frac absorption).
      */
-    private fun extractPrecedingOperand(slot: Slot, idx: Int): Pair<Int, List<MathNode>>? {
+    private fun extractPrecedingOperand(
+        slot: Slot,
+        idx: Int,
+        allowPow: Boolean = false
+    ): Pair<Int, List<MathNode>>? {
         if (idx <= 0) return null
         val prev = slot.nodes[idx - 1]
         return when (prev) {
@@ -240,7 +244,6 @@ class ExprBuffer {
                     start--
                 }
                 if (depth != 0 || start < 0) return null
-                // Strip outer matching parens if they wrap the entire operand, or keep them.
                 val slice = slot.nodes.subList(start, idx).toList()
                 slot.nodes.subList(start, idx).clear()
                 start to slice
@@ -270,8 +273,12 @@ class ExprBuffer {
                 val removed = slot.nodes.removeAt(idx - 1)
                 (idx - 1) to listOf(removed)
             }
+            is MathNode.Pow -> {
+                if (!allowPow) return null
+                val removed = slot.nodes.removeAt(idx - 1)
+                (idx - 1) to listOf(removed)
+            }
             is MathNode.Op,
-            is MathNode.Pow,
             is MathNode.Command,
             is MathNode.Deriv,
             is MathNode.Integral,
@@ -605,7 +612,31 @@ class ExprBuffer {
                     target.nodes.add(MathNode.Op(OpKind.MUL))
                     i++
                 }
-                ch == '/' || ch == '÷' -> {
+                ch == '/' -> {
+                    val num = extractPrecedingOperand(target, target.nodes.size, allowPow = true)
+                    if (num != null && i + 1 < s.length) {
+                        val (denRaw, nextIdx) = readDivisorSlice(s, i + 1)
+                        if (denRaw.isNotEmpty()) {
+                            val numSlot = newSlot().apply { nodes.addAll(stripOuterParens(num.second)) }
+                            val denSlot = newSlot()
+                            val denUnwrapped = unwrapOuterParensString(denRaw)
+                            parseIntoSlot(denUnwrapped, denSlot)
+                            target.nodes.add(num.first, MathNode.Frac(numSlot, denSlot))
+                            i = nextIdx
+                        } else {
+                            target.nodes.addAll(num.first, num.second)
+                            target.nodes.add(MathNode.Op(OpKind.DIV))
+                            i++
+                        }
+                    } else {
+                        if (num != null) {
+                            target.nodes.addAll(num.first, num.second)
+                        }
+                        target.nodes.add(MathNode.Op(OpKind.DIV))
+                        i++
+                    }
+                }
+                ch == '÷' -> {
                     target.nodes.add(MathNode.Op(OpKind.DIV))
                     i++
                 }
@@ -614,7 +645,7 @@ class ExprBuffer {
                     val base = extractPrecedingOperand(target, target.nodes.size)
                     if (base != null && i + 1 < s.length) {
                         val (expText, nextIdx) = readExponentSlice(s, i + 1)
-                        val baseSlot = newSlot().apply { nodes.addAll(base.second) }
+                        val baseSlot = newSlot().apply { nodes.addAll(stripOuterParens(base.second)) }
                         val expSlot = newSlot()
                         parseIntoSlot(expText, expSlot)
                         target.nodes.add(base.first, MathNode.Pow(baseSlot, expSlot))
@@ -645,6 +676,25 @@ class ExprBuffer {
                     i++
                 }
                 ch == '(' -> {
+                    val closeIdx = findMatchingParen(s, i)
+                    if (closeIdx > i) {
+                        val inner = s.substring(i + 1, closeIdx)
+                        if (isTopLevelFractionOnly(inner)) {
+                            val tempSlot = Slot("__tmp__")
+                            parseIntoSlot(inner, tempSlot)
+                            if (tempSlot.nodes.size == 1 && tempSlot.nodes[0] is MathNode.Frac) {
+                                target.nodes.add(tempSlot.nodes[0])
+                                i = closeIdx + 1
+                                continue
+                            } else {
+                                target.nodes.add(MathNode.Paren(true))
+                                target.nodes.addAll(tempSlot.nodes)
+                                target.nodes.add(MathNode.Paren(false))
+                                i = closeIdx + 1
+                                continue
+                            }
+                        }
+                    }
                     target.nodes.add(MathNode.Paren(true))
                     i++
                 }
@@ -693,36 +743,145 @@ class ExprBuffer {
                     }
                     val word = s.substring(i, end)
                     val lower = word.lowercase()
-                    if (end < s.length && s[end] == '(' && lower in KNOWN_FUNCS) {
+                    if (end < s.length && s[end] == '(') {
                         val closeIdx = findMatchingParen(s, end)
                         val inner = if (closeIdx > end) s.substring(end + 1, closeIdx) else s.substring(end + 1)
-                        val argSlot = newSlot()
-                        parseIntoSlot(inner, argSlot)
-                        if (lower == "sqrt") {
-                            target.nodes.add(MathNode.Sqrt(null, argSlot))
-                        } else {
-                            target.nodes.add(MathNode.Func(lower, argSlot))
-                        }
-                        i = if (closeIdx > end) closeIdx + 1 else s.length
-                    } else {
-                        when (lower) {
-                            "pi" -> target.nodes.add(MathNode.Const(ConstKind.PI))
-                            "e" -> target.nodes.add(MathNode.Const(ConstKind.E))
-                            "oo", "inf" -> target.nodes.add(MathNode.Const(ConstKind.INF))
-                            "ans" -> target.nodes.add(MathNode.Const(ConstKind.ANS))
-                            "theta", "phi", "rho", "alpha", "beta", "gamma", "omega", "lambda", "mu", "sigma", "tau" ->
-                                target.nodes.add(MathNode.Var(lower))
-                            else -> {
-                                if (word.length == 1) {
-                                    target.nodes.add(MathNode.Var(word))
+                        val nextAfterCall = if (closeIdx > end) closeIdx + 1 else s.length
+                        when {
+                            lower == "root" -> {
+                                val args = splitTopLevelArgs(inner)
+                                if (args.size == 2) {
+                                    val radSlot = newSlot()
+                                    val idxSlot = newSlot()
+                                    parseIntoSlot(args[0], radSlot)
+                                    parseIntoSlot(args[1], idxSlot)
+                                    target.nodes.add(MathNode.Sqrt(idxSlot, radSlot))
                                 } else {
-                                    // Split implicit multi-variable letters like "xy" -> x, y
-                                    for (c in word) {
-                                        target.nodes.add(MathNode.Var(c.toString()))
-                                    }
+                                    val radSlot = newSlot()
+                                    parseIntoSlot(inner, radSlot)
+                                    target.nodes.add(MathNode.Sqrt(null, radSlot))
                                 }
+                                i = nextAfterCall
+                            }
+                            lower == "diff" -> {
+                                val args = splitTopLevelArgs(inner)
+                                if (args.size >= 2) {
+                                    val bodySlot = newSlot()
+                                    parseIntoSlot(args[0], bodySlot)
+                                    val variable = args[1].trim().ifEmpty { "x" }
+                                    target.nodes.add(MathNode.Deriv(variable, bodySlot))
+                                } else {
+                                    val argSlot = newSlot()
+                                    parseIntoSlot(inner, argSlot)
+                                    target.nodes.add(MathNode.Func(lower, argSlot))
+                                }
+                                i = nextAfterCall
+                            }
+                            lower == "integral" -> {
+                                val args = splitTopLevelArgs(inner)
+                                if (args.size == 2) {
+                                    val bodySlot = newSlot()
+                                    parseIntoSlot(args[0], bodySlot)
+                                    val spec = args[1].trim()
+                                    if (isWrappedInMatchingParens(spec)) {
+                                        val tupleParts = splitTopLevelArgs(spec.substring(1, spec.length - 1))
+                                        if (tupleParts.size == 3) {
+                                            val variable = tupleParts[0].trim().ifEmpty { "x" }
+                                            val loSlot = newSlot()
+                                            val hiSlot = newSlot()
+                                            parseIntoSlot(tupleParts[1], loSlot)
+                                            parseIntoSlot(tupleParts[2], hiSlot)
+                                            target.nodes.add(MathNode.Integral(bodySlot, variable, loSlot, hiSlot))
+                                        } else {
+                                            target.nodes.add(MathNode.Integral(bodySlot, spec.ifEmpty { "x" }, null, null))
+                                        }
+                                    } else {
+                                        target.nodes.add(MathNode.Integral(bodySlot, spec.ifEmpty { "x" }, null, null))
+                                    }
+                                } else if (args.size == 4) {
+                                    val bodySlot = newSlot()
+                                    val loSlot = newSlot()
+                                    val hiSlot = newSlot()
+                                    parseIntoSlot(args[0], bodySlot)
+                                    val variable = args[1].trim().ifEmpty { "x" }
+                                    parseIntoSlot(args[2], loSlot)
+                                    parseIntoSlot(args[3], hiSlot)
+                                    target.nodes.add(MathNode.Integral(bodySlot, variable, loSlot, hiSlot))
+                                } else {
+                                    val argSlot = newSlot()
+                                    parseIntoSlot(inner, argSlot)
+                                    target.nodes.add(MathNode.Func(lower, argSlot))
+                                }
+                                i = nextAfterCall
+                            }
+                            lower == "limit" -> {
+                                val args = splitTopLevelArgs(inner)
+                                if (args.size == 3) {
+                                    val bodySlot = newSlot()
+                                    val targetSlot = newSlot()
+                                    parseIntoSlot(args[0], bodySlot)
+                                    val variable = args[1].trim().ifEmpty { "x" }
+                                    parseIntoSlot(args[2], targetSlot)
+                                    target.nodes.add(MathNode.Limit(variable, targetSlot, bodySlot))
+                                } else {
+                                    val argSlot = newSlot()
+                                    parseIntoSlot(inner, argSlot)
+                                    target.nodes.add(MathNode.Func(lower, argSlot))
+                                }
+                                i = nextAfterCall
+                            }
+                            lower == "sum" -> {
+                                val args = splitTopLevelArgs(inner)
+                                if (args.size == 4) {
+                                    val bodySlot = newSlot()
+                                    val loSlot = newSlot()
+                                    val hiSlot = newSlot()
+                                    parseIntoSlot(args[0], bodySlot)
+                                    val variable = args[1].trim().ifEmpty { "n" }
+                                    parseIntoSlot(args[2], loSlot)
+                                    parseIntoSlot(args[3], hiSlot)
+                                    target.nodes.add(MathNode.Sum(variable, loSlot, hiSlot, bodySlot))
+                                } else if (args.size == 2 && isWrappedInMatchingParens(args[1].trim())) {
+                                    val spec = args[1].trim()
+                                    val tupleParts = splitTopLevelArgs(spec.substring(1, spec.length - 1))
+                                    if (tupleParts.size == 3) {
+                                        val bodySlot = newSlot()
+                                        val loSlot = newSlot()
+                                        val hiSlot = newSlot()
+                                        parseIntoSlot(args[0], bodySlot)
+                                        val variable = tupleParts[0].trim().ifEmpty { "n" }
+                                        parseIntoSlot(tupleParts[1], loSlot)
+                                        parseIntoSlot(tupleParts[2], hiSlot)
+                                        target.nodes.add(MathNode.Sum(variable, loSlot, hiSlot, bodySlot))
+                                    } else {
+                                        val argSlot = newSlot()
+                                        parseIntoSlot(inner, argSlot)
+                                        target.nodes.add(MathNode.Func(lower, argSlot))
+                                    }
+                                } else {
+                                    val argSlot = newSlot()
+                                    parseIntoSlot(inner, argSlot)
+                                    target.nodes.add(MathNode.Func(lower, argSlot))
+                                }
+                                i = nextAfterCall
+                            }
+                            lower in KNOWN_FUNCS -> {
+                                val argSlot = newSlot()
+                                parseIntoSlot(inner, argSlot)
+                                if (lower == "sqrt") {
+                                    target.nodes.add(MathNode.Sqrt(null, argSlot))
+                                } else {
+                                    target.nodes.add(MathNode.Func(lower, argSlot))
+                                }
+                                i = nextAfterCall
+                            }
+                            else -> {
+                                parseIdentifierWord(word, lower, target)
+                                i = end
                             }
                         }
+                    } else {
+                        parseIdentifierWord(word, lower, target)
                         i = end
                     }
                 }
@@ -731,34 +890,242 @@ class ExprBuffer {
         }
     }
 
+    private fun parseIdentifierWord(word: String, lower: String, target: Slot) {
+        when (lower) {
+            "pi" -> target.nodes.add(MathNode.Const(ConstKind.PI))
+            "e" -> target.nodes.add(MathNode.Const(ConstKind.E))
+            "oo", "inf" -> target.nodes.add(MathNode.Const(ConstKind.INF))
+            "ans" -> target.nodes.add(MathNode.Const(ConstKind.ANS))
+            "theta", "phi", "rho", "alpha", "beta", "gamma", "omega", "lambda", "mu", "sigma", "tau" ->
+                target.nodes.add(MathNode.Var(lower))
+            else -> {
+                if (word.length == 1) {
+                    target.nodes.add(MathNode.Var(word))
+                } else {
+                    // Split implicit multi-variable letters like "xy" -> x, y
+                    for (c in word) {
+                        target.nodes.add(MathNode.Var(c.toString()))
+                    }
+                }
+            }
+        }
+    }
+
     private fun readExponentSlice(s: String, start: Int): Pair<String, Int> {
         var i = start
         while (i < s.length && s[i].isWhitespace()) i++
         if (i >= s.length) return "" to i
+
+        val (rawSlice, afterAtom, isParenthesized) = readPrimaryExponentAtom(s, i)
+        var scan = afterAtom
+        while (scan < s.length && s[scan].isWhitespace()) scan++
+        if (scan < s.length && s[scan] == '^') {
+            val (chainedExp, chainedEnd) = readExponentSlice(s, scan + 1)
+            return "$rawSlice^$chainedExp" to chainedEnd
+        }
+        val unwrapped = if (isParenthesized && rawSlice.length >= 2 && rawSlice.first() == '(' && rawSlice.last() == ')') {
+            rawSlice.substring(1, rawSlice.length - 1)
+        } else if (isParenthesized && rawSlice.startsWith("(")) {
+            rawSlice.substring(1)
+        } else {
+            rawSlice
+        }
+        return unwrapped to afterAtom
+    }
+
+    private fun readPrimaryExponentAtom(s: String, i: Int): Triple<String, Int, Boolean> {
         if (s[i] == '(') {
             val end = findMatchingParen(s, i)
             return if (end > i) {
-                s.substring(i + 1, end) to (end + 1)
+                Triple(s.substring(i, end + 1), end + 1, true)
             } else {
-                s.substring(i + 1) to s.length
+                Triple(s.substring(i), s.length, true)
             }
         }
-        if (s[i] == '-' && i + 1 < s.length) {
+        if ((s[i] == '-' || s[i] == '−') && i + 1 < s.length) {
             var j = i + 1
-            while (j < s.length && (s[j].isLetterOrDigit() || s[j] == '.')) j++
+            if (s[j] == '(') {
+                val end = findMatchingParen(s, j)
+                j = if (end > j) end + 1 else s.length
+            } else {
+                while (j < s.length && (s[j].isLetterOrDigit() || s[j] == '.' || s[j] == '_')) j++
+                if (j < s.length && s[j] == '(') {
+                    val end = findMatchingParen(s, j)
+                    j = if (end > j) end + 1 else s.length
+                }
+            }
+            return Triple(s.substring(i, j), j, false)
+        }
+        var j = i
+        if (s[j] == 'π' || s[j] == '∞' || s[j] == 'θ') {
+            j++
+        } else if (s[j] == '√') {
+            j++
             if (j < s.length && s[j] == '(') {
                 val end = findMatchingParen(s, j)
                 j = if (end > j) end + 1 else s.length
             }
-            return s.substring(i, j) to j
+        } else {
+            while (j < s.length && (s[j].isLetterOrDigit() || s[j] == '.' || s[j] == '_')) j++
+            if (j < s.length && s[j] == '(') {
+                val end = findMatchingParen(s, j)
+                j = if (end > j) end + 1 else s.length
+            }
         }
+        return Triple(s.substring(i, j), j, false)
+    }
+
+    private fun readDivisorSlice(s: String, start: Int): Pair<String, Int> {
+        var i = start
+        while (i < s.length && s[i].isWhitespace()) i++
+        if (i >= s.length) return "" to i
+
         var j = i
-        while (j < s.length && (s[j].isLetterOrDigit() || s[j] == '.')) j++
-        if (j < s.length && s[j] == '(') {
-            val end = findMatchingParen(s, j)
-            j = if (end > j) end + 1 else s.length
+        if ((s[j] == '-' || s[j] == '−') && j + 1 < s.length) {
+            j++
+            while (j < s.length && s[j].isWhitespace()) j++
+            if (j >= s.length) return "" to i
         }
-        return s.substring(i, j) to j
+
+        when {
+            s[j] == '(' -> {
+                val end = findMatchingParen(s, j)
+                j = if (end > j) end + 1 else s.length
+            }
+            s[j] == '[' -> {
+                val end = findMatchingBracket(s, j)
+                j = if (end > j) end + 1 else s.length
+            }
+            s[j] == '√' -> {
+                j++
+                if (j < s.length && s[j] == '(') {
+                    val end = findMatchingParen(s, j)
+                    j = if (end > j) end + 1 else s.length
+                }
+            }
+            s[j] in '0'..'9' || s[j] == '.' -> {
+                while (j < s.length && (s[j] in '0'..'9' || s[j] == '.')) j++
+            }
+            s[j].isLetter() -> {
+                while (j < s.length && (s[j].isLetterOrDigit() || s[j] == '_')) j++
+                if (j < s.length && s[j] == '(') {
+                    val end = findMatchingParen(s, j)
+                    j = if (end > j) end + 1 else s.length
+                }
+            }
+            s[j] == 'π' || s[j] == '∞' || s[j] == 'θ' -> {
+                j++
+            }
+            else -> return "" to i
+        }
+
+        // Consume postfix operators and exponent chains that bind tighter than '/'
+        while (j < s.length) {
+            var scan = j
+            while (scan < s.length && s[scan].isWhitespace()) scan++
+            if (scan >= s.length) break
+            when (s[scan]) {
+                '!', '%', '\'', '′' -> j = scan + 1
+                '^' -> {
+                    val (_, expEnd) = readExponentSlice(s, scan + 1)
+                    if (expEnd <= scan + 1) break
+                    j = expEnd
+                }
+                else -> break
+            }
+        }
+        return s.substring(i, j).trim() to j
+    }
+
+    private fun isTopLevelFractionOnly(inner: String): Boolean {
+        var parenDepth = 0
+        var bracketDepth = 0
+        var hasTopLevelSlash = false
+        for (k in inner.indices) {
+            when (inner[k]) {
+                '(' -> parenDepth++
+                ')' -> parenDepth--
+                '[' -> bracketDepth++
+                ']' -> bracketDepth--
+                '/' -> if (parenDepth == 0 && bracketDepth == 0) hasTopLevelSlash = true
+                '+', '-', '−', '*', '×', '·', '=', ',' -> {
+                    if (parenDepth == 0 && bracketDepth == 0) return false
+                }
+            }
+        }
+        return hasTopLevelSlash
+    }
+
+    private fun splitTopLevelArgs(inner: String): List<String> {
+        val result = mutableListOf<String>()
+        var parenDepth = 0
+        var bracketDepth = 0
+        var start = 0
+        for (k in inner.indices) {
+            when (inner[k]) {
+                '(' -> parenDepth++
+                ')' -> parenDepth--
+                '[' -> bracketDepth++
+                ']' -> bracketDepth--
+                ',' -> if (parenDepth == 0 && bracketDepth == 0) {
+                    result.add(inner.substring(start, k).trim())
+                    start = k + 1
+                }
+            }
+        }
+        result.add(inner.substring(start).trim())
+        return result
+    }
+
+    private fun isWrappedInMatchingParens(nodes: List<MathNode>): Boolean {
+        if (nodes.size < 2) return false
+        val first = nodes.first()
+        val last = nodes.last()
+        if (first !is MathNode.Paren || !first.open || last !is MathNode.Paren || last.open) return false
+        var depth = 0
+        for (idx in nodes.indices) {
+            val n = nodes[idx]
+            if (n is MathNode.Paren) {
+                depth += if (n.open) 1 else -1
+                if (depth == 0 && idx < nodes.lastIndex) return false
+            }
+        }
+        return depth == 0
+    }
+
+    private fun stripOuterParens(nodes: List<MathNode>): List<MathNode> {
+        var current = nodes
+        while (current.size > 2 && isWrappedInMatchingParens(current)) {
+            current = current.subList(1, current.size - 1)
+        }
+        return current
+    }
+
+    private fun isWrappedInMatchingParens(expr: String): Boolean {
+        if (expr.length < 2 || expr.first() != '(' || expr.last() != ')') return false
+        return findMatchingParen(expr, 0) == expr.lastIndex
+    }
+
+    private fun unwrapOuterParensString(expr: String): String {
+        var current = expr.trim()
+        while (current.length > 2 && isWrappedInMatchingParens(current)) {
+            current = current.substring(1, current.length - 1).trim()
+        }
+        return current
+    }
+
+    private fun findMatchingBracket(s: String, openIdx: Int): Int {
+        var depth = 0
+        for (k in openIdx until s.length) {
+            when (s[k]) {
+                '[' -> depth++
+                ']' -> {
+                    depth--
+                    if (depth == 0) return k
+                }
+            }
+        }
+        return -1
     }
 
     private fun findMatchingParen(s: String, openIdx: Int): Int {
@@ -855,7 +1222,10 @@ class ExprBuffer {
         is MathNode.Pow -> {
             val baseTex = slotToLatex(node.base, showCursor, cursorTex, isRoot = false)
             val expTex = slotToLatex(node.exp, showCursor, cursorTex, isRoot = false)
-            val needsWrap = node.base.nodes.any { it is MathNode.Op || it is MathNode.Frac }
+            val alreadyWrapped = isWrappedInMatchingParens(node.base.nodes)
+            val needsWrap = !alreadyWrapped && node.base.nodes.any {
+                it is MathNode.Op || it is MathNode.Frac || it is MathNode.Pow
+            }
             val wrappedBase = if (needsWrap) "\\left($baseTex\\right)" else "{$baseTex}"
             "$wrappedBase^{$expTex}"
         }
@@ -1040,15 +1410,11 @@ class ExprBuffer {
     private fun wrapIfCompound(expr: String): String {
         if (expr.isEmpty()) return "()"
         val simple = expr.all { it.isLetterOrDigit() || it == '_' || it == '.' }
-        return if (simple) expr else "($expr)"
+        if (simple || isWrappedInMatchingParens(expr)) return expr
+        return "($expr)"
     }
 
     companion object {
-        private val KNOWN_FUNCS = setOf(
-            "sin", "cos", "tan", "csc", "sec", "cot",
-            "asin", "arcsin", "acos", "arccos", "atan", "arctan",
-            "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
-            "ln", "log", "sqrt", "abs", "exp", "cbrt"
-        )
+        private val KNOWN_FUNCS: Set<String> = MathFunctionRegistry.KNOWN_FUNCS
     }
 }

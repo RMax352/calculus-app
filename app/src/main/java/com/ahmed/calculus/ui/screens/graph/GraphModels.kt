@@ -1,6 +1,7 @@
 package com.ahmed.calculus.ui.screens.graph
 
 import com.ahmed.calculus.core.expr.ExprBuffer
+import com.ahmed.calculus.core.expr.MathFunctionRegistry
 import com.ahmed.calculus.core.rust.ControlResult
 import com.ahmed.calculus.core.rust.CurveSpec
 import com.ahmed.calculus.core.rust.Eval2dResult
@@ -335,13 +336,7 @@ object GraphPalette {
 }
 
 object GraphExprHelper {
-    private val KNOWN_WORDS = setOf(
-        "sin", "cos", "tan", "csc", "sec", "cot",
-        "asin", "arcsin", "acos", "arccos", "atan", "arctan", "atan2",
-        "sinh", "cosh", "tanh", "asinh", "arcsinh", "acosh", "arccosh", "atanh", "arctanh",
-        "exp", "ln", "log", "log10", "log2",
-        "abs", "sqrt", "cbrt", "floor", "ceil", "round", "sign", "sgn",
-        "min", "max", "mod",
+    private val KNOWN_WORDS = MathFunctionRegistry.KNOWN_FUNCS + setOf(
         "pi", "tau", "theta", "phi", "alpha", "beta", "gamma", "omega", "lambda", "mu", "sigma",
         "e", "i", "oo", "inf"
     )
