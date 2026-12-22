@@ -204,4 +204,57 @@ class ToolsViewModelTest {
         val parsed = ToolsViewModel.parseMultiSpec("y:0..x, x:0..1")
         assertEquals(listOf(listOf("y", "0", "x"), listOf("x", "0", "1")), parsed)
     }
+
+    @Test
+    fun hoistedToolsViewModel_retainsActiveToolInputsAndCachedResults() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = androidx.lifecycle.ViewModelStore()
+
+        try {
+            val provider = androidx.lifecycle.ViewModelProvider(
+                store,
+                object : androidx.lifecycle.ViewModelProvider.Factory {
+                    @Suppress("UNCHECKED_CAST")
+                    override fun <T : androidx.lifecycle.ViewModel> create(modelClass: Class<T>): T =
+                        ToolsViewModel() as T
+                }
+            )
+            val vm = provider[ToolsViewModel::class.java]
+            vm.selectTool(ToolId.FUNC_ANALYZE)
+            vm.openFieldEditor(ActiveEditorField.AnalyzeExpr, "x^4 - 2*x^")
+            vm.onInsertToken(com.ahmed.calculus.core.expr.MathKeyToken.Digit('2'))
+            vm.hideKeypad()
+            val editedAnalyzeExpr = vm.uiState.value.analyzeExpr
+            assertTrue(editedAnalyzeExpr.contains("4") && editedAnalyzeExpr != "x^3 - 3*x")
+
+            val bridge = createBridge(
+                scope = this,
+                dispatcher = dispatcher,
+                responseJson = """{"ok":true,"title":"Analysis","result":"x=0, +-1"}""",
+                startImmediately = true
+            )
+            vm.computeCurrentTool(bridge, "en")
+            advanceUntilIdle()
+
+            assertEquals("x=0, +-1", vm.uiState.value.result?.result)
+
+            // Switching to another tool and back (or re-acquiring hoisted ViewModel) preserves inputs & cache
+            val reusedVm = provider[ToolsViewModel::class.java]
+            assertEquals(vm, reusedVm)
+            assertEquals(ToolId.FUNC_ANALYZE, reusedVm.uiState.value.selectedTool)
+            assertEquals(editedAnalyzeExpr, reusedVm.uiState.value.analyzeExpr)
+            assertEquals("x=0, +-1", reusedVm.uiState.value.result?.result)
+
+            reusedVm.selectTool(ToolId.MATRIX)
+            reusedVm.resizeMatrix(1, 0)
+            assertEquals(3, reusedVm.uiState.value.matrixRows)
+
+            reusedVm.selectTool(ToolId.FUNC_ANALYZE)
+            assertEquals("x=0, +-1", reusedVm.uiState.value.result?.result)
+            assertEquals(3, reusedVm.uiState.value.matrixRows)
+        } finally {
+            store.clear()
+        }
+    }
 }
