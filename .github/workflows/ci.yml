@@ -154,12 +154,12 @@ jobs:
           echo "Changed files in PR:"
           echo "$CHANGED_FILES"
 
-          if echo "$CHANGED_FILES" | grep -qE '^(app/build\.gradle|build\.gradle|settings\.gradle|gradle\.properties|gradle/wrapper/.*|app/proguard-rules\.pro|app/src/main/AndroidManifest\.xml|rust/Cargo\.toml|rust/calc-core/Cargo\.toml|rust/calc-core/src/jni_bridge\.rs|\.github/workflows/ci\.yml)$'; then
+          if echo "$CHANGED_FILES" | grep -qE '^(app/build\.gradle|build\.gradle|settings\.gradle|gradle\.properties|gradle/wrapper/.*|app/proguard-rules\.pro|app/src/main/AndroidManifest\.xml|app/src/release/generated/baselineProfiles/.*|baselineprofile/build\.gradle|rust/Cargo\.toml|rust/calc-core/Cargo\.toml|rust/calc-core/src/jni_bridge\.rs|\.github/workflows/ci\.yml)$'; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
-            echo "Build/manifest/ProGuard/JNI files changed: release-apk-verify enabled"
+            echo "Build/manifest/ProGuard/JNI/profile files changed: release-apk-verify enabled"
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "No build/manifest/ProGuard/JNI changes: skipping release-apk-verify on PR"
+            echo "No build/manifest/ProGuard/JNI/profile changes: skipping release-apk-verify on PR"
           fi
 
   release-apk-verify:
@@ -226,6 +226,14 @@ jobs:
             exit 1
           fi
 
+          echo "Checking compiled ART baseline profile packaging in APK..."
+          BASELINE_PROF_ENTRY="$(unzip -l "$APK" | grep "assets/dexopt/baseline.prof$" || true)"
+          if [ -z "$BASELINE_PROF_ENTRY" ]; then
+            echo "ERROR: assets/dexopt/baseline.prof is missing from $APK"
+            exit 1
+          fi
+          echo "$BASELINE_PROF_ENTRY"
+
           AAPT2="$(find "${ANDROID_HOME}/build-tools" -name aapt2 -type f | sort -V | tail -n 1)"
           if [ -z "$AAPT2" ] || [ ! -x "$AAPT2" ]; then
             echo "ERROR: aapt2 not found under ${ANDROID_HOME}/build-tools"
@@ -239,4 +247,4 @@ jobs:
             echo "ERROR: Forbidden network permission found in release APK!"
             exit 1
           fi
-          echo "Release APK verified: libcalc_core.so present and zero network permissions"
+          echo "Release APK verified: libcalc_core.so and assets/dexopt/baseline.prof present, zero network permissions"

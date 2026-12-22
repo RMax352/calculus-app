@@ -12,10 +12,17 @@ import org.junit.Test
 import org.junit.runner.RunWith
 
 /**
- * Generates a Baseline Profile and Startup Profile for d/dx (`com.ahmed.calculus`).
+ * Generates Startup and Baseline Profiles for d/dx (`com.ahmed.calculus`).
  *
- * Run on a connected API 28+ device or emulator with:
- * `./gradlew :app:generateReleaseBaselineProfile` (or `gradle :app:generateReleaseBaselineProfile`)
+ * - [generateStartupProfile] captures only cold-start launch through the first
+ *   rendered Calculator frame (`includeInStartupProfile = true`) so R8 DEX layout
+ *   optimization packs cold-start classes into primary `classes.dex`.
+ * - [generateBaselineProfile] captures post-startup journeys (`includeInStartupProfile = false`)
+ *   including keypad input, JLaTeXMath rendering, Rust/SymPy evaluation, and drawer
+ *   navigation across Graphing, Tools, Library, and Settings.
+ *
+ * Run on the configured headless Gradle Managed Device (`pixel6Api31`) with:
+ * `./gradlew :app:generateReleaseBaselineProfile`
  */
 @RunWith(AndroidJUnit4::class)
 @LargeTest
@@ -24,49 +31,103 @@ class BaselineProfileGenerator {
     @get:Rule
     val rule = BaselineProfileRule()
 
-    @Test
-    fun generate() {
-        val targetPackage = InstrumentationRegistry.getArguments()
+    private val targetPackage: String
+        get() = InstrumentationRegistry.getArguments()
             .getString("targetAppId")
             ?: "com.ahmed.calculus"
 
+    @Test
+    fun generateStartupProfile() {
         rule.collect(
             packageName = targetPackage,
             includeInStartupProfile = true
         ) {
-            // Cold start MainActivity and wait for first frame
+            // Cold start MainActivity and stop once the first Calculator frame is drawn.
             pressHome()
             startActivityAndWait()
+            device.wait(Until.hasObject(By.text("7")), 5_000)
+        }
+    }
 
-            // Wait for CalculatorScreen keypad to be ready
+    @Test
+    fun generateBaselineProfile() {
+        rule.collect(
+            packageName = targetPackage,
+            includeInStartupProfile = false
+        ) {
+            pressHome()
+            startActivityAndWait()
             device.wait(Until.hasObject(By.text("7")), 5_000)
 
-            // Trace core keypad input and clear flow on CalculatorScreen
-            device.findObject(By.text("2"))?.click()
-            device.findObject(By.text("+"))?.click()
-            device.findObject(By.text("3"))?.click()
+            // 1. Keypad entry, live Rust scalar evaluation, and LaTeX expression rendering
+            clickText(device, "2")
+            clickText(device, "+")
+            clickText(device, "3")
             device.waitForIdle()
-            device.findObject(By.text("AC"))?.click()
+            clickText(device, "=")
+            device.waitForIdle()
+            clickText(device, "AC")
             device.waitForIdle()
 
-            // Trace navigation drawer and primary destinations in CalculusApp
+            // 2. Symbolic calculus evaluation via SymPy (Chaquopy) + JLaTeXMath rendering
+            clickAnyText(device, "Cálculo", "Calculus")
+            clickText(device, "d/dx")
+            clickAnyText(device, "Álgebra", "Algebra")
+            clickText(device, "x")
+            clickText(device, "x²")
+            device.waitForIdle()
+            clickText(device, "=")
+
+            // Wait for symbolic result / steps pill if SymPy finishes within timeout
+            val stepsButton = device.wait(Until.findObject(By.textContains("passo")), 8_000)
+                ?: device.wait(Until.findObject(By.textContains("step")), 2_000)
+            if (stepsButton != null) {
+                stepsButton.click()
+                device.waitForIdle()
+                device.pressBack()
+                device.waitForIdle()
+            }
+            clickText(device, "AC")
+            device.waitForIdle()
+
+            // 3. Drawer navigation across all secondary screens and back to Calculator
             navigateViaDrawer(device, "Gráficos", "Graphing")
             navigateViaDrawer(device, "Ferramentas", "Tools")
+            navigateViaDrawer(
+                device,
+                "Biblioteca e Histórico",
+                "Library & History",
+                "Biblioteca",
+                "Library"
+            )
             navigateViaDrawer(device, "Configurações", "Settings")
             navigateViaDrawer(device, "Calculadora", "Calculator")
         }
     }
 
+    private fun clickText(device: UiDevice, label: String) {
+        device.findObject(By.text(label))?.click()
+    }
+
+    private fun clickAnyText(device: UiDevice, vararg labels: String) {
+        val target = labels.firstNotNullOfOrNull { label ->
+            device.findObject(By.text(label))
+        }
+        target?.click()
+        device.waitForIdle()
+    }
+
     private fun navigateViaDrawer(
         device: UiDevice,
-        ptLabel: String,
-        enLabel: String
+        vararg labels: String
     ) {
         val drawerButton = listOf(
+            "Abrir menu de navegação",
+            "Open navigation menu",
             "Calculadora", "Calculator",
             "Gráficos", "Graphing",
             "Ferramentas", "Tools",
-            "Biblioteca", "Library",
+            "Biblioteca e Histórico", "Library & History",
             "Configurações", "Settings"
         ).firstNotNullOfOrNull { desc ->
             device.findObject(By.desc(desc))
@@ -75,8 +136,9 @@ class BaselineProfileGenerator {
         drawerButton?.click()
         device.waitForIdle()
 
-        val destination = device.wait(Until.findObject(By.text(ptLabel)), 2_000)
-            ?: device.wait(Until.findObject(By.text(enLabel)), 2_000)
+        val destination = labels.firstNotNullOfOrNull { label ->
+            device.wait(Until.findObject(By.text(label)), 2_000)
+        }
         destination?.click()
         device.waitForIdle()
     }
