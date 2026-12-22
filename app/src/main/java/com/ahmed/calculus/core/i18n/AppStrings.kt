@@ -73,6 +73,17 @@ data class UiStrings(
     val searchHint: String,
     val clearHistory: String,
     val noFavorites: String,
+    val undo: String,
+    val clearHistoryConfirmTitle: String,
+    val clearHistoryConfirmBody: (Int) -> String,
+    val historyCleared: (Int) -> String,
+    val entryDeleted: String,
+    val noSearchResults: String,
+    val clearSearchFilters: String,
+    val addToFavorites: String,
+    val removeFromFavorites: String,
+    val deleteHistoryEntry: String,
+    val useResult: String,
     val settingsTitle: String,
     val settingsAppearance: String,
     val settingsThemeMode: String,
@@ -223,6 +234,29 @@ object AppStrings {
         searchHint = "Buscar expressões ou fórmulas...",
         clearHistory = "Limpar histórico",
         noFavorites = "Nenhum favorito salvo.",
+        undo = "Desfazer",
+        clearHistoryConfirmTitle = "Limpar histórico?",
+        clearHistoryConfirmBody = { count ->
+            if (count == 1) {
+                "Isso removerá 1 cálculo não favorito. Seus favoritos permanecerão salvos."
+            } else {
+                "Isso removerá $count cálculos não favoritos. Seus favoritos permanecerão salvos."
+            }
+        },
+        historyCleared = { count ->
+            if (count == 1) {
+                "1 cálculo removido do histórico"
+            } else {
+                "$count cálculos removidos do histórico"
+            }
+        },
+        entryDeleted = "Cálculo removido",
+        noSearchResults = "Nenhum resultado encontrado para a busca.",
+        clearSearchFilters = "Limpar filtros",
+        addToFavorites = "Adicionar aos favoritos",
+        removeFromFavorites = "Remover dos favoritos",
+        deleteHistoryEntry = "Excluir entrada do histórico",
+        useResult = "Usar resultado",
         settingsTitle = "Configurações",
         settingsAppearance = "Aparência",
         settingsThemeMode = "Tema",
@@ -371,6 +405,29 @@ object AppStrings {
         searchHint = "Search expressions or formulas...",
         clearHistory = "Clear history",
         noFavorites = "No favorites saved.",
+        undo = "Undo",
+        clearHistoryConfirmTitle = "Clear history?",
+        clearHistoryConfirmBody = { count ->
+            if (count == 1) {
+                "This will remove 1 non-favorite calculation. Your favorites will remain saved."
+            } else {
+                "This will remove $count non-favorite calculations. Your favorites will remain saved."
+            }
+        },
+        historyCleared = { count ->
+            if (count == 1) {
+                "1 calculation removed from history"
+            } else {
+                "$count calculations removed from history"
+            }
+        },
+        entryDeleted = "Calculation removed",
+        noSearchResults = "No matching results found.",
+        clearSearchFilters = "Clear filters",
+        addToFavorites = "Add to favorites",
+        removeFromFavorites = "Remove from favorites",
+        deleteHistoryEntry = "Delete history entry",
+        useResult = "Use result",
         settingsTitle = "Settings",
         settingsAppearance = "Appearance",
         settingsThemeMode = "Theme",
