@@ -74,6 +74,7 @@ import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.LiveLatexEditorViewport
 import com.ahmed.calculus.ui.components.MathKeypad
+import com.ahmed.calculus.ui.components.MixedLatexText
 import com.ahmed.calculus.ui.components.StepsBottomSheet
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
 import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
@@ -468,7 +469,17 @@ fun CalculatorScreen(
                                     if (sug.l.isNotBlank()) {
                                         AssistChip(
                                             onClick = { viewModel.runSuggestion(sug) },
-                                            label = { Text(sug.l) }
+                                            label = {
+                                                MixedLatexText(
+                                                    text = sug.l,
+                                                    textStyle = MaterialTheme.typography.labelLarge,
+                                                    textSizeSp = 13f,
+                                                    mathSizeSp = 13.5f,
+                                                    singleLine = true,
+                                                    paddingPx = 1,
+                                                    scaleWithMathFont = false
+                                                )
+                                            }
                                         )
                                     }
                                 }
@@ -582,22 +593,56 @@ private fun InlineHistoryPanel(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text(
-                            text = item.expression,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        if (item.latex.isNotBlank()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .horizontalScroll(rememberScrollState())
+                            ) {
+                                LatexView(
+                                    tex = item.latex,
+                                    textSizeSp = 15f,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    displayMode = false,
+                                    paddingPx = 1,
+                                    fallbackText = item.expression,
+                                    scaleWithMathFont = false
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = item.expression,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "= ${item.result}",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                        if (item.resultLatex.isNotBlank()) {
+                            Box(
+                                modifier = Modifier.horizontalScroll(rememberScrollState())
+                            ) {
+                                LatexView(
+                                    tex = "= ${item.resultLatex}",
+                                    textSizeSp = 15f,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    displayMode = false,
+                                    paddingPx = 1,
+                                    fallbackText = "= ${item.result}",
+                                    scaleWithMathFont = false
+                                )
+                            }
+                        } else {
+                            Text(
+                                text = "= ${item.result}",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                     HorizontalDivider(color = LocalCalculusColors.current.subtleBorder)
                 }

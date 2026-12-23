@@ -70,6 +70,7 @@ import com.ahmed.calculus.core.settings.SeedPalette
 import com.ahmed.calculus.core.settings.SettingsRepository
 import com.ahmed.calculus.core.settings.ThemeMode
 import com.ahmed.calculus.core.sympy.SympyBridge
+import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -480,19 +481,24 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            val trigSample = when (settings.angleMode) {
-                                AngleMode.DEG -> "sin(45°)"
-                                AngleMode.RAD -> "sin(π/4)"
-                                AngleMode.GRAD -> "sin(50 grad)"
+                            val (trigSample, trigSampleTex) = when (settings.angleMode) {
+                                AngleMode.DEG -> "sin(45°)" to "\\sin(45^{\\circ})"
+                                AngleMode.RAD -> "sin(π/4)" to "\\sin\\left(\\frac{\\pi}{4}\\right)"
+                                AngleMode.GRAD -> "sin(50 grad)" to "\\sin(50\\,\\mathrm{grad})"
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = trigSample,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                LatexView(
+                                    tex = trigSampleTex,
+                                    textSizeSp = 15f,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    displayMode = false,
+                                    paddingPx = 1,
+                                    fallbackText = trigSample,
+                                    scaleWithMathFont = false
                                 )
                                 Text(
                                     text = previewPair.first,

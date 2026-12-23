@@ -63,7 +63,18 @@ class LatexViewTest {
         assertEquals(LatexCacheKey("x^2", 8, 0xFF112233.toInt(), true), smallKey)
 
         val largeKey = LatexBitmapCache.buildKey("x", 999.9f, 0xFF000000.toInt(), false)
-        assertEquals(LatexCacheKey("x", 240, 0xFF000000.toInt(), false), largeKey)
+        assertEquals(LatexCacheKey("x", 240, 0xFF000000.toInt(), false, paddingPx = 4), largeKey)
+
+        val compactKey = LatexBitmapCache.buildKey("\\frac{d}{dx}", 13f, 0xFFFFFFFF.toInt(), false, paddingPx = 1)
+        assertEquals(LatexCacheKey("\\frac{d}{dx}", 13, 0xFFFFFFFF.toInt(), false, paddingPx = 1), compactKey)
+        assertEquals(
+            LatexCacheKey("x", 16, 0xFFFFFFFF.toInt(), false, paddingPx = 0),
+            LatexBitmapCache.buildKey("x", 16f, 0xFFFFFFFF.toInt(), false, paddingPx = -3)
+        )
+        assertEquals(
+            LatexCacheKey("x", 16, 0xFFFFFFFF.toInt(), false, paddingPx = 16),
+            LatexBitmapCache.buildKey("x", 16f, 0xFFFFFFFF.toInt(), false, paddingPx = 99)
+        )
     }
 
     @Test

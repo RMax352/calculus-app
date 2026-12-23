@@ -29,7 +29,8 @@ import com.ahmed.calculus.core.settings.AppSettings
 
 data class QuickKeypadToken(
     val label: String,
-    val token: MathKeyToken
+    val token: MathKeyToken,
+    val latex: String? = null
 )
 
 @Composable
@@ -89,7 +90,22 @@ fun MathKeypadDock(
                     FilterChip(
                         selected = false,
                         onClick = { onInsertToken(quick.token) },
-                        label = { Text(quick.label) }
+                        label = {
+                            if (quick.latex != null) {
+                                LatexView(
+                                    tex = quick.latex,
+                                    textSizeSp = 15f,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    displayMode = false,
+                                    spokenDescription = strings.keyLabelSpoken(quick.label),
+                                    paddingPx = 1,
+                                    fallbackText = quick.label,
+                                    scaleWithMathFont = false
+                                )
+                            } else {
+                                Text(quick.label)
+                            }
+                        }
                     )
                 }
                 if (showMoveButtons) {

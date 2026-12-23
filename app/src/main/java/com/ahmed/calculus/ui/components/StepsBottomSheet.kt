@@ -74,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.ahmed.calculus.core.export.SolutionExporter
+import com.ahmed.calculus.core.export.resolveStepHeaderTitle
 import com.ahmed.calculus.core.export.resolveStepLaymanText
 import com.ahmed.calculus.core.export.resolveStepMicroSteps
 import com.ahmed.calculus.core.export.resolveStepRuleTitle
@@ -154,8 +155,11 @@ fun StepsBottomSheet(
                     )
                     if (result.problemLatex.isNotBlank()) {
                         if (result.title.isNotBlank()) {
+                            val headerLabel = remember(result.title, result.problemLatex) {
+                                resolveStepHeaderTitle(result.title, result.problemLatex)
+                            }
                             Text(
-                                text = result.title,
+                                text = headerLabel,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary,
                                 fontWeight = FontWeight.SemiBold

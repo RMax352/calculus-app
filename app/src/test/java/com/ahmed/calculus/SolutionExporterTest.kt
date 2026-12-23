@@ -360,4 +360,14 @@ class SolutionExporterTest {
         assertTrue(threw)
         assertEquals(2, closedCount)
     }
+
+    @Test
+    fun resolveStepHeaderTitle_stripsDuplicateRawAsciiWhenProblemLatexExists() {
+        assertEquals("Derivada", resolveStepHeaderTitle("derivada exp(x)", "\\frac{d}{dx}\\left(e^{x}\\right)"))
+        assertEquals("Derivative", resolveStepHeaderTitle("derivative sin(x^2)", "\\frac{d}{dx}\\sin(x^2)"))
+        assertEquals("Integral", resolveStepHeaderTitle("integral x*e^x", "\\int x e^x\\,dx"))
+        assertEquals("Limite", resolveStepHeaderTitle("limite sin(x)/x", "\\lim_{x\\to 0}\\frac{\\sin x}{x}"))
+        assertEquals("derivada exp(x)", resolveStepHeaderTitle("derivada exp(x)", ""))
+        assertEquals("Equação Quadrática", resolveStepHeaderTitle("Equação Quadrática", "x^2-4=0"))
+    }
 }

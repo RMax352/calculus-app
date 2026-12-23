@@ -103,56 +103,56 @@ RULE_PEDAGOGY = {
     ),
     'Constant rule': (
         r'\frac{d}{dx}\left(c\right) = 0',
-        'Um número constante não varia quando x muda, portanto sua taxa de variação é zero.',
-        'A constant number does not change as x varies, so its rate of change is zero.',
+        'Um número constante não varia quando $x$ muda, portanto sua taxa de variação é zero.',
+        'A constant number does not change as $x$ varies, so its rate of change is zero.',
     ),
     'Power rule': (
-        r'\frac{d}{dx}\left(u^{n}\right) = n\cdot u^{n-1}\cdot u\'',
+        r"\frac{d}{dx}\left(u^{n}\right) = n\cdot u^{n-1}\cdot u'",
         'Descemos o expoente multiplicando na frente e diminuímos uma unidade no expoente original.',
         'Bring the exponent down in front as a multiplier and subtract one from the original exponent.',
     ),
     'Constant multiple rule': (
-        r'\frac{d}{dx}\left(c\cdot f(x)\right) = c\cdot f\'(x)',
+        r"\frac{d}{dx}\left(c\cdot f(x)\right) = c\cdot f'(x)",
         'Uma constante que multiplica toda a função pode sair para fora da operação sem alterar o cálculo.',
         'A constant factor multiplying a function can be pulled out in front while we work on the variable part.',
     ),
     'Sum rule': (
-        r'\frac{d}{dx}\left(f + g\right) = f\' + g\'',
+        r"\frac{d}{dx}\left(f + g\right) = f' + g'",
         'Em uma soma ou subtração de termos, podemos derivar cada parcela separadamente e somar os resultados.',
         'In a sum or difference of terms, differentiate each term on its own and combine the results.',
     ),
     'Product rule': (
-        r'\frac{d}{dx}\left(u\cdot v\right) = u\'\cdot v + u\cdot v\'',
+        r"\frac{d}{dx}\left(u\cdot v\right) = u'\cdot v + u\cdot v'",
         'Quando duas funções estão multiplicadas, derivamos uma de cada vez mantendo a outra intacta e somamos as duas parcelas.',
         'When two functions are multiplied together, differentiate one factor at a time while keeping the other intact, then add both terms.',
     ),
     'Quotient rule': (
-        r'\frac{d}{dx}\left(\frac{u}{v}\right) = \frac{u\'\cdot v - u\cdot v\'}{v^{2}}',
+        r"\frac{d}{dx}\left(\frac{u}{v}\right) = \frac{u'\cdot v - u\cdot v'}{v^{2}}",
         'Na divisão de duas funções, fazemos a derivada do numerador vezes o denominador menos o numerador vezes a derivada do denominador, tudo dividido pelo quadrado do denominador.',
         'For a fraction of two functions, take the derivative of the top times the bottom minus the top times the derivative of the bottom, all over the bottom squared.',
     ),
     'Chain rule': (
-        r'\frac{d}{dx}\left(f(u)\right) = f\'(u)\cdot u\'',
+        r"\frac{d}{dx}\left(f(u)\right) = f'(u)\cdot u'",
         'Quando há uma função dentro de outra, derivamos a camada externa primeiro e multiplicamos pela derivada do que está dentro.',
         'When one function sits inside another, differentiate the outer layer first and multiply by the derivative of the inside.',
     ),
     'Exponential rule': (
-        r'\frac{d}{dx}\left(e^{u}\right) = e^{u}\cdot u\'',
+        r"\frac{d}{dx}\left(e^{u}\right) = e^{u}\cdot u'",
         'A função exponencial repete a si mesma ao ser derivada, multiplicada pela derivada do seu expoente.',
         'The exponential function repeats itself when differentiated, multiplied by the derivative of its exponent.',
     ),
     'Logarithm rule': (
-        r'\frac{d}{dx}\left(\ln u\right) = \frac{u\'}{u}',
+        r"\frac{d}{dx}\left(\ln u\right) = \frac{u'}{u}",
         'A derivada do logaritmo natural coloca a derivada do argumento no numerador e o próprio argumento no denominador.',
         'The derivative of the natural logarithm places the derivative of the inside over the inside expression itself.',
     ),
     'Trig derivative': (
-        r'\frac{d}{dx}\left(\sin u\right) = \cos(u)\cdot u\'',
+        r"\frac{d}{dx}\left(\sin u\right) = \cos(u)\cdot u'",
         'Aplicamos a derivada trigonométrica correspondente e multiplicamos pela derivada do ângulo interno.',
         'Apply the matching trigonometric derivative rule and multiply by the derivative of the inner angle.',
     ),
     'Inverse trig derivative': (
-        r'\frac{d}{dx}\left(\arctan u\right) = \frac{u\'}{1 + u^{2}}',
+        r"\frac{d}{dx}\left(\arctan u\right) = \frac{u'}{1 + u^{2}}",
         'Usamos a identidade algébrica da função trigonométrica inversa multiplicada pela derivada do argumento interno.',
         'Use the algebraic derivative identity for the inverse trigonometric function multiplied by the derivative of its inner argument.',
     ),
@@ -178,8 +178,8 @@ RULE_PEDAGOGY = {
     ),
     'Constant integration rule': (
         r'\int c\,dx = c\cdot x + C',
-        'Integrar uma constante acumula uma taxa fixa ao longo de x, resultando na constante multiplicada pela variável.',
-        'Integrating a constant accumulates a steady rate along x, giving the constant times the variable.',
+        'Integrar uma constante acumula uma taxa fixa ao longo de $x$, resultando na constante multiplicada pela variável.',
+        'Integrating a constant accumulates a steady rate along $x$, giving the constant times the variable.',
     ),
     'Power integration rule': (
         r'\int x^{n}\,dx = \frac{x^{n+1}}{n+1} + C',
@@ -207,19 +207,19 @@ RULE_PEDAGOGY = {
         'This expression matches a standard direct integration formula, allowing us to write down its antiderivative right away.',
     ),
     'u-substitution': (
-        r'\int f(g(x))\,g\'(x)\,dx = \int f(u)\,du',
-        'Chamamos a expressão interna de u para absorver sua derivada du e transformar a integral em um formato muito mais simples.',
-        'Rename the inner expression u so its derivative du is absorbed, turning the integral into a much simpler familiar form.',
+        r"\int f(g(x))\,g'(x)\,dx = \int f(u)\,du",
+        'Chamamos a expressão interna de $u$ para absorver sua derivada $du$ e transformar a integral em um formato muito mais simples.',
+        'Rename the inner expression $u$ so its derivative $du$ is absorbed, turning the integral into a much simpler familiar form.',
     ),
     'Integration by parts': (
         r'\int u\,dv = u\cdot v - \int v\,du',
-        'Na integração por partes, escolhemos como u o fator que simplifica ao ser derivado e como dv o fator fácil de integrar.',
-        'In integration by parts, pick u as the factor that gets simpler when differentiated and dv as the factor that is easy to integrate.',
+        'Na integração por partes, escolhemos como $u$ o fator que simplifica ao ser derivado e como $dv$ o fator fácil de integrar.',
+        'In integration by parts, pick $u$ as the factor that gets simpler when differentiated and $dv$ as the factor that is easy to integrate.',
     ),
     'Compute parts differentials': (
-        r'du = u\'\,dx,\quad v = \int dv',
-        'Derivamos u para obter du e integramos dv para encontrar v antes de substituir na fórmula por partes.',
-        'Differentiate u to obtain du and integrate dv to find v before plugging them into the by-parts formula.',
+        r"du = u'\,dx,\quad v = \int dv",
+        'Derivamos $u$ para obter $du$ e integramos $dv$ para encontrar $v$ antes de substituir na fórmula por partes.',
+        'Differentiate $u$ to obtain $du$ and integrate $dv$ to find $v$ before plugging them into the by-parts formula.',
     ),
     'Cyclic integration by parts': (
         r'\int u\,dv = u\cdot v - \int v\,du',
@@ -238,8 +238,8 @@ RULE_PEDAGOGY = {
     ),
     'Antiderivative': (
         r'\int f(x)\,dx = F(x) + C',
-        'Reunimos os resultados e acrescentamos a constante de integração C, que representa toda a família de primitivas.',
-        'Combine the integrated pieces and add the constant of integration C to represent the full family of antiderivatives.',
+        'Reunimos os resultados e acrescentamos a constante de integração $C$, que representa toda a família de primitivas.',
+        'Combine the integrated pieces and add the constant of integration $C$ to represent the full family of antiderivatives.',
     ),
     'Fundamental theorem': (
         r'\int_{a}^{b} f(x)\,dx = F(b) - F(a)',
@@ -312,17 +312,17 @@ RULE_PEDAGOGY = {
         'At infinity, the fraction is governed by comparing the highest-degree terms in the numerator and denominator.',
     ),
     "L'Hôpital's rule": (
-        r'\lim_{x \to a}\frac{f(x)}{g(x)} = \lim_{x \to a}\frac{f\'(x)}{g\'(x)}',
+        r"\lim_{x \to a}\frac{f(x)}{g(x)} = \lim_{x \to a}\frac{f'(x)}{g'(x)}",
         'Diante de zero sobre zero ou infinito sobre infinito, o limite da razão coincide com o limite da razão entre as derivadas.',
         'For zero over zero or infinity over infinity, the limit of the quotient equals the limit of the ratio of derivatives.',
     ),
     "L'Hôpital: differentiate": (
-        r'\frac{f\'(x)}{g\'(x)}',
+        r"\frac{f'(x)}{g'(x)}",
         'Derivamos o numerador e o denominador separadamente (sem usar a regra do quociente) para reavaliar o limite.',
         'Differentiate the numerator and denominator separately (not with the quotient rule) so we can re-evaluate the limit.',
     ),
     "L'Hôpital again": (
-        r'\lim_{x \to a}\frac{f\'\'(x)}{g\'\'(x)}',
+        r"\lim_{x \to a}\frac{f''(x)}{g''(x)}",
         'Como a forma continua indeterminada, aplicamos a regra de L\'Hôpital mais uma vez.',
         'Because the ratio is still indeterminate, apply L\'Hôpital\'s rule one more time.',
     ),
@@ -338,8 +338,8 @@ RULE_PEDAGOGY = {
     ),
     'Linear setup': (
         r'a x + b = 0',
-        'Identificamos uma equação do primeiro grau com coeficientes constantes a e b.',
-        'Identify a first-degree linear equation with constant coefficients a and b.',
+        'Identificamos uma equação do primeiro grau com coeficientes constantes $a$ e $b$.',
+        'Identify a first-degree linear equation with constant coefficients $a$ and $b$.',
     ),
     'Isolate variable': (
         r'x = -\frac{b}{a}',
@@ -348,8 +348,8 @@ RULE_PEDAGOGY = {
     ),
     'Quadratic setup': (
         r'a x^{2} + b x + c = 0',
-        'Organizamos a equação quadrática na forma padrão e identificamos os coeficientes a, b e c.',
-        'Arrange the quadratic equation in standard form and read off the coefficients a, b, and c.',
+        'Organizamos a equação quadrática na forma padrão e identificamos os coeficientes $a$, $b$ e $c$.',
+        'Arrange the quadratic equation in standard form and read off the coefficients $a$, $b$, and $c$.',
     ),
     'Factor equation': (
         r'A\cdot B = 0 \Rightarrow A = 0,\; B = 0',
@@ -478,18 +478,18 @@ RULE_PEDAGOGY = {
     ),
     'nth-term test': (
         r'\lim_{n \to \infty} a_{n} \neq 0 \Rightarrow \text{div.}',
-        'Se o termo geral não tende a zero quando n cresce, os termos nunca param de somar quantidade relevante e a série diverge.',
+        'Se o termo geral não tende a zero quando $n$ cresce, os termos nunca param de somar quantidade relevante e a série diverge.',
         'If the general term does not approach zero, the terms never stop adding non-trivial size and the series must diverge.',
     ),
     'p-series': (
         r'\sum_{n=1}^{\infty} \frac{1}{n^{p}}',
-        'Uma série p converge quando o expoente p é estritamente maior que 1 e diverge quando p é menor ou igual a 1.',
-        'A p-series converges when the exponent p is strictly greater than 1 and diverges when p is 1 or less.',
+        'Uma série $p$ converge quando o expoente $p$ é estritamente maior que $1$ e diverge quando $p \\le 1$.',
+        'A $p$-series converges when the exponent $p$ is strictly greater than $1$ and diverges when $p \\le 1$.',
     ),
     'Geometric series': (
         r'\sum_{n=0}^{\infty} a r^{n} = \frac{a}{1 - r} \quad (\left|r\right| < 1)',
-        'Em uma série geométrica, cada termo multiplica o anterior por uma razão fixa r; ela converge quando o módulo de r é menor que 1.',
-        'In a geometric series, each term multiplies the previous one by a constant ratio r, converging whenever the magnitude of r is below 1.',
+        'Em uma série geométrica, cada termo multiplica o anterior por uma razão fixa $r$; ela converge quando $|r| < 1$.',
+        'In a geometric series, each term multiplies the previous one by a constant ratio $r$, converging whenever $|r| < 1$.',
     ),
     'Geometric sum formula': (
         r'S_{N} = a\cdot \frac{1 - r^{N}}{1 - r}',
@@ -518,8 +518,8 @@ RULE_PEDAGOGY = {
     ),
     'Characteristic polynomial': (
         r'\det(A - \lambda I) = 0',
-        'Igualamos o determinante de A menos lambda vezes a identidade a zero para encontrar os autovalores da matriz.',
-        'Set the determinant of A minus lambda times the identity equal to zero to find the eigenvalues of the matrix.',
+        'Igualamos $\\det(A - \\lambda I) = 0$ para encontrar os autovalores da matriz.',
+        'Set $\\det(A - \\lambda I) = 0$ to find the eigenvalues of the matrix.',
     ),
     'Row times column': (
         r'c_{ij} = \sum_{k} a_{ik} b_{kj}',
@@ -528,18 +528,18 @@ RULE_PEDAGOGY = {
     ),
     'Separation of variables': (
         r'\frac{1}{h(y)}\,dy = g(x)\,dx',
-        'Colocamos tudo que depende de y junto de dy em um lado e tudo que depende de x junto de dx no outro antes de integrar.',
-        'Group every y factor with dy on one side and every x factor with dx on the other side so both sides can be integrated.',
+        'Colocamos tudo que depende de $y$ junto de $dy$ em um lado e tudo que depende de $x$ junto de $dx$ no outro antes de integrar.',
+        'Group every $y$ factor with $dy$ on one side and every $x$ factor with $dx$ on the other side so both sides can be integrated.',
     ),
     'First-order linear form': (
-        r'y\' + P(x)y = Q(x)',
-        'Dividimos pelo coeficiente de y linha para colocar a equação diferencial linear de primeira ordem na forma padrão.',
-        'Divide by the leading coefficient of y prime to put the first-order linear ODE into standard form.',
+        r"y' + P(x)y = Q(x)",
+        "Dividimos pelo coeficiente de $y'$ para colocar a equação diferencial linear de primeira ordem na forma padrão.",
+        "Divide by the leading coefficient of $y'$ to put the first-order linear ODE into standard form.",
     ),
     'Integrating factor': (
         r'\mu(x) = e^{\int P(x)\,dx}',
-        'Multiplicamos pelo fator integrante para transformar o lado esquerdo exatamente na derivada do produto entre o fator e y.',
-        'Multiply by the integrating factor so the left-hand side collapses cleanly into the derivative of mu times y.',
+        'Multiplicamos pelo fator integrante para transformar o lado esquerdo exatamente na derivada de $\\mu(x) y$.',
+        'Multiply by the integrating factor so the left-hand side collapses cleanly into the derivative of $\\mu(x) y$.',
     ),
     'Integrate both sides': (
         '',
@@ -548,8 +548,8 @@ RULE_PEDAGOGY = {
     ),
     'Characteristic equation': (
         r'a r^{2} + b r + c = 0',
-        'Testando uma solução exponencial na EDO linear com coeficientes constantes, convertemos derivadas em potências algébricas de r.',
-        'Trying an exponential ansatz in a constant-coefficient linear ODE turns derivatives into algebraic powers of r.',
+        'Testando uma solução exponencial na EDO linear com coeficientes constantes, convertemos derivadas em potências algébricas de $r$.',
+        'Trying an exponential ansatz in a constant-coefficient linear ODE turns derivatives into algebraic powers of $r$.',
     ),
     'Characteristic roots': (
         '',
@@ -582,7 +582,7 @@ RULE_PEDAGOGY = {
         'Solve the resulting algebraic equations to pin down the exact values of the arbitrary constants.',
     ),
     'Equilibrium solutions': (
-        r'y\' = 0',
+        r"y' = 0",
         'Verificamos soluções constantes onde a derivada é identicamente zero, garantindo que nenhuma solução estacionária foi perdida na divisão.',
         'Check constant solutions where the derivative vanishes identically so no stationary solution is lost when dividing.',
     ),
@@ -597,19 +597,19 @@ RULE_PEDAGOGY = {
         'Reconstruct the potential function whose partial derivatives match both terms of the exact equation.',
     ),
     'Homogeneous ODE': (
-        r'y = v\cdot x \Rightarrow y\' = v + x\,v\'',
-        'Na equação homogênea, a troca y igual a v vezes x transforma a equação em variáveis separáveis.',
-        'For a homogeneous first-order ODE, substituting y equals v times x converts the equation into separable form.',
+        r"y = v\cdot x \Rightarrow y' = v + x\,v'",
+        'Na equação homogênea, a troca $y = v x$ transforma a equação em variáveis separáveis.',
+        'For a homogeneous first-order ODE, substituting $y = v x$ converts the equation into separable form.',
     ),
     'Bernoulli substitution': (
         r'u = y^{1-n}',
-        'Na equação de Bernoulli, fazemos uma mudança de potência na variável dependente para transformá-la em uma EDO linear.',
-        'In a Bernoulli ODE, a power substitution on y transforms the nonlinear equation into a standard first-order linear ODE.',
+        'Na equação de Bernoulli, fazemos uma mudança de potência em $y$ para transformá-la em uma EDO linear.',
+        'In a Bernoulli ODE, a power substitution on $y$ transforms the nonlinear equation into a standard first-order linear ODE.',
     ),
     'Cauchy-Euler equation': (
         r'y = x^{m}',
-        'Na equação de Cauchy-Euler, testamos potências de x para reduzir a equação diferencial a um polinômio algébrico em m.',
-        'For a Cauchy-Euler ODE, testing a power of x reduces the differential equation to an algebraic polynomial in m.',
+        'Na equação de Cauchy-Euler, testamos potências de $x$ para reduzir a equação diferencial a um polinômio algébrico em $m$.',
+        'For a Cauchy-Euler ODE, testing a power of $x$ reduces the differential equation to an algebraic polynomial in $m$.',
     ),
     'Back-substitution': (
         '',
@@ -628,23 +628,23 @@ RULE_PEDAGOGY = {
     ),
     'First shifting theorem': (
         r'\mathcal{L}\{e^{at}g(t)\} = G(s - a)',
-        'Multiplicar por uma exponencial no tempo equivale a deslocar a variável s na transformada de Laplace.',
-        'Multiplying by an exponential in time simply shifts the frequency variable s in the Laplace transform.',
+        'Multiplicar por uma exponencial no tempo equivale a deslocar a variável $s$ na transformada de Laplace.',
+        'Multiplying by an exponential in time simply shifts the frequency variable $s$ in the Laplace transform.',
     ),
     'Time shifting theorem': (
         r'\mathcal{L}\{f(t - c)u(t - c)\} = e^{-cs}F(s)',
-        'Um atraso no tempo com função degrau corresponde a multiplicar a transformada por uma exponencial em s.',
-        'A time delay gated by a unit step corresponds to multiplying the s-domain transform by an exponential factor.',
+        'Um atraso no tempo com função degrau corresponde a multiplicar a transformada por uma exponencial em $s$.',
+        'A time delay gated by a unit step corresponds to multiplying the $s$-domain transform by an exponential factor.',
     ),
     'Frequency differentiation': (
         r'\mathcal{L}\{t^{n}f(t)\} = (-1)^{n}\frac{d^{n}}{ds^{n}}F(s)',
-        'Multiplicar por potências de t no tempo corresponde a derivar a transformada em relação a s.',
-        'Multiplying by powers of t in time corresponds to differentiating the transform with respect to s.',
+        'Multiplicar por potências de $t$ no tempo corresponde a derivar a transformada em relação a $s$.',
+        'Multiplying by powers of $t$ in time corresponds to differentiating the transform with respect to $s$.',
     ),
     'Frequency integration': (
         r'\mathcal{L}\left\{\frac{f(t)}{t}\right\} = \int_{s}^{\infty} F(u)\,du',
-        'Dividir por t no domínio do tempo equivale a integrar a transformada de s até o infinito.',
-        'Dividing by t in the time domain corresponds to integrating the s-domain transform from s to infinity.',
+        'Dividir por $t$ no domínio do tempo equivale a integrar a transformada de $s$ até $\\infty$.',
+        'Dividing by $t$ in the time domain corresponds to integrating the $s$-domain transform from $s$ to $\\infty$.',
     ),
     'Term transform': (
         '',
@@ -698,28 +698,28 @@ RULE_PEDAGOGY = {
     ),
     'Initial value theorem': (
         r'f(0^{+}) = \lim_{s \to \infty} s F(s)',
-        'O Teorema do Valor Inicial confirma o valor da função logo após t igual a zero usando o limite em s infinito.',
-        'The Initial Value Theorem checks the value of the signal right after t equals zero from the large-s limit.',
+        'O Teorema do Valor Inicial confirma o valor da função logo após $t = 0$ usando o limite em $s \\to \\infty$.',
+        'The Initial Value Theorem checks the value of the signal right after $t = 0$ from the limit as $s \\to \\infty$.',
     ),
     'Final value theorem': (
         r'f(\infty) = \lim_{s \to 0} s F(s)',
         'Quando os polos são estáveis, o Teorema do Valor Final fornece o valor estacionário de longo prazo.',
-        'When the poles lie in the stable region, the Final Value Theorem gives the steady-state value as t grows large.',
+        'When the poles lie in the stable region, the Final Value Theorem gives the steady-state value as $t$ grows large.',
     ),
     'Laplace derivative rule': (
         r'\mathcal{L}\{y^{(n)}\} = s^{n}Y(s) - \sum_{k=0}^{n-1} s^{n-1-k} y^{(k)}(0)',
-        'A transformada de Laplace converte derivadas temporais em multiplicações algébricas por s já incorporando as condições iniciais.',
-        'The Laplace transform turns time derivatives into algebraic powers of s with the initial conditions built right in.',
+        'A transformada de Laplace converte derivadas temporais em multiplicações algébricas por $s$ já incorporando as condições iniciais.',
+        'The Laplace transform turns time derivatives into algebraic powers of $s$ with the initial conditions built right in.',
     ),
     'Transform both sides': (
         '',
-        'Aplicamos a transformada aos dois lados da equação diferencial para obter uma equação puramente algébrica em Y(s).',
-        'Transform both sides of the differential equation to convert it into an algebraic equation for Y(s).',
+        'Aplicamos a transformada aos dois lados da equação diferencial para obter uma equação puramente algébrica em $Y(s)$.',
+        'Transform both sides of the differential equation to convert it into an algebraic equation for $Y(s)$.',
     ),
     'Solve algebraically': (
         '',
-        'Isolamos Y(s) algebricamente no domínio da frequência antes de retornar ao domínio do tempo.',
-        'Isolate Y(s) algebraically in the s-domain before inverting back to the time domain.',
+        'Isolamos $Y(s)$ algebricamente no domínio da frequência antes de retornar ao domínio do tempo.',
+        'Isolate $Y(s)$ algebraically in the $s$-domain before inverting back to the time domain.',
     ),
     'Inverse transform': (
         '',
@@ -728,13 +728,13 @@ RULE_PEDAGOGY = {
     ),
     'Convolution theorem': (
         r'\mathcal{L}\{f * g\} = F(s)\cdot G(s)',
-        'Pelo Teorema da Convolução, a convolução no tempo corresponde ao produto simples das duas transformadas em s.',
-        'By the Convolution Theorem, convolution in time corresponds to multiplying the two individual transforms in s.',
+        'Pelo Teorema da Convolução, a convolução no tempo corresponde ao produto simples das duas transformadas em $s$.',
+        'By the Convolution Theorem, convolution in time corresponds to multiplying the two individual transforms in $s$.',
     ),
     'Periodic function formula': (
         r'\mathcal{L}\{f\} = \frac{1}{1 - e^{-sT}}\int_{0}^{T} e^{-st} f(t)\,dt',
-        'Para uma função periódica, basta integrar ao longo de um único período T e dividir pelo fator de repetição exponencial.',
-        'For a periodic signal, integrate over a single period T and divide by one minus the period-shift exponential.',
+        'Para uma função periódica, basta integrar ao longo de um único período $T$ e dividir pelo fator de repetição exponencial.',
+        'For a periodic signal, integrate over a single period $T$ and divide by one minus the period-shift exponential.',
     ),
     'Partial derivative': (
         r'\frac{\partial f}{\partial x}',
@@ -778,8 +778,8 @@ RULE_PEDAGOGY = {
     ),
     'Numerical integration': (
         '',
-        'Dividimos o intervalo em subintervalos de mesma largura h para aproximar a área sob a curva numericamente.',
-        'Partition the interval into equal subintervals of width h to approximate the signed area numerically.',
+        'Dividimos o intervalo em subintervalos de mesma largura $h$ para aproximar a área sob a curva numericamente.',
+        'Partition the interval into equal subintervals of width $h$ to approximate the signed area numerically.',
     ),
     'Table of values': (
         '',
@@ -838,41 +838,41 @@ RULE_PEDAGOGY = {
     ),
     'x-intercepts': (
         r'f(x) = 0',
-        'Encontramos onde o gráfico corta o eixo horizontal resolvendo a equação f(x) igual a zero.',
-        'Find where the graph crosses the horizontal axis by solving f(x) equal to zero.',
+        'Encontramos onde o gráfico corta o eixo horizontal resolvendo $f(x) = 0$.',
+        'Find where the graph crosses the horizontal axis by solving $f(x) = 0$.',
     ),
     'y-intercept': (
         r'y = f(0)',
-        'Avaliamos a função em x igual a zero para encontrar onde o gráfico cruza o eixo vertical.',
-        'Evaluate the function at x equal to zero to find where the graph crosses the vertical axis.',
+        'Avaliamos a função em $x = 0$ para encontrar onde o gráfico cruza o eixo vertical.',
+        'Evaluate the function at $x = 0$ to find where the graph crosses the vertical axis.',
     ),
     'First derivative': (
-        r'f\'(x)',
+        r"f'(x)",
         'A primeira derivada indica onde a função cresce, onde decresce e onde estão seus pontos estacionários.',
         'The first derivative reveals where the function is increasing, decreasing, and stationary.',
     ),
     'Second derivative': (
-        r'f\'\'(x)',
+        r"f''(x)",
         'A segunda derivada mede a concavidade do gráfico e ajuda a classificar máximos, mínimos e inflexões.',
         'The second derivative measures concavity and helps classify local maxima, minima, and inflection points.',
     ),
     'Critical point': (
-        r'f\'(x_{0}) = 0',
+        r"f'(x_{0}) = 0",
         'Classificamos o ponto crítico analisando a concavidade ou a mudança de sinal da primeira derivada.',
         'Classify the critical point by checking concavity or the sign change of the first derivative.',
     ),
     'Inflection points': (
-        r'f\'\'(x_{0}) = 0',
+        r"f''(x_{0}) = 0",
         'Os pontos de inflexão marcam onde a curva muda de côncava para cima para côncava para baixo, ou vice-versa.',
         'Inflection points mark where the curve switches concavity from upward to downward or vice versa.',
     ),
     'Concave up': (
-        r'f\'\'(x) > 0',
+        r"f''(x) > 0",
         'Nos intervalos onde a segunda derivada é positiva, a inclinação aumenta e o gráfico abre para cima.',
         'Where the second derivative is positive, the slope increases and the graph bends upward.',
     ),
     'Concave down': (
-        r'f\'\'(x) < 0',
+        r"f''(x) < 0",
         'Nos intervalos onde a segunda derivada é negativa, a inclinação diminui e o gráfico abre para baixo.',
         'Where the second derivative is negative, the slope decreases and the graph bends downward.',
     ),
@@ -2103,9 +2103,9 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
     if m:
         u_tex = ascii_math_to_latex(m.group(1), default_var=default_var)
         v_tex = ascii_math_to_latex(m.group(2), default_var=default_var)
-        f_tex = rf'\frac{{d}}{{d{default_var}}}\left(u\cdot v\right) = u\'\cdot v + u\cdot v\''
+        f_tex = rf"\frac{{d}}{{d{default_var}}}\left(u\cdot v\right) = u'\cdot v + u\cdot v'"
         sub_tex = rf'u = {u_tex},\quad v = {v_tex}'
-        st_tex = rf'\frac{{d}}{{d{default_var}}}\left(\left({u_tex}\right)\left({v_tex}\right)\right) = \left({u_tex}\right)\'\left({v_tex}\right) + \left({u_tex}\right)\left({v_tex}\right)\''
+        st_tex = rf"\frac{{d}}{{d{default_var}}}\left(\left({u_tex}\right)\left({v_tex}\right)\right) = \left({u_tex}\right)'\left({v_tex}\right) + \left({u_tex}\right)\left({v_tex}\right)'"
         return 'Product rule', f_tex, sub_tex, st_tex
 
     # Quotient rule: "قاعدة القسمة: (u/v)' = (u'v − u v')/v²  حيث u = ... ، v = ..."
@@ -2113,9 +2113,9 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
     if m:
         u_tex = ascii_math_to_latex(m.group(1), default_var=default_var)
         v_tex = ascii_math_to_latex(m.group(2), default_var=default_var)
-        f_tex = rf'\frac{{d}}{{d{default_var}}}\left(\frac{{u}}{{v}}\right) = \frac{{u\'\cdot v - u\cdot v\'}}{{v^{{2}}}}'
+        f_tex = rf"\frac{{d}}{{d{default_var}}}\left(\frac{{u}}{{v}}\right) = \frac{{u'\cdot v - u\cdot v'}}{{v^{{2}}}}"
         sub_tex = rf'u = {u_tex},\quad v = {v_tex}'
-        st_tex = rf'\frac{{d}}{{d{default_var}}}\left(\frac{{{u_tex}}}{{{v_tex}}}\right) = \frac{{\left({u_tex}\right)\'\left({v_tex}\right) - \left({u_tex}\right)\left({v_tex}\right)\'}}{{\left({v_tex}\right)^{{2}}}}'
+        st_tex = rf"\frac{{d}}{{d{default_var}}}\left(\frac{{{u_tex}}}{{{v_tex}}}\right) = \frac{{\left({u_tex}\right)'\left({v_tex}\right) - \left({u_tex}\right)\left({v_tex}\right)'}}{{\left({v_tex}\right)^{{2}}}}"
         return 'Quotient rule', f_tex, sub_tex, st_tex
 
     # Power rule (derivative): "قاعدة القوة: (u^n)' = n·u^(n−1)·u' ، هنا u = ... ، n = ..."
@@ -2124,7 +2124,7 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
         u_s, n_s = m.group(1).strip(), m.group(2).strip()
         u_tex = ascii_math_to_latex(u_s, default_var=default_var)
         n_tex = ascii_math_to_latex(n_s, default_var=default_var)
-        f_tex = rf'\frac{{d}}{{d{default_var}}}\left(u^{{n}}\right) = n\cdot u^{{n-1}}\cdot u\''
+        f_tex = rf"\frac{{d}}{{d{default_var}}}\left(u^{{n}}\right) = n\cdot u^{{n-1}}\cdot u'"
         sub_tex = rf'u = {u_tex},\quad n = {n_tex}'
         u_base = rf'\left({u_tex}\right)' if len(u_s) > 1 else u_tex
         try:
@@ -2182,7 +2182,7 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
     m = re.match(r'^قاعدة السلسلة:.*?فنشتق\s+(.+)$', raw_t)
     if m:
         u_tex = ascii_math_to_latex(m.group(1), default_var=default_var)
-        return 'Chain rule', RULE_PEDAGOGY['Chain rule'][0], f'u = {u_tex}', rf'u\' = \frac{{d}}{{d{default_var}}}\left({u_tex}\right)'
+        return 'Chain rule', RULE_PEDAGOGY['Chain rule'][0], f'u = {u_tex}', rf"u' = \frac{{d}}{{d{default_var}}}\left({u_tex}\right)"
     if 'قاعدة السلسلة' in raw_t:
         return 'Chain rule', RULE_PEDAGOGY['Chain rule'][0], '', RULE_PEDAGOGY['Chain rule'][0]
 
@@ -2240,7 +2240,7 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
         du_tex = ascii_math_to_latex(m.group(1).strip(), default_var=default_var)
         v_tex = ascii_math_to_latex(m.group(2).strip(), default_var=default_var)
         st_tex = rf'du = {du_tex},\quad v = {v_tex}'
-        return 'Compute parts differentials', r'du = u\'\,dx,\quad v = \int dv', st_tex, st_tex
+        return 'Compute parts differentials', r"du = u'\,dx,\quad v = \int dv", st_tex, st_tex
 
     # Integration by parts substitution: "نعوّض في القانون ..."
     m = re.match(r'^نعوّ?ض في القانون\s*:?\s*(.+)$', raw_t)

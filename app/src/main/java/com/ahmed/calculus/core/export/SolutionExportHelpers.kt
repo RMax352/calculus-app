@@ -55,6 +55,20 @@ fun resolveStepRuleTitle(rawRule: String, index: Int, isPt: Boolean): String {
     }
 }
 
+private val RAW_ASCII_TITLE_EXPR_REGEX = Regex("""^(derivada|derivative|integral|limite|limit)\s+(.+)$""", RegexOption.IGNORE_CASE)
+
+/**
+ * Avoids showing a duplicate raw ASCII expression (e.g. "derivada exp(x)") above
+ * an already-rendered [problemLatex] header in [StepsBottomSheet].
+ */
+fun resolveStepHeaderTitle(rawTitle: String, problemLatex: String): String {
+    val trimmed = rawTitle.trim()
+    if (trimmed.isEmpty() || problemLatex.isBlank()) return trimmed
+    val match = RAW_ASCII_TITLE_EXPR_REGEX.matchEntire(trimmed) ?: return trimmed
+    val verb = match.groupValues[1]
+    return verb.replaceFirstChar { it.uppercaseChar() }
+}
+
 fun resolveStepLaymanText(step: SympyStep, isPt: Boolean): String {
     return step.laymanText
         .ifBlank { if (isPt) step.laymanPt else step.laymanEn }

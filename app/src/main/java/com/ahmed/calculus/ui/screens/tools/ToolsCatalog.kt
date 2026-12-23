@@ -106,10 +106,14 @@ data class ToolDescriptor(
     val titleEn: String,
     val subtitlePt: String,
     val subtitleEn: String,
-    val keywords: List<String>
+    val keywords: List<String>,
+    val subtitleLatexPt: String = "",
+    val subtitleLatexEn: String = ""
 ) {
     fun title(isPt: Boolean): String = if (isPt) titlePt else titleEn
     fun subtitle(isPt: Boolean): String = if (isPt) subtitlePt else subtitleEn
+    fun subtitleDisplay(isPt: Boolean): String =
+        (if (isPt) subtitleLatexPt else subtitleLatexEn).ifBlank { subtitle(isPt) }
 }
 
 // =============================================================================
@@ -171,9 +175,13 @@ data class BeamPreset(
     val labelPt: String,
     val labelEn: String,
     val spanL: String,
-    val loads: List<BeamLoad>
+    val loads: List<BeamLoad>,
+    val labelLatexPt: String = "",
+    val labelLatexEn: String = ""
 ) {
     fun label(isPt: Boolean): String = if (isPt) labelPt else labelEn
+    fun displayLabel(isPt: Boolean): String =
+        (if (isPt) labelLatexPt else labelLatexEn).ifBlank { label(isPt) }
 }
 
 data class ForceRow(
@@ -184,9 +192,13 @@ data class ForceRow(
 data class ForcesPreset(
     val labelPt: String,
     val labelEn: String,
-    val rows: List<ForceRow>
+    val rows: List<ForceRow>,
+    val labelLatexPt: String = "",
+    val labelLatexEn: String = ""
 ) {
     fun label(isPt: Boolean): String = if (isPt) labelPt else labelEn
+    fun displayLabel(isPt: Boolean): String =
+        (if (isPt) labelLatexPt else labelLatexEn).ifBlank { label(isPt) }
 }
 
 enum class KinematicsMode {
@@ -201,9 +213,13 @@ data class SuvatPreset(
     val u: String = "",
     val v: String = "",
     val a: String = "",
-    val t: String = ""
+    val t: String = "",
+    val labelLatexPt: String = "",
+    val labelLatexEn: String = ""
 ) {
     fun label(isPt: Boolean): String = if (isPt) labelPt else labelEn
+    fun displayLabel(isPt: Boolean): String =
+        (if (isPt) labelLatexPt else labelLatexEn).ifBlank { label(isPt) }
 }
 
 data class ProjectilePreset(
@@ -212,9 +228,13 @@ data class ProjectilePreset(
     val v0: String,
     val angleDeg: String,
     val h0: String = "0",
-    val g: String = "9.81"
+    val g: String = "9.81",
+    val labelLatexPt: String = "",
+    val labelLatexEn: String = ""
 ) {
     fun label(isPt: Boolean): String = if (isPt) labelPt else labelEn
+    fun displayLabel(isPt: Boolean): String =
+        (if (isPt) labelLatexPt else labelLatexEn).ifBlank { label(isPt) }
 }
 
 enum class UnitCategory(
@@ -241,9 +261,13 @@ data class UnitPreset(
     val category: UnitCategory? = null,
     val value: String = "",
     val fromUnit: String = "",
-    val toUnit: String = ""
+    val toUnit: String = "",
+    val labelLatexPt: String = "",
+    val labelLatexEn: String = ""
 ) {
     fun label(isPt: Boolean): String = if (isPt) labelPt else labelEn
+    fun displayLabel(isPt: Boolean): String =
+        (if (isPt) labelLatexPt else labelLatexEn).ifBlank { label(isPt) }
 }
 
 data class ExprPreset(
@@ -252,9 +276,13 @@ data class ExprPreset(
     val expr: String,
     val b: String = "",
     val c: String = "",
-    val d: String = ""
+    val d: String = "",
+    val labelLatexPt: String = "",
+    val labelLatexEn: String = ""
 ) {
     fun label(isPt: Boolean): String = if (isPt) labelPt else labelEn
+    fun displayLabel(isPt: Boolean): String =
+        (if (isPt) labelLatexPt else labelLatexEn).ifBlank { label(isPt) }
 }
 
 // =============================================================================
@@ -618,7 +646,9 @@ object ToolsCatalog {
             subtitleEn = "Tangent line at x₀ & area between curves",
             keywords = listOf(
                 "tangente", "reta", "inclinacao", "area", "curvas", "intersecao", "tangent", "slope"
-            )
+            ),
+            subtitleLatexPt = "Reta tangente em \$x_0\$ e área entre curvas",
+            subtitleLatexEn = "Tangent line at \$x_0\$ & area between curves"
         ),
         ToolDescriptor(
             id = ToolId.MULTI_INTEGRAL,
@@ -646,7 +676,9 @@ object ToolsCatalog {
             keywords = listOf(
                 "gradiente", "divergente", "rotacional", "laplaciano", "hessiana",
                 "nabla", "campo vetorial", "gradient", "divergence", "curl", "laplacian"
-            )
+            ),
+            subtitleLatexPt = "Gradiente \$\\nabla f\$, divergente, rotacional e laplaciano",
+            subtitleLatexEn = "Gradient \$\\nabla f\$, divergence, curl & Laplacian"
         ),
         ToolDescriptor(
             id = ToolId.VECTORS_3D,
@@ -672,7 +704,9 @@ object ToolsCatalog {
             keywords = listOf(
                 "matriz", "matrizes", "determinante", "inversa", "rref", "gauss",
                 "autovalores", "autovetores", "posto", "sistema linear", "lu", "qr", "matrix", "eigenvalues"
-            )
+            ),
+            subtitleLatexPt = "Det, inversa, RREF, autovalores, LU/QR e \$Ax=b\$",
+            subtitleLatexEn = "Det, inverse, RREF, eigenvalues, LU/QR & \$Ax=b\$"
         ),
 
         // 3. Engenharia Mecânica & Física (4 tools)
@@ -687,7 +721,9 @@ object ToolsCatalog {
             keywords = listOf(
                 "viga", "vigas", "isostatica", "reacoes", "apoio", "momento fletor",
                 "carga", "distribuida", "resistencia dos materiais", "beam", "bending"
-            )
+            ),
+            subtitleLatexPt = "Reações \$R_A\$, \$R_B\$ e momento \$M_{\\mathrm{max}}\$",
+            subtitleLatexEn = "Reactions \$R_A\$, \$R_B\$ & moment \$M_{\\mathrm{max}}\$"
         ),
         ToolDescriptor(
             id = ToolId.FORCES,
@@ -700,7 +736,9 @@ object ToolsCatalog {
             keywords = listOf(
                 "forca", "forcas", "resultante", "estatica", "coplanares", "equilibrio",
                 "tracao", "forces", "statics", "resultant"
-            )
+            ),
+            subtitleLatexPt = "Soma vetorial de forças (\$(F, \\theta^{\\circ})\$) e direção",
+            subtitleLatexEn = "Resultant \$R\$ & angle \$\\theta^{\\circ}\$ of forces"
         ),
         ToolDescriptor(
             id = ToolId.KINEMATICS,
@@ -741,7 +779,9 @@ object ToolsCatalog {
             keywords = listOf(
                 "complexo", "complexos", "fasor", "fasores", "polar", "retangular",
                 "impedancia", "modulo", "conjugado", "moivre", "complex", "phasor"
-            )
+            ),
+            subtitleLatexPt = "Retangular \$a+bi\$, polar \$|z|\\angle\\theta\$ e potências",
+            subtitleLatexEn = "Rectangular \$a+bi\$, polar \$|z|\\angle\\theta\$ & powers"
         ),
         ToolDescriptor(
             id = ToolId.STATS,
@@ -821,35 +861,35 @@ object ToolsCatalog {
     // -------------------------------------------------------------------------
 
     val analyzePresets: List<ExprPreset> = listOf(
-        ExprPreset("Cúbica x³−3x", "Cubic x³−3x", "x^3 - 3*x"),
+        ExprPreset("Cúbica x³−3x", "Cubic x³−3x", "x^3 - 3*x", labelLatexPt = "Cúbica \$x^{3}-3x\$", labelLatexEn = "Cubic \$x^{3}-3x\$"),
         ExprPreset("Racional", "Rational", "(x^2 - 1)/(x^2 - 4)"),
-        ExprPreset("Gaussiana x·e^(−x²)", "Damped x·e^(−x²)", "x*e^(-x^2)"),
-        ExprPreset("Quártica x⁴−4x²", "Quartic x⁴−4x²", "x^4 - 4*x^2")
+        ExprPreset("Gaussiana x·e^(−x²)", "Damped x·e^(−x²)", "x*e^(-x^2)", labelLatexPt = "Gaussiana \$x e^{-x^{2}}\$", labelLatexEn = "Damped \$x e^{-x^{2}}\$"),
+        ExprPreset("Quártica x⁴−4x²", "Quartic x⁴−4x²", "x^4 - 4*x^2", labelLatexPt = "Quártica \$x^{4}-4x^{2}\$", labelLatexEn = "Quartic \$x^{4}-4x^{2}\$")
     )
 
     val taylorPresets: List<ExprPreset> = listOf(
-        ExprPreset("sin(x) em 0", "sin(x) at 0", "sin(x)", b = "0", c = "5"),
-        ExprPreset("e^x em 0", "e^x at 0", "e^x", b = "0", c = "5"),
-        ExprPreset("cos(x) em 0", "cos(x) at 0", "cos(x)", b = "0", c = "6"),
-        ExprPreset("ln(x) em 1", "ln(x) at 1", "ln(x)", b = "1", c = "4")
+        ExprPreset("sin(x) em 0", "sin(x) at 0", "sin(x)", b = "0", c = "5", labelLatexPt = "\$\\sin(x)\$ em \$0\$", labelLatexEn = "\$\\sin(x)\$ at \$0\$"),
+        ExprPreset("e^x em 0", "e^x at 0", "e^x", b = "0", c = "5", labelLatexPt = "\$e^{x}\$ em \$0\$", labelLatexEn = "\$e^{x}\$ at \$0\$"),
+        ExprPreset("cos(x) em 0", "cos(x) at 0", "cos(x)", b = "0", c = "6", labelLatexPt = "\$\\cos(x)\$ em \$0\$", labelLatexEn = "\$\\cos(x)\$ at \$0\$"),
+        ExprPreset("ln(x) em 1", "ln(x) at 1", "ln(x)", b = "1", c = "4", labelLatexPt = "\$\\ln(x)\$ em \$1\$", labelLatexEn = "\$\\ln(x)\$ at \$1\$")
     )
 
     val fourierPresets: List<ExprPreset> = listOf(
-        ExprPreset("Dente de serra (x)", "Sawtooth (x)", "x", b = "pi", c = "3"),
-        ExprPreset("Parábola (x²)", "Parabola (x²)", "x^2", b = "pi", c = "3"),
-        ExprPreset("Triangular |x|", "Triangular |x|", "abs(x)", b = "pi", c = "3")
+        ExprPreset("Dente de serra (x)", "Sawtooth (x)", "x", b = "pi", c = "3", labelLatexPt = "Dente de serra (\$x\$)", labelLatexEn = "Sawtooth (\$x\$)"),
+        ExprPreset("Parábola (x²)", "Parabola (x²)", "x^2", b = "pi", c = "3", labelLatexPt = "Parábola (\$x^{2}\$)", labelLatexEn = "Parabola (\$x^{2}\$)"),
+        ExprPreset("Triangular |x|", "Triangular |x|", "abs(x)", b = "pi", c = "3", labelLatexPt = "Triangular \$|x|\$", labelLatexEn = "Triangular \$|x|\$")
     )
 
     val tangentPresets: List<ExprPreset> = listOf(
-        ExprPreset("x²+1 em x=2", "x²+1 at x=2", "x^2 + 1", b = "2"),
-        ExprPreset("sin(x) em π/4", "sin(x) at π/4", "sin(x)", b = "pi/4"),
-        ExprPreset("e^x em x=0", "e^x at x=0", "e^x", b = "0")
+        ExprPreset("x²+1 em x=2", "x²+1 at x=2", "x^2 + 1", b = "2", labelLatexPt = "\$x^{2}+1\$ em \$x=2\$", labelLatexEn = "\$x^{2}+1\$ at \$x=2\$"),
+        ExprPreset("sin(x) em π/4", "sin(x) at π/4", "sin(x)", b = "pi/4", labelLatexPt = "\$\\sin(x)\$ em \$\\pi/4\$", labelLatexEn = "\$\\sin(x)\$ at \$\\pi/4\$"),
+        ExprPreset("e^x em x=0", "e^x at x=0", "e^x", b = "0", labelLatexPt = "\$e^{x}\$ em \$x=0\$", labelLatexEn = "\$e^{x}\$ at \$x=0\$")
     )
 
     val areaPresets: List<ExprPreset> = listOf(
-        ExprPreset("x e x² [0, 1]", "x & x² [0, 1]", "x", b = "x^2", c = "0", d = "1"),
-        ExprPreset("sin(x) e 0 [0, π]", "sin(x) & 0 [0, π]", "sin(x)", b = "0", c = "0", d = "pi"),
-        ExprPreset("4−x² e 0 (auto)", "4−x² & 0 (auto)", "4 - x^2", b = "0", c = "", d = "")
+        ExprPreset("x e x² [0, 1]", "x & x² [0, 1]", "x", b = "x^2", c = "0", d = "1", labelLatexPt = "\$x\$ e \$x^{2}\$ \$[0,1]\$", labelLatexEn = "\$x\$ & \$x^{2}\$ \$[0,1]\$"),
+        ExprPreset("sin(x) e 0 [0, π]", "sin(x) & 0 [0, π]", "sin(x)", b = "0", c = "0", d = "pi", labelLatexPt = "\$\\sin(x)\$ e \$0\$ \$[0,\\pi]\$", labelLatexEn = "\$\\sin(x)\$ & \$0\$ \$[0,\\pi]\$"),
+        ExprPreset("4−x² e 0 (auto)", "4−x² & 0 (auto)", "4 - x^2", b = "0", c = "", d = "", labelLatexPt = "\$4-x^{2}\$ e \$0\$ (auto)", labelLatexEn = "\$4-x^{2}\$ & \$0\$ (auto)")
     )
 
     val beamPresets: List<BeamPreset> = listOf(
@@ -857,13 +897,17 @@ object ToolsCatalog {
             labelPt = "Carga Central (PL/4)",
             labelEn = "Midspan Point Load",
             spanL = "6",
-            loads = listOf(BeamLoad(BeamLoadKind.POINT, "12", "3"))
+            loads = listOf(BeamLoad(BeamLoadKind.POINT, "12", "3")),
+            labelLatexPt = "Central (\$PL/4\$)",
+            labelLatexEn = "Midspan (\$PL/4\$)"
         ),
         BeamPreset(
             labelPt = "Distribuída Total (wL²/8)",
             labelEn = "Full UDL (wL²/8)",
             spanL = "6",
-            loads = listOf(BeamLoad(BeamLoadKind.DISTRIBUTED, "4", "0", "6"))
+            loads = listOf(BeamLoad(BeamLoadKind.DISTRIBUTED, "4", "0", "6")),
+            labelLatexPt = "Distribuída (\$wL^{2}/8\$)",
+            labelLatexEn = "Full UDL (\$wL^{2}/8\$)"
         ),
         BeamPreset(
             labelPt = "Combinada P + w",
@@ -872,7 +916,9 @@ object ToolsCatalog {
             loads = listOf(
                 BeamLoad(BeamLoadKind.POINT, "10", "2"),
                 BeamLoad(BeamLoadKind.DISTRIBUTED, "3", "3", "6")
-            )
+            ),
+            labelLatexPt = "Combinada \$P+w\$",
+            labelLatexEn = "Combined \$P+w\$"
         )
     )
 
@@ -880,7 +926,9 @@ object ToolsCatalog {
         ForcesPreset(
             labelPt = "Duas Trações (30° e 120°)",
             labelEn = "Two Tensions (30° & 120°)",
-            rows = listOf(ForceRow("100", "30"), ForceRow("80", "120"))
+            rows = listOf(ForceRow("100", "30"), ForceRow("80", "120")),
+            labelLatexPt = "Duas Trações (\$30^{\\circ}\$ e \$120^{\\circ}\$)",
+            labelLatexEn = "Two Tensions (\$30^{\\circ}\$ & \$120^{\\circ}\$)"
         ),
         ForcesPreset(
             labelPt = "Chapa de Ligação (3 Forças)",
@@ -896,21 +944,39 @@ object ToolsCatalog {
 
     val suvatPresets: List<SuvatPreset> = listOf(
         SuvatPreset(labelPt = "Queda Livre (3 s)", labelEn = "Free Fall (3 s)", u = "0", a = "9.81", t = "3"),
-        SuvatPreset(labelPt = "Frenagem (25→0 m/s)", labelEn = "Braking (25→0 m/s)", u = "25", v = "0", a = "-5"),
+        SuvatPreset(
+            labelPt = "Frenagem (25→0 m/s)",
+            labelEn = "Braking (25→0 m/s)",
+            u = "25", v = "0", a = "-5",
+            labelLatexPt = "Frenagem (\$25\\to 0\\,\\mathrm{m/s}\$)",
+            labelLatexEn = "Braking (\$25\\to 0\\,\\mathrm{m/s}\$)"
+        ),
         SuvatPreset(labelPt = "Arrancada 100 m", labelEn = "100 m Sprint", s = "100", u = "0", t = "10")
     )
 
     val projectilePresets: List<ProjectilePreset> = listOf(
-        ProjectilePreset(labelPt = "Alcance Máx (45°)", labelEn = "Max Range (45°)", v0 = "25", angleDeg = "45", h0 = "0", g = "9.81"),
-        ProjectilePreset(labelPt = "Penhasco (h₀=15 m)", labelEn = "Cliff (h₀=15 m)", v0 = "20", angleDeg = "30", h0 = "15", g = "9.81"),
+        ProjectilePreset(
+            labelPt = "Alcance Máx (45°)",
+            labelEn = "Max Range (45°)",
+            v0 = "25", angleDeg = "45", h0 = "0", g = "9.81",
+            labelLatexPt = "Alcance Máx (\$45^{\\circ}\$)",
+            labelLatexEn = "Max Range (\$45^{\\circ}\$)"
+        ),
+        ProjectilePreset(
+            labelPt = "Penhasco (h₀=15 m)",
+            labelEn = "Cliff (h₀=15 m)",
+            v0 = "20", angleDeg = "30", h0 = "15", g = "9.81",
+            labelLatexPt = "Penhasco (\$h_0=15\\,\\mathrm{m}\$)",
+            labelLatexEn = "Cliff (\$h_0=15\\,\\mathrm{m}\$)"
+        ),
         ProjectilePreset(labelPt = "Gravidade Lunar", labelEn = "Lunar Gravity", v0 = "20", angleDeg = "45", h0 = "0", g = "1.62")
     )
 
     val complexPresets: List<ExprPreset> = listOf(
-        ExprPreset("Divisão (3+4i)/(1−2i)", "Division (3+4i)/(1−2i)", "(3 + 4*i)/(1 - 2*i)"),
-        ExprPreset("Fasor Polar 4∠30°", "Polar Phasor 4∠30°", "4*(cos(pi/6) + i*sin(pi/6))"),
-        ExprPreset("Euler 10·e^(i·π/3)", "Euler 10·e^(i·π/3)", "10*exp(i*pi/3)"),
-        ExprPreset("Moivre (1+i)⁶", "De Moivre (1+i)⁶", "(1 + i)^6")
+        ExprPreset("Divisão (3+4i)/(1−2i)", "Division (3+4i)/(1−2i)", "(3 + 4*i)/(1 - 2*i)", labelLatexPt = "\$\\frac{3+4i}{1-2i}\$", labelLatexEn = "\$\\frac{3+4i}{1-2i}\$"),
+        ExprPreset("Fasor Polar 4∠30°", "Polar Phasor 4∠30°", "4*(cos(pi/6) + i*sin(pi/6))", labelLatexPt = "Polar \$4\\angle 30^{\\circ}\$", labelLatexEn = "Polar \$4\\angle 30^{\\circ}\$"),
+        ExprPreset("Euler 10·e^(i·π/3)", "Euler 10·e^(i·π/3)", "10*exp(i*pi/3)", labelLatexPt = "Euler \$10 e^{i\\pi/3}\$", labelLatexEn = "Euler \$10 e^{i\\pi/3}\$"),
+        ExprPreset("Moivre (1+i)⁶", "De Moivre (1+i)⁶", "(1 + i)^6", labelLatexPt = "Moivre \$(1+i)^{6}\$", labelLatexEn = "De Moivre \$(1+i)^{6}\$")
     )
 
     val statsPresets: List<ExprPreset> = listOf(
@@ -927,7 +993,9 @@ object ToolsCatalog {
             category = UnitCategory.PRESSURE,
             value = "10",
             fromUnit = "MPa",
-            toUnit = "psi"
+            toUnit = "psi",
+            labelLatexPt = "\$10\\,\\mathrm{MPa} \\to \\mathrm{psi}\$",
+            labelLatexEn = "\$10\\,\\mathrm{MPa} \\to \\mathrm{psi}\$"
         ),
         UnitPreset(
             labelPt = "50 kW → hp",
@@ -936,12 +1004,16 @@ object ToolsCatalog {
             category = UnitCategory.POWER,
             value = "50",
             fromUnit = "kW",
-            toUnit = "hp"
+            toUnit = "hp",
+            labelLatexPt = "\$50\\,\\mathrm{kW} \\to \\mathrm{hp}\$",
+            labelLatexEn = "\$50\\,\\mathrm{kW} \\to \\mathrm{hp}\$"
         ),
         UnitPreset(
             labelPt = "5 kN · 3 m → N·m",
             labelEn = "5 kN · 3 m → N·m",
-            expressionQuery = "5 kN * 3 m to N*m"
+            expressionQuery = "5 kN * 3 m to N*m",
+            labelLatexPt = "\$5\\,\\mathrm{kN}\\cdot 3\\,\\mathrm{m} \\to \\mathrm{N\\cdot m}\$",
+            labelLatexEn = "\$5\\,\\mathrm{kN}\\cdot 3\\,\\mathrm{m} \\to \\mathrm{N\\cdot m}\$"
         ),
         UnitPreset(
             labelPt = "100 km/h → m/s",
@@ -950,7 +1022,9 @@ object ToolsCatalog {
             category = UnitCategory.SPEED,
             value = "100",
             fromUnit = "km/h",
-            toUnit = "m/s"
+            toUnit = "m/s",
+            labelLatexPt = "\$100\\,\\mathrm{km/h} \\to \\mathrm{m/s}\$",
+            labelLatexEn = "\$100\\,\\mathrm{km/h} \\to \\mathrm{m/s}\$"
         ),
         UnitPreset(
             labelPt = "100 °C → °F",
@@ -959,7 +1033,9 @@ object ToolsCatalog {
             category = UnitCategory.TEMP,
             value = "100",
             fromUnit = "C",
-            toUnit = "F"
+            toUnit = "F",
+            labelLatexPt = "\$100\\,^{\\circ}\\mathrm{C} \\to ^{\\circ}\\mathrm{F}\$",
+            labelLatexEn = "\$100\\,^{\\circ}\\mathrm{C} \\to ^{\\circ}\\mathrm{F}\$"
         )
     )
 

@@ -102,7 +102,8 @@ internal enum class GraphDrawerTab {
 
 internal data class KeyVariant(
     val label: String,
-    val tokens: List<MathKeyToken>
+    val tokens: List<MathKeyToken>,
+    val latex: String? = null
 )
 
 internal sealed interface DrawerKeySpec {
@@ -110,7 +111,8 @@ internal sealed interface DrawerKeySpec {
         val label: String,
         val tokens: List<MathKeyToken>,
         val variants: List<KeyVariant> = emptyList(),
-        val accent: Boolean = false
+        val accent: Boolean = false,
+        val latex: String? = null
     ) : DrawerKeySpec
 
     data class Toggle(
@@ -189,6 +191,27 @@ private fun trigFuncName(base: String, inv: Boolean, hyp: Boolean): String = whe
     inv -> "a$base"              // asin, acos, atan
     hyp -> "${base}h"            // sinh, cosh, tanh
     else -> base                 // sin, cos, tan
+}
+
+internal fun trigFuncLatex(base: String, inv: Boolean, hyp: Boolean): String = when {
+    inv && hyp -> "\\${base}h^{-1}"
+    inv -> "\\${base}^{-1}"
+    hyp -> "\\${base}h"
+    else -> "\\$base"
+}
+
+internal fun drawerKeyLatexTextSizeSp(latex: String): Float = when {
+    latex.contains("\\frac") || latex.contains("\\int") || latex.contains("\\sum") -> 12.5f
+    latex.contains("\\sqrt") -> 13.5f
+    latex.contains("^{-1}") -> 12.5f
+    latex.length <= 2 -> 16f
+    else -> 14.5f
+}
+
+internal fun microHintLatexTextSizeSp(latex: String): Float = when {
+    latex.contains("\\frac") || latex.contains("\\int") -> 8.5f
+    latex.contains("\\sqrt") -> 9.5f
+    else -> 10f
 }
 
 @Composable
@@ -586,20 +609,23 @@ internal fun buildCalculusDrawerRows(
         listOf(
             DrawerKeySpec.Action(
                 label = "x",
+                latex = "x",
                 tokens = listOf(MathKeyToken.Variable("x")),
                 variants = listOf(
-                    KeyVariant("y", listOf(MathKeyToken.Variable("y"))),
-                    KeyVariant("z", listOf(MathKeyToken.Variable("z"))),
-                    KeyVariant("t", listOf(MathKeyToken.Variable("t"))),
-                    KeyVariant("θ", listOf(MathKeyToken.Variable("theta")))
+                    KeyVariant("y", listOf(MathKeyToken.Variable("y")), latex = "y"),
+                    KeyVariant("z", listOf(MathKeyToken.Variable("z")), latex = "z"),
+                    KeyVariant("t", listOf(MathKeyToken.Variable("t")), latex = "t"),
+                    KeyVariant("θ", listOf(MathKeyToken.Variable("theta")), latex = "\\theta")
                 )
             ),
             DrawerKeySpec.Action(
                 label = "a/b",
+                latex = "\\frac{a}{b}",
                 tokens = listOf(MathKeyToken.Fraction)
             ),
             DrawerKeySpec.Action(
                 label = "x²",
+                latex = "x^{2}",
                 tokens = listOf(
                     MathKeyToken.Power,
                     MathKeyToken.Digit('2'),
@@ -608,10 +634,12 @@ internal fun buildCalculusDrawerRows(
             ),
             DrawerKeySpec.Action(
                 label = "xʸ",
+                latex = "x^{y}",
                 tokens = listOf(MathKeyToken.Power),
                 variants = listOf(
                     KeyVariant(
                         label = "x³",
+                        latex = "x^{3}",
                         tokens = listOf(
                             MathKeyToken.Power,
                             MathKeyToken.Digit('3'),
@@ -620,6 +648,7 @@ internal fun buildCalculusDrawerRows(
                     ),
                     KeyVariant(
                         label = "eˣ",
+                        latex = "e^{x}",
                         tokens = listOf(
                             MathKeyToken.Constant(ConstKind.E),
                             MathKeyToken.Power
@@ -627,6 +656,7 @@ internal fun buildCalculusDrawerRows(
                     ),
                     KeyVariant(
                         label = "10ˣ",
+                        latex = "10^{x}",
                         tokens = listOf(
                             MathKeyToken.Digit('1'),
                             MathKeyToken.Digit('0'),
@@ -637,10 +667,12 @@ internal fun buildCalculusDrawerRows(
             ),
             DrawerKeySpec.Action(
                 label = "√",
+                latex = "\\sqrt{\\square}",
                 tokens = listOf(MathKeyToken.Sqrt(withIndex = false)),
                 variants = listOf(
                     KeyVariant(
                         label = "∛",
+                        latex = "\\sqrt[3]{\\square}",
                         tokens = listOf(
                             MathKeyToken.Sqrt(withIndex = true),
                             MathKeyToken.Digit('3'),
@@ -661,10 +693,12 @@ internal fun buildCalculusDrawerRows(
             ),
             DrawerKeySpec.Action(
                 label = "π",
+                latex = "\\pi",
                 tokens = listOf(MathKeyToken.Constant(ConstKind.PI))
             ),
             DrawerKeySpec.Action(
                 label = "e",
+                latex = "e",
                 tokens = listOf(MathKeyToken.Constant(ConstKind.E))
             ),
             DrawerKeySpec.Action(
@@ -692,32 +726,39 @@ internal fun buildCalculusDrawerRows(
                 ),
                 DrawerKeySpec.Action(
                     label = sinFn,
+                    latex = trigFuncLatex("sin", invActive, hypActive),
                     tokens = listOf(MathKeyToken.Function(sinFn))
                 ),
                 DrawerKeySpec.Action(
                     label = cosFn,
+                    latex = trigFuncLatex("cos", invActive, hypActive),
                     tokens = listOf(MathKeyToken.Function(cosFn))
                 ),
                 DrawerKeySpec.Action(
                     label = tanFn,
+                    latex = trigFuncLatex("tan", invActive, hypActive),
                     tokens = listOf(MathKeyToken.Function(tanFn))
                 )
             ),
             listOf(
                 DrawerKeySpec.Action(
                     label = "ln",
+                    latex = "\\ln",
                     tokens = listOf(MathKeyToken.Function("ln"))
                 ),
                 DrawerKeySpec.Action(
                     label = "log",
+                    latex = "\\log",
                     tokens = listOf(MathKeyToken.Function("log"))
                 ),
                 DrawerKeySpec.Action(
                     label = "|x|",
+                    latex = "\\left|x\\right|",
                     tokens = listOf(MathKeyToken.Function("abs"))
                 ),
                 DrawerKeySpec.Action(
                     label = "!",
+                    latex = "n!",
                     tokens = listOf(MathKeyToken.Operator(OpKind.FACT))
                 ),
                 DrawerKeySpec.Action(
@@ -732,33 +773,42 @@ internal fun buildCalculusDrawerRows(
         listOf(
             DrawerKeySpec.Action(
                 label = "d/dx",
+                latex = "\\frac{d}{dx}",
                 tokens = listOf(MathKeyToken.Derivative("x")),
                 accent = true,
                 variants = listOf(
-                    KeyVariant("d/dt", listOf(MathKeyToken.Derivative("t"))),
-                    KeyVariant("d/dy", listOf(MathKeyToken.Derivative("y")))
+                    KeyVariant("d/dt", listOf(MathKeyToken.Derivative("t")), latex = "\\frac{d}{dt}"),
+                    KeyVariant("d/dy", listOf(MathKeyToken.Derivative("y")), latex = "\\frac{d}{dy}")
                 )
             ),
             DrawerKeySpec.Action(
                 label = "∫",
+                latex = "\\int",
                 tokens = listOf(MathKeyToken.Integral(definite = false, variable = "x")),
                 accent = true,
                 variants = listOf(
-                    KeyVariant("∫ₐᵇ", listOf(MathKeyToken.Integral(definite = true, variable = "x")))
+                    KeyVariant(
+                        "∫ₐᵇ",
+                        listOf(MathKeyToken.Integral(definite = true, variable = "x")),
+                        latex = "\\int_{a}^{b}"
+                    )
                 )
             ),
             DrawerKeySpec.Action(
                 label = "lim",
+                latex = "\\lim",
                 tokens = listOf(MathKeyToken.Limit("x")),
                 accent = true
             ),
             DrawerKeySpec.Action(
                 label = "∑",
+                latex = "\\sum",
                 tokens = listOf(MathKeyToken.Sum("n")),
                 accent = true
             ),
             DrawerKeySpec.Action(
                 label = "ⁿ√",
+                latex = "\\sqrt[n]{\\square}",
                 tokens = listOf(MathKeyToken.Sqrt(withIndex = true)),
                 accent = true
             )
@@ -766,18 +816,22 @@ internal fun buildCalculusDrawerRows(
         listOf(
             DrawerKeySpec.Action(
                 label = "y",
+                latex = "y",
                 tokens = listOf(MathKeyToken.Variable("y"))
             ),
             DrawerKeySpec.Action(
                 label = "t",
+                latex = "t",
                 tokens = listOf(MathKeyToken.Variable("t"))
             ),
             DrawerKeySpec.Action(
                 label = "'",
+                latex = "f'",
                 tokens = listOf(MathKeyToken.Operator(OpKind.PRIME))
             ),
             DrawerKeySpec.Action(
                 label = "∞",
+                latex = "\\infty",
                 tokens = listOf(MathKeyToken.Constant(ConstKind.INF))
             ),
             DrawerKeySpec.Action(
@@ -793,23 +847,27 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
         listOf(
             DrawerKeySpec.Action(
                 label = "x",
+                latex = "x",
                 tokens = listOf(MathKeyToken.Variable("x")),
                 variants = listOf(
-                    KeyVariant("z", listOf(MathKeyToken.Variable("z"))),
-                    KeyVariant("a", listOf(MathKeyToken.Variable("a"))),
-                    KeyVariant("b", listOf(MathKeyToken.Variable("b")))
+                    KeyVariant("z", listOf(MathKeyToken.Variable("z")), latex = "z"),
+                    KeyVariant("a", listOf(MathKeyToken.Variable("a")), latex = "a"),
+                    KeyVariant("b", listOf(MathKeyToken.Variable("b")), latex = "b")
                 )
             ),
             DrawerKeySpec.Action(
                 label = "y",
+                latex = "y",
                 tokens = listOf(MathKeyToken.Variable("y"))
             ),
             DrawerKeySpec.Action(
                 label = "t",
+                latex = "t",
                 tokens = listOf(MathKeyToken.Variable("t"))
             ),
             DrawerKeySpec.Action(
                 label = "θ",
+                latex = "\\theta",
                 tokens = listOf(MathKeyToken.Variable("theta"))
             ),
             DrawerKeySpec.Action(
@@ -828,10 +886,12 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
             ),
             DrawerKeySpec.Action(
                 label = "xʸ",
+                latex = "x^{y}",
                 tokens = listOf(MathKeyToken.Power),
                 variants = listOf(
                     KeyVariant(
                         label = "x²",
+                        latex = "x^{2}",
                         tokens = listOf(
                             MathKeyToken.Power,
                             MathKeyToken.Digit('2'),
@@ -840,6 +900,7 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
                     ),
                     KeyVariant(
                         label = "x³",
+                        latex = "x^{3}",
                         tokens = listOf(
                             MathKeyToken.Power,
                             MathKeyToken.Digit('3'),
@@ -848,6 +909,7 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
                     ),
                     KeyVariant(
                         label = "eˣ",
+                        latex = "e^{x}",
                         tokens = listOf(
                             MathKeyToken.Constant(ConstKind.E),
                             MathKeyToken.Power
@@ -857,10 +919,12 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
             ),
             DrawerKeySpec.Action(
                 label = "√",
+                latex = "\\sqrt{\\square}",
                 tokens = listOf(MathKeyToken.Sqrt(withIndex = false)),
                 variants = listOf(
                     KeyVariant(
                         label = "∛",
+                        latex = "\\sqrt[3]{\\square}",
                         tokens = listOf(
                             MathKeyToken.Sqrt(withIndex = true),
                             MathKeyToken.Digit('3'),
@@ -871,6 +935,7 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
             ),
             DrawerKeySpec.Action(
                 label = "π",
+                latex = "\\pi",
                 tokens = listOf(MathKeyToken.Constant(ConstKind.PI))
             )
         )
@@ -880,48 +945,56 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
         listOf(
             DrawerKeySpec.Action(
                 label = "sin",
+                latex = "\\sin",
                 tokens = listOf(MathKeyToken.Function("sin")),
                 variants = listOf(
-                    KeyVariant("asin", listOf(MathKeyToken.Function("asin"))),
-                    KeyVariant("sinh", listOf(MathKeyToken.Function("sinh")))
+                    KeyVariant("asin", listOf(MathKeyToken.Function("asin")), latex = "\\sin^{-1}"),
+                    KeyVariant("sinh", listOf(MathKeyToken.Function("sinh")), latex = "\\sinh")
                 )
             ),
             DrawerKeySpec.Action(
                 label = "cos",
+                latex = "\\cos",
                 tokens = listOf(MathKeyToken.Function("cos")),
                 variants = listOf(
-                    KeyVariant("acos", listOf(MathKeyToken.Function("acos"))),
-                    KeyVariant("cosh", listOf(MathKeyToken.Function("cosh")))
+                    KeyVariant("acos", listOf(MathKeyToken.Function("acos")), latex = "\\cos^{-1}"),
+                    KeyVariant("cosh", listOf(MathKeyToken.Function("cosh")), latex = "\\cosh")
                 )
             ),
             DrawerKeySpec.Action(
                 label = "tan",
+                latex = "\\tan",
                 tokens = listOf(MathKeyToken.Function("tan")),
                 variants = listOf(
-                    KeyVariant("atan", listOf(MathKeyToken.Function("atan"))),
-                    KeyVariant("tanh", listOf(MathKeyToken.Function("tanh")))
+                    KeyVariant("atan", listOf(MathKeyToken.Function("atan")), latex = "\\tan^{-1}"),
+                    KeyVariant("tanh", listOf(MathKeyToken.Function("tanh")), latex = "\\tanh")
                 )
             ),
             DrawerKeySpec.Action(
                 label = "ln",
+                latex = "\\ln",
                 tokens = listOf(MathKeyToken.Function("ln"))
             ),
             DrawerKeySpec.Action(
                 label = "log",
+                latex = "\\log",
                 tokens = listOf(MathKeyToken.Function("log"))
             )
         ),
         listOf(
             DrawerKeySpec.Action(
                 label = "|x|",
+                latex = "\\left|x\\right|",
                 tokens = listOf(MathKeyToken.Function("abs"))
             ),
             DrawerKeySpec.Action(
                 label = "!",
+                latex = "n!",
                 tokens = listOf(MathKeyToken.Operator(OpKind.FACT))
             ),
             DrawerKeySpec.Action(
                 label = "e",
+                latex = "e",
                 tokens = listOf(MathKeyToken.Constant(ConstKind.E))
             ),
             DrawerKeySpec.Action(
@@ -1149,6 +1222,7 @@ private fun DrawerKeyButton(
     val shape = drawerKeyShapeFor(style)
 
     val label: String
+    val latex: String?
     val isActiveToggle: Boolean
     val isAccent: Boolean
     val variants: List<KeyVariant>
@@ -1156,12 +1230,14 @@ private fun DrawerKeyButton(
     when (spec) {
         is DrawerKeySpec.Action -> {
             label = spec.label
+            latex = spec.latex
             isActiveToggle = false
             isAccent = spec.accent
             variants = spec.variants
         }
         is DrawerKeySpec.Toggle -> {
             label = spec.label
+            latex = null
             isActiveToggle = spec.active
             isAccent = false
             variants = emptyList()
@@ -1214,32 +1290,70 @@ private fun DrawerKeyButton(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (variants.isNotEmpty()) {
-                    Text(
-                        text = variants.first().label,
+                    val hintVariant = variants.first()
+                    val hintTex = hintVariant.latex
+                    if (hintTex != null) {
+                        LatexView(
+                            tex = hintTex,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 2.dp, end = 4.dp),
+                            textSizeSp = microHintLatexTextSizeSp(hintTex),
+                            color = fg.copy(alpha = MICRO_LABEL_ALPHA),
+                            displayMode = false,
+                            spokenDescription = "",
+                            paddingPx = 0,
+                            fallbackText = hintVariant.label,
+                            scaleWithMathFont = false
+                        )
+                    } else {
+                        Text(
+                            text = hintVariant.label,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 2.dp, end = 5.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = fg.copy(alpha = MICRO_LABEL_ALPHA),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip
+                        )
+                    }
+                }
+                if (latex != null) {
+                    LatexView(
+                        tex = latex,
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 2.dp, end = 5.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = fg.copy(alpha = MICRO_LABEL_ALPHA),
+                            .align(Alignment.Center)
+                            .padding(
+                                top = if (variants.isNotEmpty()) 8.dp else 0.dp,
+                                start = 3.dp,
+                                end = 3.dp
+                            ),
+                        textSizeSp = drawerKeyLatexTextSizeSp(latex),
+                        color = fg,
+                        displayMode = false,
+                        spokenDescription = spokenLabel,
+                        paddingPx = 1,
+                        fallbackText = label,
+                        scaleWithMathFont = false
+                    )
+                } else {
+                    Text(
+                        text = label,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(top = if (variants.isNotEmpty()) 6.dp else 0.dp),
+                        style = drawerKeyTextStyle(
+                            label = label,
+                            isEmphasized = isActiveToggle || isAccent,
+                            typography = MaterialTheme.typography
+                        ),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Clip
                     )
                 }
-                Text(
-                    text = label,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(top = if (variants.isNotEmpty()) 6.dp else 0.dp),
-                    style = drawerKeyTextStyle(
-                        label = label,
-                        isEmphasized = isActiveToggle || isAccent,
-                        typography = MaterialTheme.typography
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Clip
-                )
             }
         }
 
@@ -1283,12 +1397,25 @@ private fun DrawerKeyButton(
                                         .padding(horizontal = 12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = variant.label,
-                                        style = variantChipTextStyle(MaterialTheme.typography),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                    if (variant.latex != null) {
+                                        LatexView(
+                                            tex = variant.latex,
+                                            textSizeSp = drawerKeyLatexTextSizeSp(variant.latex),
+                                            color = scheme.onSecondaryContainer,
+                                            displayMode = false,
+                                            spokenDescription = variantSpoken,
+                                            paddingPx = 1,
+                                            fallbackText = variant.label,
+                                            scaleWithMathFont = false
+                                        )
+                                    } else {
+                                        Text(
+                                            text = variant.label,
+                                            style = variantChipTextStyle(MaterialTheme.typography),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
                         }

@@ -41,6 +41,6 @@ class AppStringsAndKeypadTokensTest {
 
     @Test
     fun buildConfigVersionNameMatchesGradleVersion() {
-        assertEquals("2.1.0-compose-m3e", BuildConfig.VERSION_NAME)
+        assertEquals("2.3.0-compose-m3e", BuildConfig.VERSION_NAME)
     }
 }

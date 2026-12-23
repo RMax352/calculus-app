@@ -8,7 +8,6 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -25,8 +24,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -105,7 +107,8 @@ internal data class LatexCacheKey(
     val tex: String,
     val textSizePx: Int,
     val colorArgb: Int,
-    val displayMode: Boolean
+    val displayMode: Boolean,
+    val paddingPx: Int = 4
 )
 
 internal data class MeasuredLatexDrawable(
@@ -153,12 +156,13 @@ internal object LatexBitmapCache {
         tex: String,
         textSizePx: Float,
         colorArgb: Int,
-        displayMode: Boolean
+        displayMode: Boolean,
+        paddingPx: Int = 4
     ): LatexCacheKey? {
         val trimmed = tex.trim()
         if (trimmed.isEmpty()) return null
         val sizePxInt = textSizePx.roundToInt().coerceIn(8, 240)
-        return LatexCacheKey(trimmed, sizePxInt, colorArgb, displayMode)
+        return LatexCacheKey(trimmed, sizePxInt, colorArgb, displayMode, paddingPx.coerceIn(0, 16))
     }
 
     /**
@@ -194,9 +198,10 @@ internal object LatexBitmapCache {
         tex: String,
         textSizePx: Float,
         colorArgb: Int,
-        displayMode: Boolean
+        displayMode: Boolean,
+        paddingPx: Int = 4
     ): ImageBitmap? {
-        val key = buildKey(tex, textSizePx, colorArgb, displayMode) ?: return null
+        val key = buildKey(tex, textSizePx, colorArgb, displayMode, paddingPx) ?: return null
         return synchronized(lru) { lru.get(key) }?.imageBitmap
     }
 
@@ -205,19 +210,22 @@ internal object LatexBitmapCache {
         textSizePx: Float,
         colorArgb: Int,
         displayMode: Boolean,
-        cacheable: Boolean = true
+        cacheable: Boolean = true,
+        paddingPx: Int = 4
     ): ImageBitmap? {
+        val safePadding = paddingPx.coerceIn(0, 16)
         return renderOrNullWithFactory(
             tex = tex,
             textSizePx = textSizePx,
             colorArgb = colorArgb,
             displayMode = displayMode,
-            cacheable = cacheable
+            cacheable = cacheable,
+            paddingPx = safePadding
         ) { preparedTex, sizePx, color ->
             val drawable = JLatexMathDrawable.builder(preparedTex)
                 .textSize(sizePx)
                 .color(color)
-                .padding(4)
+                .padding(safePadding)
                 .build()
             val width = drawable.intrinsicWidth.coerceAtLeast(1)
             val height = drawable.intrinsicHeight.coerceAtLeast(1)
@@ -245,9 +253,10 @@ internal object LatexBitmapCache {
         colorArgb: Int,
         displayMode: Boolean,
         cacheable: Boolean = true,
+        paddingPx: Int = 4,
         buildDrawable: (preparedTex: String, sizePx: Float, color: Int) -> MeasuredLatexDrawable
     ): ImageBitmap? {
-        val key = buildKey(tex, textSizePx, colorArgb, displayMode) ?: return null
+        val key = buildKey(tex, textSizePx, colorArgb, displayMode, paddingPx) ?: return null
         if (cacheable) {
             synchronized(lru) { lru.get(key) }?.let { return it.imageBitmap }
         }
@@ -299,9 +308,17 @@ fun LatexView(
     displayMode: Boolean = false,
     spokenDescription: String? = null,
     keepPreviousWhileLoading: Boolean = false,
-    cacheable: Boolean = true
+    cacheable: Boolean = true,
+    paddingPx: Int = 4,
+    fallbackText: String? = null,
+    scaleWithMathFont: Boolean = true
 ) {
-    val scaledTextSizeSp = textSizeSp * LocalMathFontScale.current
+    val safePaddingPx = paddingPx.coerceIn(0, 16)
+    val scaledTextSizeSp = if (scaleWithMathFont) {
+        textSizeSp * LocalMathFontScale.current
+    } else {
+        textSizeSp
+    }
     if (tex.isBlank()) {
         Spacer(modifier = modifier.height((scaledTextSizeSp * 1.2f).dp))
         return
@@ -330,8 +347,8 @@ fun LatexView(
     val textSizePx = with(density) { scaledTextSizeSp.sp.toPx() }
     val sizePxInt = textSizePx.roundToInt().coerceIn(8, 240)
     val colorArgb = color.toArgb()
-    val renderKey = remember(themedTex, sizePxInt, colorArgb, displayMode) {
-        LatexCacheKey(themedTex.trim(), sizePxInt, colorArgb, displayMode)
+    val renderKey = remember(themedTex, sizePxInt, colorArgb, displayMode, safePaddingPx) {
+        LatexCacheKey(themedTex.trim(), sizePxInt, colorArgb, displayMode, safePaddingPx)
     }
 
     val cachedBitmap = remember(isReady, renderKey, cacheable) {
@@ -340,7 +357,8 @@ fun LatexView(
                 tex = themedTex,
                 textSizePx = textSizePx,
                 colorArgb = colorArgb,
-                displayMode = displayMode
+                displayMode = displayMode,
+                paddingPx = safePaddingPx
             )
         } else {
             null
@@ -378,7 +396,8 @@ fun LatexView(
                 textSizePx = textSizePx,
                 colorArgb = colorArgb,
                 displayMode = displayMode,
-                cacheable = cacheable
+                cacheable = cacheable,
+                paddingPx = safePaddingPx
             )
         }
         value = if (rendered != null) {
@@ -418,14 +437,15 @@ fun LatexView(
             modifier = modifier
         )
     } else {
-        val fallback = remember(themedTex) { JLatexMathSanitizer.fallbackPlainText(themedTex) }
+        val fallback = fallbackText ?: remember(themedTex) { JLatexMathSanitizer.fallbackPlainText(themedTex) }
         Text(
             text = fallback,
             modifier = modifier.semantics { contentDescription = resolvedDescription },
             color = color,
             fontSize = scaledTextSizeSp.sp,
-            fontFamily = FontFamily.Monospace,
-            maxLines = 3,
+            fontFamily = if (fallbackText != null) FontFamily.Default else FontFamily.Monospace,
+            maxLines = if (fallbackText != null) 1 else 3,
+            softWrap = fallbackText == null,
             overflow = TextOverflow.Ellipsis
         )
     }
@@ -530,10 +550,15 @@ fun MixedLatexText(
     color: Color = LocalContentColor.current,
     textSizeSp: Float = 14f,
     mathSizeSp: Float = 15f,
-    textStyle: TextStyle? = null
+    textStyle: TextStyle? = null,
+    singleLine: Boolean = false,
+    maxLines: Int = if (singleLine) 1 else Int.MAX_VALUE,
+    overflow: TextOverflow = if (singleLine) TextOverflow.Ellipsis else TextOverflow.Clip,
+    paddingPx: Int = 4,
+    scaleWithMathFont: Boolean = true
 ) {
     if (text.isBlank()) return
-    val mathFontScale = LocalMathFontScale.current
+    val mathFontScale = if (scaleWithMathFont) LocalMathFontScale.current else 1f
     val scaledTextSizeSp = textSizeSp * mathFontScale
     val resolvedStyle = (textStyle ?: LocalTextStyle.current).copy(fontSize = scaledTextSizeSp.sp)
     val segments = remember(text) { splitInlineLatex(text) }
@@ -544,7 +569,10 @@ fun MixedLatexText(
             text = segments[0].content,
             modifier = modifier,
             color = color,
-            style = resolvedStyle
+            style = resolvedStyle,
+            maxLines = maxLines,
+            softWrap = !singleLine,
+            overflow = overflow
         )
         return
     }
@@ -558,7 +586,12 @@ fun MixedLatexText(
             modifier = modifier,
             color = color,
             mathSizeSp = mathSizeSp,
-            textStyle = resolvedStyle
+            textStyle = resolvedStyle,
+            singleLine = singleLine,
+            maxLines = maxLines,
+            overflow = overflow,
+            paddingPx = paddingPx,
+            scaleWithMathFont = scaleWithMathFont
         )
         return
     }
@@ -575,7 +608,12 @@ fun MixedLatexText(
                         modifier = Modifier.fillMaxWidth(),
                         color = color,
                         mathSizeSp = mathSizeSp,
-                        textStyle = resolvedStyle
+                        textStyle = resolvedStyle,
+                        singleLine = singleLine,
+                        maxLines = maxLines,
+                        overflow = overflow,
+                        paddingPx = paddingPx,
+                        scaleWithMathFont = scaleWithMathFont
                     )
                 }
                 is MixedLatexBlock.DisplayBlock -> {
@@ -588,7 +626,9 @@ fun MixedLatexText(
                             tex = block.tex,
                             textSizeSp = mathSizeSp,
                             color = color,
-                            displayMode = true
+                            displayMode = true,
+                            paddingPx = paddingPx,
+                            scaleWithMathFont = scaleWithMathFont
                         )
                     }
                 }
@@ -603,8 +643,14 @@ private fun MixedInlineParagraph(
     modifier: Modifier,
     color: Color,
     mathSizeSp: Float,
-    textStyle: TextStyle
+    textStyle: TextStyle,
+    singleLine: Boolean,
+    maxLines: Int,
+    overflow: TextOverflow,
+    paddingPx: Int,
+    scaleWithMathFont: Boolean
 ) {
+    val safePaddingPx = paddingPx.coerceIn(0, 16)
     val hasInlineMath = remember(segments) {
         segments.any { it is InlineLatexSegment.InlineMath }
     }
@@ -614,7 +660,10 @@ private fun MixedInlineParagraph(
             text = plain,
             modifier = modifier,
             color = color,
-            style = textStyle
+            style = textStyle,
+            maxLines = maxLines,
+            softWrap = !singleLine,
+            overflow = overflow
         )
         return
     }
@@ -634,7 +683,7 @@ private fun MixedInlineParagraph(
     }
 
     val density = LocalDensity.current
-    val scaledMathSizeSp = mathSizeSp * LocalMathFontScale.current
+    val scaledMathSizeSp = mathSizeSp * if (scaleWithMathFont) LocalMathFontScale.current else 1f
     val mathSizePx = with(density) { scaledMathSizeSp.sp.toPx() }
     val sizePxInt = mathSizePx.roundToInt().coerceIn(8, 240)
     val colorArgb = color.toArgb()
@@ -649,7 +698,7 @@ private fun MixedInlineParagraph(
         }
     }
 
-    val initialCached = remember(isReady, inlineMathEntries, sizePxInt, colorArgb) {
+    val initialCached = remember(isReady, inlineMathEntries, sizePxInt, colorArgb, safePaddingPx) {
         if (!isReady) {
             emptyMap()
         } else {
@@ -659,7 +708,8 @@ private fun MixedInlineParagraph(
                         tex = tex,
                         textSizePx = mathSizePx,
                         colorArgb = colorArgb,
-                        displayMode = false
+                        displayMode = false,
+                        paddingPx = safePaddingPx
                     )?.let { put(idx, it) }
                 }
             }
@@ -671,7 +721,8 @@ private fun MixedInlineParagraph(
         isReady,
         inlineMathEntries,
         sizePxInt,
-        colorArgb
+        colorArgb,
+        safePaddingPx
     ) {
         val resolved = initialCached.toMutableMap<Int, ImageBitmap?>()
         value = resolved.toMap()
@@ -689,7 +740,8 @@ private fun MixedInlineParagraph(
                             textSizePx = mathSizePx,
                             colorArgb = colorArgb,
                             displayMode = false,
-                            cacheable = true
+                            cacheable = true,
+                            paddingPx = safePaddingPx
                         )
                     )
                 }
@@ -699,13 +751,7 @@ private fun MixedInlineParagraph(
         value = resolved.toMap()
     }
 
-    BoxWithConstraints(modifier = modifier) {
-        val maxWidthPx = if (constraints.hasBoundedWidth && constraints.maxWidth > 0) {
-            constraints.maxWidth.toFloat()
-        } else {
-            Float.POSITIVE_INFINITY
-        }
-
+    val renderContent: @Composable (Float) -> Unit = { maxWidthPx ->
         val annotated = remember(segments, isPortuguese) {
             buildAnnotatedString {
                 segments.forEachIndexed { idx, seg ->
@@ -792,8 +838,31 @@ private fun MixedInlineParagraph(
             text = annotated,
             inlineContent = inlineContent,
             color = color,
-            style = textStyle
+            style = textStyle,
+            maxLines = maxLines,
+            softWrap = !singleLine,
+            overflow = overflow
         )
+    }
+
+    if (singleLine) {
+        Box(modifier = modifier) {
+            renderContent(Float.POSITIVE_INFINITY)
+        }
+    } else {
+        var measuredWidthPx by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
+        Box(
+            modifier = modifier.onSizeChanged { size ->
+                if (size.width > 0) {
+                    val nextWidth = size.width.toFloat()
+                    if (nextWidth != measuredWidthPx) {
+                        measuredWidthPx = nextWidth
+                    }
+                }
+            }
+        ) {
+            renderContent(measuredWidthPx)
+        }
     }
 }
 

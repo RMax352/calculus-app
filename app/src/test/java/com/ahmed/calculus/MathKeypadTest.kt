@@ -228,4 +228,42 @@ class MathKeypadTest {
             }
         }
     }
+
+    @Test
+    fun symbolicDrawerKeys_andVariants_defineValidLatexWithoutEscapedPrimes() {
+        val controlLabels = setOf("(", ")", ",", "=", "Ans")
+        val allCalcActions = CalcDrawerTab.entries.flatMap { tab ->
+            buildCalculusDrawerRows(tab, invActive = false, hypActive = false, onToggleInv = {}, onToggleHyp = {})
+        }.flatten().filterIsInstance<DrawerKeySpec.Action>()
+        val allGraphActions = GraphDrawerTab.entries.flatMap { tab ->
+            buildGraphDrawerRows(tab)
+        }.flatten().filterIsInstance<DrawerKeySpec.Action>()
+
+        for (action in allCalcActions + allGraphActions) {
+            if (action.label !in controlLabels) {
+                assertTrue(
+                    "Symbolic key '${action.label}' must define LaTeX",
+                    !action.latex.isNullOrBlank()
+                )
+                assertFalse(
+                    "Key '${action.label}' LaTeX must not contain escaped prime: ${action.latex}",
+                    action.latex!!.contains("\\'")
+                )
+            }
+            for (variant in action.variants) {
+                assertTrue(
+                    "Variant '${variant.label}' of '${action.label}' must define LaTeX",
+                    !variant.latex.isNullOrBlank()
+                )
+                assertFalse(
+                    "Variant '${variant.label}' LaTeX must not contain escaped prime: ${variant.latex}",
+                    variant.latex!!.contains("\\'")
+                )
+            }
+        }
+
+        assertEquals("\\sin^{-1}", trigFuncLatex("sin", inv = true, hyp = false))
+        assertEquals("\\cosh", trigFuncLatex("cos", inv = false, hyp = true))
+        assertEquals("\\tanh^{-1}", trigFuncLatex("tan", inv = true, hyp = true))
+    }
 }

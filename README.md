@@ -22,12 +22,12 @@
 
 <p align="center">
   <a href="https://github.com/RMax352/calculus-app/releases/latest">
-    <img alt="Baixar APK (ARM64)" src="https://img.shields.io/badge/BAIXAR%20APK-Android%20ARM64%20(17.77%20MB)-003320?style=for-the-badge" height="48">
+    <img alt="Baixar APK (ARM64)" src="https://img.shields.io/badge/BAIXAR%20APK-Android%20ARM64%20(20.44%20MB)-003320?style=for-the-badge" height="48">
   </a>
 </p>
 
 <p align="center">
-  <sub>Versão atual: <code>v2.1.0-compose-m3e</code> (<code>versionCode 310</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
+  <sub>Versão atual: <code>v2.3.0-compose-m3e</code> (<code>versionCode 330</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
 </p>
 
 ---
@@ -52,7 +52,7 @@ Todas as imagens abaixo são capturas diretas da versão `2.1.0-compose-m3e` exe
 
 ## O que Mudou em Relação ao `d/dx` Original
 
-| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.1.0) |
+| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.3.0) |
 | :--- | :--- | :--- |
 | **Interface (UI)** | WebView único (`index.html` + JS) | 100% nativo em **Kotlin + Jetpack Compose Material 3 Expressive** (semente `#003320`, Light, Dark, True OLED e Dynamic Color) |
 | **Renderização LaTeX** | KaTeX + MathLive em WebView | **JLaTeXMath-Android** nativo offline com inicialização assíncrona e cache LRU de bitmaps |
@@ -60,7 +60,7 @@ Todas as imagens abaixo são capturas diretas da versão `2.1.0-compose-m3e` exe
 | **Cálculo Numérico e Gráficos** | JavaScript / Python | **Rust nativo (`libcalc_core.so` via JNI)**: avaliador escalar (`DEG/RAD/GRAD`, `!`, `%`), plotagem 2D adaptativa com detecção de descontinuidades, polar, paramétrica, **Marching Squares implícito**, 3D e Controle (Bode, Nyquist, Plano de Fase RK4) |
 | **Passo a Passo** | Saída compacta focada em síntese | Nova camada **`pedagogy.py`** integrada ao `api.py`: gera `problemLatex`, `formulaLatex`, `substitutionLatex`, `verificationLatex` e explicação didática (`Didático` / `Resumido`) sem vazamento de árabe em `pt-BR`/`en` |
 | **Organização de Ferramentas** | Abas separadas | **Hub de Engenharia** categorizado com busca instantânea e 15 ferramentas verificadas |
-| **Tamanho e Privacidade** | APK ~30 MB, sem `INTERNET` | **17.77 MB** com R8 (`minifyEnabled` + `shrinkResources`), **0** permissões `INTERNET`, **0** instâncias de `WebView` |
+| **Tamanho e Privacidade** | APK ~30 MB, sem `INTERNET` | **20.44 MB** com R8 (`minifyEnabled` + `shrinkResources`) + Baseline Profile, **0** permissões `INTERNET`, **0** instâncias de `WebView` |
 
 ---
 

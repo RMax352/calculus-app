@@ -22,12 +22,12 @@
 
 <p align="center">
   <a href="https://github.com/RMax352/calculus-app/releases/latest">
-    <img alt="Download APK (ARM64)" src="https://img.shields.io/badge/DOWNLOAD%20APK-Android%20ARM64%20(17.77%20MB)-003320?style=for-the-badge" height="48">
+    <img alt="Download APK (ARM64)" src="https://img.shields.io/badge/DOWNLOAD%20APK-Android%20ARM64%20(20.44%20MB)-003320?style=for-the-badge" height="48">
   </a>
 </p>
 
 <p align="center">
-  <sub>Current release: <code>v2.1.0-compose-m3e</code> (<code>versionCode 310</code>). No ads, no telemetry, and zero <code>android.permission.INTERNET</code> in the manifest.</sub>
+  <sub>Current release: <code>v2.3.0-compose-m3e</code> (<code>versionCode 330</code>). No ads, no telemetry, and zero <code>android.permission.INTERNET</code> in the manifest.</sub>
 </p>
 
 ---
@@ -52,7 +52,7 @@ All screenshots below were captured directly from `v2.1.0-compose-m3e` running o
 
 ## What Changed Compared to Upstream `d/dx`
 
-| Layer | Upstream `d/dx` (`Abohamada24/calculus-app`) | Experimental Fork (`RMax352/calculus-app` v2.1.0) |
+| Layer | Upstream `d/dx` (`Abohamada24/calculus-app`) | Experimental Fork (`RMax352/calculus-app` v2.3.0) |
 | :--- | :--- | :--- |
 | **User Interface** | Single WebView (`index.html` + JS) | 100% native **Kotlin + Jetpack Compose Material 3 Expressive** (seed `#003320`, Light, Dark, True OLED, Dynamic Color) |
 | **LaTeX Rendering** | KaTeX + MathLive inside WebView | Native offline **JLaTeXMath-Android** with async initialization and LRU bitmap cache |
@@ -60,7 +60,7 @@ All screenshots below were captured directly from `v2.1.0-compose-m3e` running o
 | **Numerics & Graphing** | JavaScript / Python | Native **Rust (`libcalc_core.so` via JNI)**: scalar evaluator (`DEG/RAD/GRAD`, `!`, `%`), adaptive 2D with discontinuity detection, polar, parametric, **implicit Marching Squares**, 3D, and Control (Bode, Nyquist, RK4 Phase Portrait) |
 | **Step-by-Step** | Compact rule output | New **`pedagogy.py`** layer integrated with `api.py`: produces `problemLatex`, `formulaLatex`, `substitutionLatex`, `verificationLatex`, and layman explanations with zero Arabic leakage in `pt-BR`/`en` |
 | **Tools Organization** | Separate tabs | Categorized **Engineering Hub** with instant search and 15 verified tools |
-| **APK Size & Privacy** | ~30 MB APK, no `INTERNET` | **17.77 MB** with R8 (`minifyEnabled` + `shrinkResources`), **0** `INTERNET` permissions, **0** `WebView` usage |
+| **APK Size & Privacy** | ~30 MB APK, no `INTERNET` | **20.44 MB** with R8 (`minifyEnabled` + `shrinkResources`) + Baseline Profile, **0** `INTERNET` permissions, **0** `WebView` usage |
 
 ---
 

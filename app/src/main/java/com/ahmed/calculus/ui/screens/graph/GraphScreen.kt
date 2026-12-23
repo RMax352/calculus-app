@@ -113,6 +113,7 @@ import com.ahmed.calculus.ui.components.InlineNumericPad
 import com.ahmed.calculus.ui.components.InlineNumericPadLayout
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypadDock
+import com.ahmed.calculus.ui.components.MixedLatexText
 import com.ahmed.calculus.ui.components.QuickKeypadToken
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.isActive
@@ -120,11 +121,11 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 private val GRAPH_QUICK_TOKENS = listOf(
-    QuickKeypadToken("a", MathKeyToken.Variable("a")),
-    QuickKeypadToken("b", MathKeyToken.Variable("b")),
-    QuickKeypadToken("k", MathKeyToken.Variable("k")),
-    QuickKeypadToken("c", MathKeyToken.Variable("c")),
-    QuickKeypadToken("z", MathKeyToken.Variable("z")),
+    QuickKeypadToken("a", MathKeyToken.Variable("a"), latex = "a"),
+    QuickKeypadToken("b", MathKeyToken.Variable("b"), latex = "b"),
+    QuickKeypadToken("k", MathKeyToken.Variable("k"), latex = "k"),
+    QuickKeypadToken("c", MathKeyToken.Variable("c"), latex = "c"),
+    QuickKeypadToken("z", MathKeyToken.Variable("z"), latex = "z"),
     QuickKeypadToken("=", MathKeyToken.Operator(OpKind.EQ))
 )
 
@@ -432,18 +433,33 @@ fun GraphScreen(
                                 },
                                 contentDescription = null
                             )
-                            Text(
-                                text = when (state.mode) {
-                                    GraphMode.TWO_D -> if (isPt) "Funções (${state.curves.size})" else "Functions (${state.curves.size})"
-                                    GraphMode.IMPLICIT -> if (isPt) "Implícita (${state.curves.size})" else "Implicit (${state.curves.size})"
-                                    GraphMode.POLAR -> "r(θ)"
-                                    GraphMode.PARAM -> "(x(t), y(t))"
-                                    GraphMode.THREE_D -> "z = f(x, y)"
-                                    GraphMode.BODE -> strings.graphModeBode
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
+                            val headerLatex = when (state.mode) {
+                                GraphMode.POLAR -> "r(\\theta)"
+                                GraphMode.PARAM -> "(x(t),\\, y(t))"
+                                GraphMode.THREE_D -> "z = f(x, y)"
+                                else -> null
+                            }
+                            if (headerLatex != null) {
+                                LatexView(
+                                    tex = headerLatex,
+                                    textSizeSp = 15f,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    displayMode = false,
+                                    paddingPx = 1,
+                                    scaleWithMathFont = false
+                                )
+                            } else {
+                                Text(
+                                    text = when (state.mode) {
+                                        GraphMode.TWO_D -> if (isPt) "Funções (${state.curves.size})" else "Functions (${state.curves.size})"
+                                        GraphMode.IMPLICIT -> if (isPt) "Implícita (${state.curves.size})" else "Implicit (${state.curves.size})"
+                                        GraphMode.BODE -> strings.graphModeBode
+                                        else -> ""
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
                         }
 
                         if (state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) {
@@ -873,8 +889,8 @@ private fun ImplicitPresetsStrip(
 ) {
     val presets = listOf(
         (if (isPt) "Círculo" else "Circle") to "x^2 + y^2 = 9",
-        (if (isPt) "Hipérbole x^2 - y^2 = 1" else "Hyperbola x^2 - y^2 = 1") to "x^2 - y^2 = 1",
-        (if (isPt) "Lemniscata (x^2+y^2)^2 = 8*(x^2-y^2)" else "Lemniscate (x^2+y^2)^2 = 8*(x^2-y^2)") to
+        (if (isPt) "Hipérbole \$x^{2}-y^{2}=1\$" else "Hyperbola \$x^{2}-y^{2}=1\$") to "x^2 - y^2 = 1",
+        (if (isPt) "Lemniscata \$(x^{2}+y^{2})^{2}=8(x^{2}-y^{2})\$" else "Lemniscate \$(x^{2}+y^{2})^{2}=8(x^{2}-y^{2})\$") to
             "(x^2+y^2)^2 = 8*(x^2-y^2)"
     )
     val activeCompact = activeExprRaw.filterNot { it.isWhitespace() }
@@ -892,10 +908,14 @@ private fun ImplicitPresetsStrip(
                 selected = isSelected,
                 onClick = { onSelectPreset(expr) },
                 label = {
-                    Text(
+                    MixedLatexText(
                         text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1
+                        textStyle = MaterialTheme.typography.labelMedium,
+                        textSizeSp = 12f,
+                        mathSizeSp = 12.5f,
+                        singleLine = true,
+                        paddingPx = 1,
+                        scaleWithMathFont = false
                     )
                 }
             )
@@ -1243,19 +1263,22 @@ private fun CurveCard(
                 )
                 Spacer(Modifier.width(8.dp))
 
-                val prefix = when (mode) {
-                    GraphMode.TWO_D -> "f${index + 1}(x) ="
+                val prefixLatex = when (mode) {
+                    GraphMode.TWO_D -> "f_${index + 1}(x) ="
                     GraphMode.IMPLICIT -> if (curve.exprRaw.contains('=')) "" else "F(x,y) ="
-                    GraphMode.POLAR -> "r(θ) ="
+                    GraphMode.POLAR -> "r(\\theta) ="
                     GraphMode.PARAM -> "x(t) ="
                     GraphMode.THREE_D -> "z ="
                     GraphMode.BODE -> ""
                 }
-                if (prefix.isNotEmpty()) {
-                    Text(
-                        text = prefix,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (prefixLatex.isNotEmpty()) {
+                    LatexView(
+                        tex = prefixLatex,
+                        textSizeSp = 14f,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        displayMode = false,
+                        paddingPx = 1,
+                        scaleWithMathFont = false
                     )
                     Spacer(Modifier.width(6.dp))
                 }
@@ -1339,10 +1362,13 @@ private fun CurveCard(
                         .fillMaxWidth()
                         .padding(start = 20.dp, top = 4.dp)
                 ) {
-                    Text(
-                        text = "y(t) =",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    LatexView(
+                        tex = "y(t) =",
+                        textSizeSp = 14f,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        displayMode = false,
+                        paddingPx = 1,
+                        scaleWithMathFont = false
                     )
                     Spacer(Modifier.width(6.dp))
                     Box(
@@ -1377,8 +1403,17 @@ private fun CurveCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    LatexView(
+                        tex = "\\int",
+                        textSizeSp = 14f,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        displayMode = false,
+                        paddingPx = 1,
+                        fallbackText = "∫",
+                        scaleWithMathFont = false
+                    )
                     Text(
-                        text = "∫ [",
+                        text = "[",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1387,10 +1422,16 @@ private fun CurveCard(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
-                        Text(
-                            text = curve.integralA.ifBlank { "a" },
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        val aRaw = curve.integralA.ifBlank { "a" }
+                        LatexView(
+                            tex = aRaw.replace("π", "\\pi").replace("pi", "\\pi"),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            textSizeSp = 13f,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            displayMode = false,
+                            paddingPx = 1,
+                            fallbackText = aRaw,
+                            scaleWithMathFont = false
                         )
                     }
                     Text(",", style = MaterialTheme.typography.labelMedium)
@@ -1399,10 +1440,16 @@ private fun CurveCard(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh
                     ) {
-                        Text(
-                            text = curve.integralB.ifBlank { "b" },
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        val bRaw = curve.integralB.ifBlank { "b" }
+                        LatexView(
+                            tex = bRaw.replace("π", "\\pi").replace("pi", "\\pi"),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            textSizeSp = 13f,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            displayMode = false,
+                            paddingPx = 1,
+                            fallbackText = bRaw,
+                            scaleWithMathFont = false
                         )
                     }
                     Text("]", style = MaterialTheme.typography.labelMedium)
@@ -1410,7 +1457,8 @@ private fun CurveCard(
             }
 
             if (mode == GraphMode.POLAR || mode == GraphMode.PARAM) {
-                val paramSymbol = if (mode == GraphMode.POLAR) "θ" else "t"
+                val paramTex = if (mode == GraphMode.POLAR) "\\theta \\in" else "t \\in"
+                val paramFallback = if (mode == GraphMode.POLAR) "θ ∈" else "t ∈"
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1418,8 +1466,17 @@ private fun CurveCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    LatexView(
+                        tex = paramTex,
+                        textSizeSp = 13.5f,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        displayMode = false,
+                        paddingPx = 1,
+                        fallbackText = paramFallback,
+                        scaleWithMathFont = false
+                    )
                     Text(
-                        text = "$paramSymbol ∈ [",
+                        text = "[",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1502,12 +1559,14 @@ private fun BodeExpressionSection(
         if (state.controlSubMode == ControlSubMode.PHASE) {
             ControlInputRow(
                 label = "dx/dt =",
+                labelLatex = "\\frac{dx}{dt} =",
                 value = state.phaseDx,
                 isActive = state.keypadVisible && state.editingField == GraphEditField.PHASE_DX,
                 onClick = { onEditField(GraphEditField.PHASE_DX) }
             )
             ControlInputRow(
                 label = "dy/dt =",
+                labelLatex = "\\frac{dy}{dt} =",
                 value = state.phaseDy,
                 isActive = state.keypadVisible && state.editingField == GraphEditField.PHASE_DY,
                 onClick = { onEditField(GraphEditField.PHASE_DY) }
@@ -1515,12 +1574,14 @@ private fun BodeExpressionSection(
         } else {
             ControlInputRow(
                 label = if (isPt) "Num(s) [coefs]:" else "Num(s) [coeffs]:",
+                labelLatex = "\\mathrm{Num}(s) =",
                 value = state.bodeNum,
                 isActive = state.keypadVisible && state.editingField == GraphEditField.BODE_NUM,
                 onClick = { onEditField(GraphEditField.BODE_NUM) }
             )
             ControlInputRow(
                 label = if (isPt) "Den(s) [coefs]:" else "Den(s) [coeffs]:",
+                labelLatex = "\\mathrm{Den}(s) =",
                 value = state.bodeDen,
                 isActive = state.keypadVisible && state.editingField == GraphEditField.BODE_DEN,
                 onClick = { onEditField(GraphEditField.BODE_DEN) }
@@ -1542,7 +1603,8 @@ private fun ControlInputRow(
     label: String,
     value: String,
     isActive: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    labelLatex: String? = null
 ) {
     Surface(
         onClick = onClick,
@@ -1560,11 +1622,24 @@ private fun ControlInputRow(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (labelLatex != null) {
+                LatexView(
+                    tex = labelLatex,
+                    textSizeSp = 13.5f,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    displayMode = false,
+                    spokenDescription = label,
+                    paddingPx = 1,
+                    fallbackText = label,
+                    scaleWithMathFont = false
+                )
+            } else {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Spacer(Modifier.width(8.dp))
             Text(
                 text = value.ifBlank { "—" },
@@ -1581,6 +1656,9 @@ private fun DomainPill(
     isActive: Boolean,
     onClick: () -> Unit
 ) {
+    val containsSymbol = remember(text) {
+        text.any { it == 'π' || it == 'θ' || it == 'τ' || it == '/' || it == '^' }
+    }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
@@ -1599,17 +1677,36 @@ private fun DomainPill(
             Modifier
         }
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            color = if (isActive) {
-                MaterialTheme.colorScheme.onPrimaryContainer
-            } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        )
+        val contentColor = if (isActive) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+        if (containsSymbol) {
+            val tex = remember(text) {
+                text.replace("π", "\\pi")
+                    .replace("θ", "\\theta")
+                    .replace("τ", "\\tau")
+            }
+            LatexView(
+                tex = tex,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                textSizeSp = 13f,
+                color = contentColor,
+                displayMode = false,
+                paddingPx = 1,
+                fallbackText = text,
+                scaleWithMathFont = false
+            )
+        } else {
+            Text(
+                text = text,
+                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                color = contentColor,
+                maxLines = 1,
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+            )
+        }
     }
 }
 
@@ -1634,16 +1731,14 @@ private fun Domain3dRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Text(
-                text = "x",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "∈",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            LatexView(
+                tex = "x \\in",
+                textSizeSp = 13.5f,
+                color = MaterialTheme.colorScheme.primary,
+                displayMode = false,
+                paddingPx = 1,
+                fallbackText = "x ∈",
+                scaleWithMathFont = false
             )
             DomainPill(
                 text = GraphExprHelper.formatBoundDisplay(xMinRaw, "-3"),
@@ -1668,16 +1763,14 @@ private fun Domain3dRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Text(
-                text = "y",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "∈",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            LatexView(
+                tex = "y \\in",
+                textSizeSp = 13.5f,
+                color = MaterialTheme.colorScheme.primary,
+                displayMode = false,
+                paddingPx = 1,
+                fallbackText = "y ∈",
+                scaleWithMathFont = false
             )
             DomainPill(
                 text = GraphExprHelper.formatBoundDisplay(yMinRaw, "-3"),
