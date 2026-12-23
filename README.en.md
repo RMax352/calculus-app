@@ -34,19 +34,19 @@
 
 ## Real Device Screenshots
 
-All screenshots below were captured directly from `v2.1.0-compose-m3e` running on a physical ARM64 Android phone (no mockups or browser renders).
+All screenshots below were captured directly from `v2.3.0-compose-m3e` running on a physical ARM64 Android phone (no mockups or browser renders).
 
 <p align="center">
-  <img src="docs/screenshots/v21_calc_keypad.png" width="210" alt="Scientific calculator and 3-tab M3E keypad">
-  <img src="docs/screenshots/v21_steps_didactic.png" width="210" alt="Feynman-style didactic steps rendered in native LaTeX">
-  <img src="docs/screenshots/v21_tools_hub.png" width="210" alt="Categorized Engineering Tools Hub with 15 tools">
-  <img src="docs/screenshots/v21_graph_implicit.png" width="210" alt="Implicit F(x,y)=0 graph computed in Rust via Marching Squares">
+  <img src="docs/screenshots/v23_calc_keypad.png" width="210" alt="Scientific calculator and 3-tab M3E keypad in native LaTeX">
+  <img src="docs/screenshots/v23_steps_didactic.png" width="210" alt="Feynman-style didactic steps rendered in native LaTeX">
+  <img src="docs/screenshots/v23_tools_hub.png" width="210" alt="Categorized Engineering Tools Hub with 15 tools">
+  <img src="docs/screenshots/v23_graph_implicit.png" width="210" alt="Implicit F(x,y)=0 graph computed in Rust via Marching Squares with 1:1 lock">
 </p>
 
-1. **Scientific Calculator & 3-Tab M3E Keypad:** Opens directly into a scientific calculator with a zero-horizontal-scroll keypad, fixed `2×5` drawer across 3 tabs (`Algebra | Trig | Calculus`), `<` `>` cursor keys, long-press variants, and 1-tap shortcuts to Graph and Tools.
+1. **Scientific Calculator & 3-Tab M3E Keypad:** Opens directly into a scientific calculator with a zero-horizontal-scroll keypad, fixed `2×5` drawer across 3 tabs (`Algebra | Trig | Calculus`), symbolic keys and micro-hints rendered in native LaTeX, `<` `>` cursor keys, long-press variants, and 1-tap shortcuts to Graph and Tools.
 2. **Didactic Step-by-Step Engine (Feynman Mode):** Switch between `Didactic` and `Summary` modes, with pure LaTeX problem headers, rule formulas, explicit substitutions, plain-language explanations (`pt-BR` and `en`), answer verification, and offline PDF export.
-3. **Engineering Tools Hub (15 Tools):** Instant search and 4 categorized 2-column card sections covering Calculus, Linear Algebra/Vectors, Mechanics/Engineering, and ODEs/Transforms/Statistics.
-4. **Rust Graphing Engine:** Explicit, polar, parametric, and implicit (`F(x,y) = 0` via Marching Squares in `libcalc_core.so`) plots with pinch-to-zoom, trace cursor, value table, and PNG export.
+3. **Engineering Tools Hub (15 Tools):** Instant search and 4 categorized 2-column card sections with inline LaTeX notation covering Calculus, Linear Algebra/Vectors, Mechanics/Engineering, and ODEs/Transforms/Statistics.
+4. **Rust Graphing Engine:** Explicit, polar, parametric, and implicit (`F(x,y) = 0` via Marching Squares in `libcalc_core.so`) plots with `1:1` aspect lock, LaTeX presets/equations, pinch-to-zoom, trace cursor, value table, and PNG export.
 
 ---
 
@@ -76,10 +76,10 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full technical design
 
 ## Installation (Prebuilt Android APK)
 
-1. Open the [latest Release](https://github.com/RMax352/calculus-app/releases/latest) and download `calculus-m3e-arm64.apk` (`17.77 MB`).
+1. Open the [latest Release](https://github.com/RMax352/calculus-app/releases/latest) and download `calculus-m3e-v2.3.0-arm64.apk` (`20.44 MB`).
 2. *(Optional)* Verify the SHA-256 checksum against `SHA256SUMS.txt`:
    ```text
-   9cb448d852ae06a585bfcd638683ddb1474852900ba380bda677655c85cbdc20  calculus-m3e-arm64.apk
+   572c06d3e72efa4c5d8eeddc093bd0d7e0759bf534b03ff9e336e08cb34d2a91  calculus-m3e-v2.3.0-arm64.apk
    ```
 3. Open the downloaded `.apk` on your Android device and allow installation from your file manager/browser if prompted.
 
@@ -120,7 +120,7 @@ gradle assembleRelease -Pabis=arm64-v8a \
 
 ### Running Tests
 ```bash
-# Rust core tests (15 tests)
+# Rust core tests (57 tests)
 cd rust && cargo test --release
 
 # Python 3.10 syntax check + symbolic/pedagogy suites
@@ -132,18 +132,18 @@ PYTHONPATH=. python3 ../../../../tests/step_suite.py
 PYTHONPATH=. python3 ../../../../tests/ode_suite.py
 PYTHONPATH=. python3 ../../../../tests/laplace_suite.py
 
-# Kotlin JVM unit tests (31 tests)
+# Kotlin JVM unit tests (225 tests)
 cd ../../../..
-gradle testDebugUnitTest
+./gradlew :app:testDebugUnitTest
 ```
 
 ---
 
 ## Honest Status & Known Limitations
 
-- **Verified suites:** `15/15` Rust tests, `31/31` Kotlin JVM tests, `5` Python suites (`pedagogy`, `valid`, `step`, `ode` 25/25, `laplace` 122/122), `15/15` Engineering Hub tools (`80/80` payloads), and physical-device verification with zero `logcat` errors under R8.
-- **Cold-start latency:** Internal target was `< 450 ms`, while 3 real-device `am start -W` runs averaged `812 ms` (`960 ms`, `644 ms`, `832 ms`).
-- **Implicit graph aspect ratio:** The default `[-8, 8] × [-6, 6]` viewport does not yet lock a `1:1` world-to-pixel aspect ratio on tall portrait displays, making circles (`x² + y² = 9`) appear slightly elliptical until manually adjusted.
+- **Verified suites:** `57/57` Rust tests (`cargo test --release`), `225/225` Kotlin JVM tests, `21/21` fast-tier Python 3.10 AST/SymPy suites in CI (`51226507360`), and physical-device verification of `v2.3.0-compose-m3e` (`versionCode 330`) with zero `logcat` errors under R8.
+- **Cold-start latency:** Internal target was `< 450 ms`, while 3 real-device `am start -W` runs of `v2.3.0-compose-m3e` averaged `616 ms` (`774 ms`, `550 ms`, `523 ms`), down from `812 ms` in `v2.1.0`.
+- **ABI:** Prebuilt release targets `arm64-v8a` only; other architectures require building from source.
 - **Languages:** The native Compose UI and pedagogical layer currently support `pt-BR` and `en`.
 
 ---
