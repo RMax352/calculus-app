@@ -80,6 +80,28 @@ fun resolveStepMicroSteps(step: SympyStep, isPt: Boolean): List<String> {
     return rawList.map { it.trim() }.filter { it.isNotEmpty() }
 }
 
+fun resolveAnswerLatex(result: SympyResult): String {
+    return result.rootsTex
+        .ifBlank { result.latex }
+        .ifBlank { result.result }
+        .trim()
+}
+
+fun resolveStepFallbackMixedText(step: SympyStep, isPt: Boolean): String {
+    if (step.segs.isNotEmpty()) {
+        val serialized = step.segs.mapNotNull { seg ->
+            if (seg.k == "m") {
+                val math = seg.v.trim().trim('$').trim()
+                if (math.isNotEmpty()) "\$$math\$" else null
+            } else {
+                seg.v.trim().takeIf { it.isNotEmpty() }
+            }
+        }.joinToString(" ")
+        if (serialized.isNotBlank()) return serialized
+    }
+    return (if (isPt) step.t else step.en.ifBlank { step.t }).trim()
+}
+
 fun resolveRenderableSections(result: SympyResult): List<SympySection> {
     return result.sections.filter { sec ->
         sec.title.isNotBlank() || sec.latex.isNotBlank() || sec.value.isNotBlank()
