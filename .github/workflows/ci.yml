@@ -59,6 +59,7 @@ jobs:
             tests/pf_suite.py \
             tests/ineq_suite.py \
             tests/same_tol_suite.py \
+            tests/ode_famok_unit.py \
             tests/ode_suite.py \
             tests/ode_steps_suite.py \
             tests/laplace_suite.py \

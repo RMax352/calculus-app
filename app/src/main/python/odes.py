@@ -581,8 +581,8 @@ def _fast_separable(F, Ys, v, yv, order):
                 rp = 0
                 for xv_ in (sp.Rational(37, 100), sp.Rational(71, 100), sp.Rational(11, 10), 2, 5, 10, sp.Rational(-3, 10), -1, -2, -5):
                     try:
-                        val = complex(sp.N(bc_.subs(v, xv_), 20))
-                        if math.isfinite(val.real) and abs(val.imag) <= 1e-12:
+                        val = complex(sp.N(bc_.subs(v, xv_), 150))
+                        if math.isfinite(val.real) and val.imag == 0.0:
                             rp += 1
                             if rp >= 2: return True
                     except Exception: pass
