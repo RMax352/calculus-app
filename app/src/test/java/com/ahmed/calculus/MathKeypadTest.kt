@@ -1,6 +1,8 @@
 package com.ahmed.calculus.ui.components
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.unit.dp
 import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.expr.MathKeyToken
@@ -265,5 +267,132 @@ class MathKeypadTest {
         assertEquals("\\sin^{-1}", trigFuncLatex("sin", inv = true, hyp = false))
         assertEquals("\\cosh", trigFuncLatex("cos", inv = false, hyp = true))
         assertEquals("\\tanh^{-1}", trigFuncLatex("tan", inv = true, hyp = true))
+    }
+
+    @Test
+    fun defaultAlgebraTab_usesNativeKeycapsForAllFrame1SymbolsAndMountsZeroLatexViews() {
+        val algebraActions = buildCalculusDrawerRows(
+            tab = CalcDrawerTab.ALGEBRA,
+            invActive = false,
+            hypActive = false,
+            onToggleInv = {},
+            onToggleHyp = {}
+        ).flatten().filterIsInstance<DrawerKeySpec.Action>()
+
+        val primaryLatexMounts = algebraActions.filter(::actionUsesLatexViewOnMount)
+        val microHintLatexMounts = algebraActions.filter(::microHintUsesLatexViewOnMount)
+        assertTrue(
+            "Default ALGEBRA tab must mount zero primary LatexViews, found: ${primaryLatexMounts.map { it.label }}",
+            primaryLatexMounts.isEmpty()
+        )
+        assertTrue(
+            "Default ALGEBRA tab must mount zero micro-hint LatexViews, found: ${microHintLatexMounts.map { it.label }}",
+            microHintLatexMounts.isEmpty()
+        )
+
+        val nativePrimaryLabels = algebraActions
+            .filter { it.nativeKeycap != null }
+            .map { it.label }
+        assertEquals(
+            listOf("x", "a/b", "x²", "xʸ", "√", "π", "e"),
+            nativePrimaryLabels
+        )
+        for (action in algebraActions.filter { it.nativeKeycap != null }) {
+            assertFalse(
+                "Native ALGEBRA key '${action.label}' must retain latex metadata",
+                action.latex.isNullOrBlank()
+            )
+        }
+
+        val nativeMicroHintLabels = algebraActions
+            .mapNotNull { it.variants.firstOrNull() }
+            .filter { it.nativeKeycap != null }
+            .map { it.label }
+        assertEquals(listOf("y", "x³", "∛"), nativeMicroHintLabels)
+        for (variant in algebraActions.mapNotNull { it.variants.firstOrNull() }.filter { it.nativeKeycap != null }) {
+            assertFalse(
+                "Native ALGEBRA micro-hint '${variant.label}' must retain latex metadata",
+                variant.latex.isNullOrBlank()
+            )
+        }
+    }
+
+    @Test
+    fun trigCalculusAndGraphTabs_continueUsingLatexViewForSymbolicKeycaps() {
+        val nonAlgebraCalcActions = listOf(CalcDrawerTab.TRIG, CalcDrawerTab.CALCULUS).flatMap { tab ->
+            buildCalculusDrawerRows(
+                tab = tab,
+                invActive = false,
+                hypActive = false,
+                onToggleInv = {},
+                onToggleHyp = {}
+            )
+        }.flatten().filterIsInstance<DrawerKeySpec.Action>()
+
+        val graphActions = GraphDrawerTab.entries.flatMap { tab ->
+            buildGraphDrawerRows(tab)
+        }.flatten().filterIsInstance<DrawerKeySpec.Action>()
+
+        for (action in nonAlgebraCalcActions + graphActions) {
+            if (action.latex != null) {
+                assertTrue(
+                    "Symbolic key '${action.label}' outside ALGEBRA should continue using LatexView",
+                    actionUsesLatexViewOnMount(action)
+                )
+            }
+            val firstVariant = action.variants.firstOrNull()
+            if (firstVariant?.latex != null) {
+                assertTrue(
+                    "Symbolic micro-hint '${firstVariant.label}' outside ALGEBRA should continue using LatexView",
+                    microHintUsesLatexViewOnMount(action)
+                )
+            }
+        }
+    }
+
+    @Test
+    fun nativeMathKeycapBuilders_styleItalicVariablesAndSuperscriptsAndScaleDynamically() {
+        val xText = buildNativeMathKeycapText(NativeMathKeycap.X, 16f)!!
+        assertEquals("x", xText.text)
+        assertEquals(FontStyle.Italic, xText.spanStyles.first().item.fontStyle)
+
+        val yText = buildNativeMathKeycapText(NativeMathKeycap.Y, 10f)!!
+        assertEquals("y", yText.text)
+        assertEquals(FontStyle.Italic, yText.spanStyles.first().item.fontStyle)
+
+        val eText = buildNativeMathKeycapText(NativeMathKeycap.E, 16f)!!
+        assertEquals("e", eText.text)
+        assertEquals(FontStyle.Italic, eText.spanStyles.first().item.fontStyle)
+
+        val piText = buildNativeMathKeycapText(NativeMathKeycap.PI, 15f)!!
+        assertEquals("π", piText.text)
+        assertEquals(FontStyle.Normal, piText.spanStyles.first().item.fontStyle)
+
+        val xSq = buildNativeMathKeycapText(NativeMathKeycap.X_SQUARED, 15f)!!
+        assertEquals("x2", xSq.text)
+        assertEquals(BaselineShift.Superscript, xSq.spanStyles[1].item.baselineShift)
+        assertEquals(FontStyle.Normal, xSq.spanStyles[1].item.fontStyle)
+
+        val xToY = buildNativeMathKeycapText(NativeMathKeycap.X_TO_Y, 15f)!!
+        assertEquals("xy", xToY.text)
+        assertEquals(BaselineShift.Superscript, xToY.spanStyles[1].item.baselineShift)
+        assertEquals(FontStyle.Italic, xToY.spanStyles[1].item.fontStyle)
+
+        val xCubed = buildNativeMathKeycapText(NativeMathKeycap.X_CUBED, 10f)!!
+        assertEquals("x3", xCubed.text)
+        assertEquals(BaselineShift.Superscript, xCubed.spanStyles[1].item.baselineShift)
+
+        // Stacked fraction and Canvas radicals do not use AnnotatedString text rendering
+        assertEquals(null, buildNativeMathKeycapText(NativeMathKeycap.FRACTION_A_OVER_B, 12f))
+        assertEquals(null, buildNativeMathKeycapText(NativeMathKeycap.SQRT_BOX, 14f))
+        assertEquals(null, buildNativeMathKeycapText(NativeMathKeycap.CBRT_BOX, 10f))
+
+        val scaleSmall = nativeMathKeycapScale(buildCalculusTypography(0.85f))
+        val scaleDefault = nativeMathKeycapScale(buildCalculusTypography(1.00f))
+        val scaleLarge = nativeMathKeycapScale(buildCalculusTypography(1.30f))
+        assertEquals(0.85f, scaleSmall, 0.001f)
+        assertEquals(1.00f, scaleDefault, 0.001f)
+        assertEquals(1.20f, scaleLarge, 0.001f)
+        assertTrue(scaleSmall < scaleDefault && scaleDefault < scaleLarge)
     }
 }

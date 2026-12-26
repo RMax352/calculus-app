@@ -6,7 +6,9 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,19 +45,33 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.ahmed.calculus.core.expr.ConstKind
@@ -100,10 +117,24 @@ internal enum class GraphDrawerTab {
     }
 }
 
+internal enum class NativeMathKeycap {
+    X,
+    Y,
+    FRACTION_A_OVER_B,
+    X_SQUARED,
+    X_TO_Y,
+    X_CUBED,
+    SQRT_BOX,
+    CBRT_BOX,
+    PI,
+    E
+}
+
 internal data class KeyVariant(
     val label: String,
     val tokens: List<MathKeyToken>,
-    val latex: String? = null
+    val latex: String? = null,
+    val nativeKeycap: NativeMathKeycap? = null
 )
 
 internal sealed interface DrawerKeySpec {
@@ -112,7 +143,8 @@ internal sealed interface DrawerKeySpec {
         val tokens: List<MathKeyToken>,
         val variants: List<KeyVariant> = emptyList(),
         val accent: Boolean = false,
-        val latex: String? = null
+        val latex: String? = null,
+        val nativeKeycap: NativeMathKeycap? = null
     ) : DrawerKeySpec
 
     data class Toggle(
@@ -212,6 +244,58 @@ internal fun microHintLatexTextSizeSp(latex: String): Float = when {
     latex.contains("\\frac") || latex.contains("\\int") -> 8.5f
     latex.contains("\\sqrt") -> 9.5f
     else -> 10f
+}
+
+internal fun actionUsesLatexViewOnMount(action: DrawerKeySpec.Action): Boolean =
+    action.nativeKeycap == null && action.latex != null
+
+internal fun microHintUsesLatexViewOnMount(action: DrawerKeySpec.Action): Boolean {
+    val firstVariant = action.variants.firstOrNull() ?: return false
+    return firstVariant.nativeKeycap == null && firstVariant.latex != null
+}
+
+internal fun nativeMathKeycapScale(typography: Typography): Float =
+    (typography.labelLarge.fontSize.value / 14f).coerceIn(0.85f, 1.20f)
+
+internal fun buildNativeMathKeycapText(
+    keycap: NativeMathKeycap,
+    baseSizeSp: Float
+): AnnotatedString? {
+    val supStyle = SpanStyle(
+        fontSize = (baseSizeSp * 0.68f).sp,
+        baselineShift = BaselineShift.Superscript,
+        fontStyle = FontStyle.Normal
+    )
+    val italicSupStyle = supStyle.copy(fontStyle = FontStyle.Italic)
+    return when (keycap) {
+        NativeMathKeycap.X -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append("x") }
+        }
+        NativeMathKeycap.Y -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append("y") }
+        }
+        NativeMathKeycap.E -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append("e") }
+        }
+        NativeMathKeycap.PI -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Normal)) { append("π") }
+        }
+        NativeMathKeycap.X_SQUARED -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append("x") }
+            withStyle(supStyle) { append("2") }
+        }
+        NativeMathKeycap.X_TO_Y -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append("x") }
+            withStyle(italicSupStyle) { append("y") }
+        }
+        NativeMathKeycap.X_CUBED -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append("x") }
+            withStyle(supStyle) { append("3") }
+        }
+        NativeMathKeycap.FRACTION_A_OVER_B,
+        NativeMathKeycap.SQRT_BOX,
+        NativeMathKeycap.CBRT_BOX -> null
+    }
 }
 
 @Composable
@@ -610,9 +694,15 @@ internal fun buildCalculusDrawerRows(
             DrawerKeySpec.Action(
                 label = "x",
                 latex = "x",
+                nativeKeycap = NativeMathKeycap.X,
                 tokens = listOf(MathKeyToken.Variable("x")),
                 variants = listOf(
-                    KeyVariant("y", listOf(MathKeyToken.Variable("y")), latex = "y"),
+                    KeyVariant(
+                        "y",
+                        listOf(MathKeyToken.Variable("y")),
+                        latex = "y",
+                        nativeKeycap = NativeMathKeycap.Y
+                    ),
                     KeyVariant("z", listOf(MathKeyToken.Variable("z")), latex = "z"),
                     KeyVariant("t", listOf(MathKeyToken.Variable("t")), latex = "t"),
                     KeyVariant("θ", listOf(MathKeyToken.Variable("theta")), latex = "\\theta")
@@ -621,11 +711,13 @@ internal fun buildCalculusDrawerRows(
             DrawerKeySpec.Action(
                 label = "a/b",
                 latex = "\\frac{a}{b}",
+                nativeKeycap = NativeMathKeycap.FRACTION_A_OVER_B,
                 tokens = listOf(MathKeyToken.Fraction)
             ),
             DrawerKeySpec.Action(
                 label = "x²",
                 latex = "x^{2}",
+                nativeKeycap = NativeMathKeycap.X_SQUARED,
                 tokens = listOf(
                     MathKeyToken.Power,
                     MathKeyToken.Digit('2'),
@@ -635,11 +727,13 @@ internal fun buildCalculusDrawerRows(
             DrawerKeySpec.Action(
                 label = "xʸ",
                 latex = "x^{y}",
+                nativeKeycap = NativeMathKeycap.X_TO_Y,
                 tokens = listOf(MathKeyToken.Power),
                 variants = listOf(
                     KeyVariant(
                         label = "x³",
                         latex = "x^{3}",
+                        nativeKeycap = NativeMathKeycap.X_CUBED,
                         tokens = listOf(
                             MathKeyToken.Power,
                             MathKeyToken.Digit('3'),
@@ -668,11 +762,13 @@ internal fun buildCalculusDrawerRows(
             DrawerKeySpec.Action(
                 label = "√",
                 latex = "\\sqrt{\\square}",
+                nativeKeycap = NativeMathKeycap.SQRT_BOX,
                 tokens = listOf(MathKeyToken.Sqrt(withIndex = false)),
                 variants = listOf(
                     KeyVariant(
                         label = "∛",
                         latex = "\\sqrt[3]{\\square}",
+                        nativeKeycap = NativeMathKeycap.CBRT_BOX,
                         tokens = listOf(
                             MathKeyToken.Sqrt(withIndex = true),
                             MathKeyToken.Digit('3'),
@@ -694,11 +790,13 @@ internal fun buildCalculusDrawerRows(
             DrawerKeySpec.Action(
                 label = "π",
                 latex = "\\pi",
+                nativeKeycap = NativeMathKeycap.PI,
                 tokens = listOf(MathKeyToken.Constant(ConstKind.PI))
             ),
             DrawerKeySpec.Action(
                 label = "e",
                 latex = "e",
+                nativeKeycap = NativeMathKeycap.E,
                 tokens = listOf(MathKeyToken.Constant(ConstKind.E))
             ),
             DrawerKeySpec.Action(
@@ -1223,6 +1321,7 @@ private fun DrawerKeyButton(
 
     val label: String
     val latex: String?
+    val nativeKeycap: NativeMathKeycap?
     val isActiveToggle: Boolean
     val isAccent: Boolean
     val variants: List<KeyVariant>
@@ -1231,6 +1330,7 @@ private fun DrawerKeyButton(
         is DrawerKeySpec.Action -> {
             label = spec.label
             latex = spec.latex
+            nativeKeycap = spec.nativeKeycap
             isActiveToggle = false
             isAccent = spec.accent
             variants = spec.variants
@@ -1238,6 +1338,7 @@ private fun DrawerKeyButton(
         is DrawerKeySpec.Toggle -> {
             label = spec.label
             latex = null
+            nativeKeycap = null
             isActiveToggle = spec.active
             isAccent = false
             variants = emptyList()
@@ -1291,8 +1392,18 @@ private fun DrawerKeyButton(
             Box(modifier = Modifier.fillMaxSize()) {
                 if (variants.isNotEmpty()) {
                     val hintVariant = variants.first()
+                    val hintNative = hintVariant.nativeKeycap
                     val hintTex = hintVariant.latex
-                    if (hintTex != null) {
+                    if (hintNative != null) {
+                        NativeMathKeycapGlyph(
+                            keycap = hintNative,
+                            color = fg.copy(alpha = MICRO_LABEL_ALPHA),
+                            isMicroHint = true,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 2.dp, end = 4.dp)
+                        )
+                    } else if (hintTex != null) {
                         LatexView(
                             tex = hintTex,
                             modifier = Modifier
@@ -1320,7 +1431,20 @@ private fun DrawerKeyButton(
                         )
                     }
                 }
-                if (latex != null) {
+                if (nativeKeycap != null) {
+                    NativeMathKeycapGlyph(
+                        keycap = nativeKeycap,
+                        color = fg,
+                        isMicroHint = false,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(
+                                top = if (variants.isNotEmpty()) 8.dp else 0.dp,
+                                start = 3.dp,
+                                end = 3.dp
+                            )
+                    )
+                } else if (latex != null) {
                     LatexView(
                         tex = latex,
                         modifier = Modifier
@@ -1423,6 +1547,157 @@ private fun DrawerKeyButton(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NativeMathKeycapGlyph(
+    keycap: NativeMathKeycap,
+    color: Color,
+    isMicroHint: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val scale = nativeMathKeycapScale(MaterialTheme.typography)
+    when (keycap) {
+        NativeMathKeycap.FRACTION_A_OVER_B -> {
+            val partSizeSp = (if (isMicroHint) 8f else 11.5f) * scale
+            val partLineHeightSp = partSizeSp * 1.05f
+            val partStyle = TextStyle(
+                fontFamily = FontFamily.Serif,
+                fontStyle = FontStyle.Italic,
+                fontWeight = FontWeight.Medium,
+                fontSize = partSizeSp.sp,
+                lineHeight = partLineHeightSp.sp,
+                color = color
+            )
+            Column(
+                modifier = modifier,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = "a",
+                    style = partStyle,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Box(
+                    modifier = Modifier
+                        .width((if (isMicroHint) 10f else 15f * scale).dp)
+                        .height(1.2.dp)
+                        .background(color)
+                )
+                Text(
+                    text = "b",
+                    style = partStyle,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+        NativeMathKeycap.SQRT_BOX -> {
+            val widthDp = (if (isMicroHint) 14f else 22f) * scale
+            val heightDp = (if (isMicroHint) 11f else 17f) * scale
+            NativeRadicalCanvas(
+                color = color,
+                strokeWidthDp = if (isMicroHint) 1.05.dp else 1.5.dp,
+                modifier = modifier.size(width = widthDp.dp, height = heightDp.dp)
+            )
+        }
+        NativeMathKeycap.CBRT_BOX -> {
+            val indexSizeSp = (if (isMicroHint) 7.5f else 9.5f) * scale
+            val radicalWidthDp = (if (isMicroHint) 13f else 20f) * scale
+            val radicalHeightDp = (if (isMicroHint) 10.5f else 16f) * scale
+            Box(modifier = modifier) {
+                Text(
+                    text = "3",
+                    modifier = Modifier.align(Alignment.TopStart),
+                    style = TextStyle(
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = indexSizeSp.sp,
+                        lineHeight = indexSizeSp.sp,
+                        color = color
+                    ),
+                    maxLines = 1,
+                    softWrap = false
+                )
+                NativeRadicalCanvas(
+                    color = color,
+                    strokeWidthDp = if (isMicroHint) 1.0.dp else 1.4.dp,
+                    modifier = Modifier
+                        .padding(
+                            start = (if (isMicroHint) 3.5f else 5f * scale).dp,
+                            top = (if (isMicroHint) 2f else 3f * scale).dp
+                        )
+                        .size(width = radicalWidthDp.dp, height = radicalHeightDp.dp)
+                )
+            }
+        }
+        else -> {
+            val baseSizeSp = when {
+                isMicroHint -> 10.5f
+                keycap == NativeMathKeycap.X || keycap == NativeMathKeycap.E -> 16.5f
+                else -> 15.5f
+            } * scale
+            val annotated = remember(keycap, baseSizeSp) {
+                buildNativeMathKeycapText(keycap, baseSizeSp)
+            }
+            if (annotated != null) {
+                Text(
+                    text = annotated,
+                    modifier = modifier,
+                    style = TextStyle(
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = baseSizeSp.sp,
+                        lineHeight = (baseSizeSp * 1.18f).sp,
+                        color = color
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeRadicalCanvas(
+    color: Color,
+    strokeWidthDp: Dp,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokePx = strokeWidthDp.toPx()
+        val radicalPath = Path().apply {
+            moveTo(w * 0.05f, h * 0.56f)
+            lineTo(w * 0.16f, h * 0.48f)
+            lineTo(w * 0.30f, h * 0.88f)
+            lineTo(w * 0.46f, h * 0.14f)
+            lineTo(w * 0.95f, h * 0.14f)
+        }
+        drawPath(
+            path = radicalPath,
+            color = color,
+            style = Stroke(
+                width = strokePx,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+        val boxSide = minOf(w * 0.38f, h * 0.46f)
+        val boxLeft = w * 0.52f + ((w * 0.40f) - boxSide) * 0.5f
+        val boxTop = h * 0.36f + ((h * 0.50f) - boxSide) * 0.5f
+        drawRect(
+            color = color,
+            topLeft = Offset(boxLeft, boxTop),
+            size = Size(boxSide, boxSide),
+            style = Stroke(width = strokePx * 0.78f)
+        )
     }
 }
 
