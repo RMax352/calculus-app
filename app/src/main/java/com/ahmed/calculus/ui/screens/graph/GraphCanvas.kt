@@ -28,6 +28,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.ui.draw.clip
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -44,6 +46,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -86,9 +89,47 @@ import kotlin.math.pow
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
+private val CANVAS_TWO_D_MODES = setOf(
+    GraphMode.TWO_D,
+    GraphMode.IMPLICIT,
+    GraphMode.POLAR,
+    GraphMode.PARAM
+)
+
+internal fun buildGraphSummary(
+    mode: GraphMode,
+    controlSubMode: ControlSubMode,
+    curves: List<GraphCurveEntry>,
+    viewport: GraphViewport,
+    isPortuguese: Boolean
+): String {
+    val modeLabel = when (mode) {
+        GraphMode.TWO_D -> "2D"
+        GraphMode.IMPLICIT -> if (isPortuguese) "Implícita" else "Implicit"
+        GraphMode.POLAR -> "Polar"
+        GraphMode.PARAM -> if (isPortuguese) "Paramétrica" else "Parametric"
+        GraphMode.THREE_D -> "3D"
+        GraphMode.BODE -> when (controlSubMode) {
+            ControlSubMode.BODE -> "Bode"
+            ControlSubMode.NYQUIST -> "Nyquist"
+            ControlSubMode.PHASE -> if (isPortuguese) "Retrato de Fase" else "Phase Portrait"
+        }
+    }
+    val visibleCount = curves.count { it.visible && it.exprRaw.isNotBlank() }
+    return if (isPortuguese) {
+        val curveWord = if (visibleCount == 1) "curva visível" else "curvas visíveis"
+        "Gráfico $modeLabel, $visibleCount $curveWord, x de ${fmtCompact(viewport.xMin)} até ${fmtCompact(viewport.xMax)}, y de ${fmtCompact(viewport.yMin)} até ${fmtCompact(viewport.yMax)}"
+    } else {
+        val curveWord = if (visibleCount == 1) "visible curve" else "visible curves"
+        "$modeLabel graph, $visibleCount $curveWord, x from ${fmtCompact(viewport.xMin)} to ${fmtCompact(viewport.xMax)}, y from ${fmtCompact(viewport.yMin)} to ${fmtCompact(viewport.yMax)}"
+    }
+}
+
 @Composable
 fun GraphCanvas(
     state: GraphUiState,
+    renderState: State<GraphRenderState>,
+    settledViewport: State<GraphViewport>,
     isPortuguese: Boolean,
     modifier: Modifier = Modifier,
     onCanvasSizeChanged: (widthPx: Int, heightPx: Int) -> Unit = { _, _ -> },
@@ -97,7 +138,7 @@ fun GraphCanvas(
     onOrbit3d: (dYaw: Float, dPitch: Float, zoomFactor: Float) -> Unit,
     onTraceWorldX: (worldX: Double) -> Unit = {},
     onTraceScreen: (screenX: Float, screenY: Float, canvasWidthPx: Float, canvasHeightPx: Float, hitRadiusPx: Float) -> Unit = { sx, _, w, _, _ ->
-        onTraceWorldX(GraphHitTest.screenXToWorld(sx, w, state.viewport))
+        onTraceWorldX(GraphHitTest.screenXToWorld(sx, w, renderState.value.viewport))
     },
     onTap2d: (screenX: Float, screenY: Float, canvasWidthPx: Float, canvasHeightPx: Float, hitRadiusPx: Float) -> Unit = { _, _, _, _, _ -> }
 ) {
@@ -162,33 +203,19 @@ fun GraphCanvas(
     val tickLabelCache = remember(textMeasurer) { BoundedTickLabelCache(128) }
 
     val canvasSizeHolder = remember { object { var size = IntSize.Zero } }
-    var canvasSize by remember { mutableStateOf(IntSize.Zero) }
-    var calloutSize by remember { mutableStateOf(IntSize.Zero) }
+    val canvasSizeState = remember { mutableStateOf(IntSize.Zero) }
     val inertiaJobHolder = remember { object { var job: Job? = null } }
     val buffers3d = remember { Graph3dScratchBuffers() }
 
-    val graphSummary = remember(state.mode, state.controlSubMode, state.curves, state.viewport, isPortuguese) {
-        val modeLabel = when (state.mode) {
-            GraphMode.TWO_D -> "2D"
-            GraphMode.IMPLICIT -> if (isPortuguese) "Implícita" else "Implicit"
-            GraphMode.POLAR -> "Polar"
-            GraphMode.PARAM -> if (isPortuguese) "Paramétrica" else "Parametric"
-            GraphMode.THREE_D -> "3D"
-            GraphMode.BODE -> when (state.controlSubMode) {
-                ControlSubMode.BODE -> "Bode"
-                ControlSubMode.NYQUIST -> "Nyquist"
-                ControlSubMode.PHASE -> if (isPortuguese) "Retrato de Fase" else "Phase Portrait"
-            }
-        }
-        val visibleCount = state.curves.count { it.visible && it.exprRaw.isNotBlank() }
-        val vp = state.viewport
-        if (isPortuguese) {
-            val curveWord = if (visibleCount == 1) "curva visível" else "curvas visíveis"
-            "Gráfico $modeLabel, $visibleCount $curveWord, x de ${fmtCompact(vp.xMin)} até ${fmtCompact(vp.xMax)}, y de ${fmtCompact(vp.yMin)} até ${fmtCompact(vp.yMax)}"
-        } else {
-            val curveWord = if (visibleCount == 1) "visible curve" else "visible curves"
-            "$modeLabel graph, $visibleCount $curveWord, x from ${fmtCompact(vp.xMin)} to ${fmtCompact(vp.xMax)}, y from ${fmtCompact(vp.yMin)} to ${fmtCompact(vp.yMax)}"
-        }
+    val settledVp = settledViewport.value
+    val graphSummary = remember(state.mode, state.controlSubMode, state.curves, settledVp, isPortuguese) {
+        buildGraphSummary(
+            mode = state.mode,
+            controlSubMode = state.controlSubMode,
+            curves = state.curves,
+            viewport = settledVp,
+            isPortuguese = isPortuguese
+        )
     }
 
     Box(
@@ -199,7 +226,7 @@ fun GraphCanvas(
             .onSizeChanged { newSize ->
                 val prev = canvasSizeHolder.size
                 canvasSizeHolder.size = newSize
-                canvasSize = newSize
+                canvasSizeState.value = newSize
                 if (newSize.width > 0 && newSize.height > 0 && newSize != prev) {
                     currentOnCanvasSizeChanged(newSize.width, newSize.height)
                 }
@@ -217,9 +244,7 @@ fun GraphCanvas(
                     var hadMultiTouch = false
                     var totalPanDistance = 0f
 
-                    if (currentState.traceMode &&
-                        currentState.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)
-                    ) {
+                    if (currentState.traceMode && currentState.mode in CANVAS_TWO_D_MODES) {
                         val w = canvasSizeHolder.size.width.coerceAtLeast(1).toFloat()
                         val h = canvasSizeHolder.size.height.coerceAtLeast(1).toFloat()
                         currentOnTraceScreen(firstDown.position.x, firstDown.position.y, w, h, hitRadiusPx)
@@ -254,7 +279,7 @@ fun GraphCanvas(
                                     currentOnOrbit3d(pan.x * 0.008f, pan.y * 0.008f, zoom)
                                 }
                                 GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM -> {
-                                    val vp = currentState.viewport
+                                    val vp = renderState.value.viewport
                                     if (abs(zoom - 1f) > 0.001f && centroid != Offset.Unspecified) {
                                         val wx = GraphHitTest.screenXToWorld(centroid.x, w, vp)
                                         val wy = GraphHitTest.screenYToWorld(centroid.y, h, vp)
@@ -268,7 +293,7 @@ fun GraphCanvas(
                                 }
                                 GraphMode.BODE -> {
                                     if (currentState.controlSubMode == ControlSubMode.PHASE) {
-                                        val vp = currentState.viewport
+                                        val vp = renderState.value.viewport
                                         if (abs(zoom - 1f) > 0.001f && centroid != Offset.Unspecified) {
                                             val wx = GraphHitTest.screenXToWorld(centroid.x, w, vp)
                                             val wy = GraphHitTest.screenYToWorld(centroid.y, h, vp)
@@ -289,9 +314,7 @@ fun GraphCanvas(
                             totalPanDistance += hypot(pan.x, pan.y)
                             lastPosition = change.position
 
-                            if (currentState.traceMode &&
-                                currentState.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)
-                            ) {
+                            if (currentState.traceMode && currentState.mode in CANVAS_TWO_D_MODES) {
                                 currentOnTraceScreen(change.position.x, change.position.y, w, h, hitRadiusPx)
                                 if (change.positionChanged()) change.consume()
                             } else {
@@ -302,14 +325,14 @@ fun GraphCanvas(
                                             currentOnOrbit3d(pan.x * 0.01f, pan.y * 0.01f, 1f)
                                         }
                                         GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM -> {
-                                            val vp = currentState.viewport
+                                            val vp = renderState.value.viewport
                                             val dxW = -pan.x.toDouble() / w * vp.width
                                             val dyW = pan.y.toDouble() / h * vp.height
                                             currentOnPanWorld(dxW, dyW)
                                         }
                                         GraphMode.BODE -> {
                                             if (currentState.controlSubMode == ControlSubMode.PHASE) {
-                                                val vp = currentState.viewport
+                                                val vp = renderState.value.viewport
                                                 val dxW = -pan.x.toDouble() / w * vp.width
                                                 val dyW = pan.y.toDouble() / h * vp.height
                                                 currentOnPanWorld(dxW, dyW)
@@ -329,26 +352,15 @@ fun GraphCanvas(
                     val maxTravel = max(totalPanDistance, netDisplacement)
                     val isTap = !hadMultiTouch && maxTravel <= tapSlopPx
 
-                    if (isTap && !currentState.traceMode &&
-                        currentState.mode in setOf(
-                            GraphMode.TWO_D,
-                            GraphMode.IMPLICIT,
-                            GraphMode.POLAR,
-                            GraphMode.PARAM
-                        )
-                    ) {
+                    if (isTap && !currentState.traceMode && currentState.mode in CANVAS_TWO_D_MODES) {
                         val w = canvasSizeHolder.size.width.coerceAtLeast(1).toFloat()
                         val h = canvasSizeHolder.size.height.coerceAtLeast(1).toFloat()
                         currentOnTap2d(lastPosition.x, lastPosition.y, w, h, hitRadiusPx)
                     }
 
                     // Drag inertia decay on single-finger release
-                    val supportsPanInertia = currentState.mode in setOf(
-                        GraphMode.TWO_D,
-                        GraphMode.IMPLICIT,
-                        GraphMode.POLAR,
-                        GraphMode.PARAM
-                    ) || (currentState.mode == GraphMode.BODE && currentState.controlSubMode == ControlSubMode.PHASE)
+                    val supportsPanInertia = currentState.mode in CANVAS_TWO_D_MODES ||
+                        (currentState.mode == GraphMode.BODE && currentState.controlSubMode == ControlSubMode.PHASE)
 
                     if (!isTap && !hadMultiTouch && !currentState.traceMode && supportsPanInertia && totalPanDistance > 6f) {
                         val vel = tracker.calculateVelocity()
@@ -365,7 +377,7 @@ fun GraphCanvas(
                                     prev = value
                                     val w = canvasSizeHolder.size.width.coerceAtLeast(1).toFloat()
                                     val h = canvasSizeHolder.size.height.coerceAtLeast(1).toFloat()
-                                    val vp = currentState.viewport
+                                    val vp = renderState.value.viewport
                                     val dxW = -delta.x.toDouble() / w * vp.width
                                     val dyW = delta.y.toDouble() / h * vp.height
                                     currentOnPanWorld(dxW, dyW)
@@ -377,10 +389,12 @@ fun GraphCanvas(
             }
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val render = renderState.value
             when (state.mode) {
                 GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM -> {
                     draw2dScene(
                         state = state,
+                        render = render,
                         colorById = colorById,
                         textMeasurer = textMeasurer,
                         tickLabelCache = tickLabelCache,
@@ -402,7 +416,7 @@ fun GraphCanvas(
                 }
                 GraphMode.THREE_D -> {
                     draw3dScene(
-                        state = state,
+                        render = render,
                         textMeasurer = textMeasurer,
                         axisColor = axisColor,
                         labelColor = labelColor,
@@ -416,7 +430,7 @@ fun GraphCanvas(
                 GraphMode.BODE -> {
                     when (state.controlSubMode) {
                         ControlSubMode.BODE -> drawBodeScene(
-                            bode = state.controlResult?.bode,
+                            bode = render.controlResult?.bode,
                             isPortuguese = isPortuguese,
                             textMeasurer = textMeasurer,
                             gridColor = gridMajorColor,
@@ -427,7 +441,7 @@ fun GraphCanvas(
                             phaseColor = secondaryColor
                         )
                         ControlSubMode.NYQUIST -> drawNyquistScene(
-                            nyquist = state.controlResult?.nyquist,
+                            nyquist = render.controlResult?.nyquist,
                             textMeasurer = textMeasurer,
                             tickLabelCache = tickLabelCache,
                             gridLabelStyle = gridLabelStyle,
@@ -443,8 +457,8 @@ fun GraphCanvas(
                             criticalColor = errorColor
                         )
                         ControlSubMode.PHASE -> drawPhaseScene(
-                            viewport = state.viewport,
-                            phase = state.controlResult?.phase,
+                            viewport = render.viewport,
+                            phase = render.controlResult?.phase,
                             textMeasurer = textMeasurer,
                             tickLabelCache = tickLabelCache,
                             gridLabelStyle = gridLabelStyle,
@@ -464,34 +478,19 @@ fun GraphCanvas(
             }
         }
 
-        // Trace coordinate readout badge
-        val trace = state.traceResult
-        if (state.traceMode && trace != null && trace.ok &&
-            state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)
-        ) {
-            val snapTag = GraphHitTest.formatKindLabel(trace.snapped?.kind, isPortuguese)
-            Surface(
+        // Trace coordinate readout badge (isolated child composable)
+        if (state.traceMode && state.mode in CANVAS_TWO_D_MODES) {
+            GraphTraceBadge(
+                renderState = renderState,
+                isPortuguese = isPortuguese,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(12.dp)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-                tonalElevation = 3.dp
-            ) {
-                val dyStr = trace.dy?.let { "  f'=${fmtCompact(it)}" }.orEmpty()
-                val prefix = if (snapTag != null) "[$snapTag] " else ""
-                Text(
-                    text = "${prefix}x=${fmtCompact(trace.x)}  y=${fmtCompact(trace.y)}$dyStr",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                )
-            }
+            )
         }
 
         // Unobtrusive 3D evaluation error status badge
-        if (state.mode == GraphMode.THREE_D && state.eval3dResult?.ok == false) {
+        if (state.mode == GraphMode.THREE_D && state.eval3dError != null) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -520,85 +519,149 @@ fun GraphCanvas(
             }
         }
 
-        // Anchored M3E callout card for direct-tap inspected point
-        val inspected = state.inspectedPoint
-        if (!state.traceMode &&
-            inspected != null &&
-            inspected.x.isFinite() &&
-            inspected.y.isFinite() &&
-            canvasSize.width > 0 &&
-            canvasSize.height > 0 &&
-            state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)
-        ) {
-            val canvasW = canvasSize.width.toFloat()
-            val canvasH = canvasSize.height.toFloat()
-            val anchorX = GraphHitTest.worldToScreenX(inspected.x, canvasW, state.viewport)
-            val anchorY = GraphHitTest.worldToScreenY(inspected.y, canvasH, state.viewport)
+        // Anchored M3E callout card for direct-tap inspected point (layout-phase positioning)
+        if (!state.traceMode && state.mode in CANVAS_TWO_D_MODES) {
+            InspectedPointCallout(
+                renderState = renderState,
+                canvasSizeState = canvasSizeState,
+                isPortuguese = isPortuguese,
+                tertiaryColor = tertiaryColor
+            )
+        }
+    }
+}
 
-            if (anchorX in 0f..canvasW && anchorY in 0f..canvasH) {
-                val accentColor = if (inspected.kind == "intersection") {
-                    tertiaryColor
-                } else {
-                    Color(inspected.colorArgb)
+@Composable
+private fun GraphTraceBadge(
+    renderState: State<GraphRenderState>,
+    isPortuguese: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val trace by remember(renderState) { derivedStateOf { renderState.value.traceResult } }
+    val currentTrace = trace ?: return
+    if (!currentTrace.ok) return
+    val snapTag = GraphHitTest.formatKindLabel(currentTrace.snapped?.kind, isPortuguese)
+    Surface(
+        modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite },
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
+        tonalElevation = 3.dp
+    ) {
+        val dyStr = currentTrace.dy?.let { "  f'=${fmtCompact(it)}" }.orEmpty()
+        val prefix = if (snapTag != null) "[$snapTag] " else ""
+        Text(
+            text = "${prefix}x=${fmtCompact(currentTrace.x)}  y=${fmtCompact(currentTrace.y)}$dyStr",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
+    }
+}
+
+@Composable
+private fun InspectedPointCallout(
+    renderState: State<GraphRenderState>,
+    canvasSizeState: State<IntSize>,
+    isPortuguese: Boolean,
+    tertiaryColor: Color
+) {
+    val inspected by remember(renderState) { derivedStateOf { renderState.value.inspectedPoint } }
+    val point = inspected ?: return
+    if (!point.x.isFinite() || !point.y.isFinite()) return
+
+    val density = LocalDensity.current
+    var calloutSize by remember { mutableStateOf(IntSize.Zero) }
+    val accentColor = if (point.kind == "intersection") {
+        tertiaryColor
+    } else {
+        Color(point.colorArgb)
+    }
+    val kindLabel = GraphHitTest.formatKindLabel(point.kind, isPortuguese)
+    val defaultEstW = with(density) { 156.dp.toPx() }
+    val defaultEstH = with(density) { 52.dp.toPx() }
+    val marginPx = with(density) { 12.dp.toPx() }
+    val anchorGapPx = with(density) { 16.dp.toPx() }
+    val fabZoneWidthPx = with(density) { 72.dp.toPx() }
+    val fabZoneHeightPx = with(density) { 232.dp.toPx() }
+
+    Surface(
+        modifier = Modifier
+            .offset {
+                val cSize = canvasSizeState.value
+                if (cSize.width <= 0 || cSize.height <= 0) {
+                    return@offset IntOffset(-100_000, -100_000)
                 }
-                val kindLabel = GraphHitTest.formatKindLabel(inspected.kind, isPortuguese)
-                val pos = with(density) {
-                    val estW = if (calloutSize.width > 0) calloutSize.width.toFloat() else 156.dp.toPx()
-                    val estH = if (calloutSize.height > 0) calloutSize.height.toFloat() else 52.dp.toPx()
-                    GraphHitTest.computeClampedCalloutPosition(
-                        anchorX = anchorX,
-                        anchorY = anchorY,
-                        calloutWidthPx = estW,
-                        calloutHeightPx = estH,
-                        canvasWidthPx = canvasW,
-                        canvasHeightPx = canvasH,
-                        marginPx = 12.dp.toPx(),
-                        anchorGapPx = 16.dp.toPx(),
-                        fabZoneWidthPx = 72.dp.toPx(),
-                        fabZoneHeightPx = 232.dp.toPx()
+                val canvasW = cSize.width.toFloat()
+                val canvasH = cSize.height.toFloat()
+                val vp = renderState.value.viewport
+                val anchorX = GraphHitTest.worldToScreenX(point.x, canvasW, vp)
+                val anchorY = GraphHitTest.worldToScreenY(point.y, canvasH, vp)
+                if (anchorX !in 0f..canvasW || anchorY !in 0f..canvasH) {
+                    return@offset IntOffset(-100_000, -100_000)
+                }
+                val estW = if (calloutSize.width > 0) calloutSize.width.toFloat() else defaultEstW
+                val estH = if (calloutSize.height > 0) calloutSize.height.toFloat() else defaultEstH
+                val pos = GraphHitTest.computeClampedCalloutPosition(
+                    anchorX = anchorX,
+                    anchorY = anchorY,
+                    calloutWidthPx = estW,
+                    calloutHeightPx = estH,
+                    canvasWidthPx = canvasW,
+                    canvasHeightPx = canvasH,
+                    marginPx = marginPx,
+                    anchorGapPx = anchorGapPx,
+                    fabZoneWidthPx = fabZoneWidthPx,
+                    fabZoneHeightPx = fabZoneHeightPx
+                )
+                IntOffset(pos.xPx.roundToInt(), pos.yPx.roundToInt())
+            }
+            .graphicsLayer {
+                val cSize = canvasSizeState.value
+                if (cSize.width <= 0 || cSize.height <= 0) {
+                    alpha = 0f
+                    return@graphicsLayer
+                }
+                val canvasW = cSize.width.toFloat()
+                val canvasH = cSize.height.toFloat()
+                val vp = renderState.value.viewport
+                val anchorX = GraphHitTest.worldToScreenX(point.x, canvasW, vp)
+                val anchorY = GraphHitTest.worldToScreenY(point.y, canvasH, vp)
+                alpha = if (anchorX in 0f..canvasW && anchorY in 0f..canvasH) 1f else 0f
+            }
+            .onSizeChanged { calloutSize = it },
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
+        tonalElevation = 6.dp,
+        shadowElevation = 4.dp,
+        border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            if (kindLabel != null) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(accentColor, CircleShape)
+                    )
+                    Text(
+                        text = kindLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accentColor
                     )
                 }
-
-                Surface(
-                    modifier = Modifier
-                        .offset { IntOffset(pos.xPx.roundToInt(), pos.yPx.roundToInt()) }
-                        .onSizeChanged { calloutSize = it },
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.96f),
-                    tonalElevation = 6.dp,
-                    shadowElevation = 4.dp,
-                    border = BorderStroke(1.dp, accentColor.copy(alpha = 0.45f))
-                ) {
-                    Column(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp)
-                    ) {
-                        if (kindLabel != null) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(8.dp)
-                                        .background(accentColor, CircleShape)
-                                )
-                                Text(
-                                    text = kindLabel,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = accentColor
-                                )
-                            }
-                        }
-                        Text(
-                            text = "(${fmtCompact(inspected.x)}, ${fmtCompact(inspected.y)})",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                }
             }
+            Text(
+                text = "(${fmtCompact(point.x)}, ${fmtCompact(point.y)})",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }
@@ -788,6 +851,7 @@ private fun DrawScope.drawCartesianGrid(
 
 private fun DrawScope.draw2dScene(
     state: GraphUiState,
+    render: GraphRenderState,
     colorById: Map<String, Color>,
     textMeasurer: TextMeasurer,
     tickLabelCache: BoundedTickLabelCache,
@@ -806,7 +870,7 @@ private fun DrawScope.draw2dScene(
     fallbackCurveColor: Color,
     traceDotColor: Color
 ) {
-    val vp = state.viewport
+    val vp = render.viewport
     drawCartesianGrid(
         vp = vp,
         textMeasurer = textMeasurer,
@@ -821,7 +885,7 @@ private fun DrawScope.draw2dScene(
         polarRings = state.mode == GraphMode.POLAR
     )
 
-    val eval = state.eval2dResult ?: return
+    val eval = render.eval2dResult ?: return
 
     for (curve in eval.curves) {
         val color = colorById[curve.id] ?: fallbackCurveColor
@@ -873,7 +937,7 @@ private fun DrawScope.draw2dScene(
     }
 
     // Active highlight ring for direct-tap inspected point
-    val inspected = state.inspectedPoint
+    val inspected = render.inspectedPoint
     if (!state.traceMode && inspected != null && inspected.x.isFinite() && inspected.y.isFinite()) {
         val p = GraphHitTest.worldToScreen(inspected.x, inspected.y, size, vp)
         if (p.x in -10f..(size.width + 10f) && p.y in -10f..(size.height + 10f)) {
@@ -891,7 +955,7 @@ private fun DrawScope.draw2dScene(
     }
 
     // Trace crosshair
-    val trace = state.traceResult
+    val trace = render.traceResult
     if (state.traceMode && trace != null && trace.ok && trace.x.isFinite() && trace.y.isFinite()) {
         val tp = GraphHitTest.worldToScreen(trace.x, trace.y, size, vp)
         drawLine(
@@ -1170,7 +1234,7 @@ private fun lerpColor(a: Color, b: Color, t: Float): Color {
 }
 
 private fun DrawScope.draw3dScene(
-    state: GraphUiState,
+    render: GraphRenderState,
     textMeasurer: TextMeasurer,
     axisColor: Color,
     labelColor: Color,
@@ -1180,15 +1244,15 @@ private fun DrawScope.draw3dScene(
     highColor: Color,
     buffers: Graph3dScratchBuffers
 ) {
-    val res = state.eval3dResult
+    val res = render.eval3dResult
     val cx = size.width / 2f
     val cy = size.height / 2f
-    val scale = min(size.width, size.height) * 0.34f * state.zoom3d
+    val scale = min(size.width, size.height) * 0.34f * render.zoom3d
 
-    val cosY = cos(state.yawRad)
-    val sinY = sin(state.yawRad)
-    val cosP = cos(state.pitchRad)
-    val sinP = sin(state.pitchRad)
+    val cosY = cos(render.yawRad)
+    val sinY = sin(render.yawRad)
+    val cosP = cos(render.pitchRad)
+    val sinP = sin(render.pitchRad)
 
     fun projectAxis(nx: Float, ny: Float, nz: Float): Offset {
         val rx = nx * cosY - ny * sinY
@@ -1221,8 +1285,8 @@ private fun DrawScope.draw3dScene(
         cx = cx,
         cy = cy,
         scale = scale,
-        yawRad = state.yawRad,
-        pitchRad = state.pitchRad,
+        yawRad = render.yawRad,
+        pitchRad = render.pitchRad,
         buffers = buffers
     )
     if (quadCount == 0) return

@@ -28,15 +28,21 @@ import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.settings.OutputNotation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -150,18 +156,18 @@ class GraphViewModelTest {
             val vm = createViewModel(store, fake, dispatcher)
             advanceUntilIdle()
 
-            assertTrue(vm.uiState.value.eval2dResult?.ok == true)
-            assertFalse(vm.uiState.value.isEvaluating)
+            assertTrue(vm.renderState.value.eval2dResult?.ok == true)
+            assertFalse(vm.renderState.value.isEvaluating)
             assertTrue(fake.eval2dRequests.isNotEmpty())
 
             vm.setMode(GraphMode.THREE_D)
             advanceUntilIdle()
-            assertTrue(vm.uiState.value.eval3dResult?.ok == true)
+            assertTrue(vm.renderState.value.eval3dResult?.ok == true)
             assertEquals(1, fake.eval3dRequests.size)
 
             vm.setMode(GraphMode.BODE)
             advanceUntilIdle()
-            assertTrue(vm.uiState.value.controlResult?.ok == true)
+            assertTrue(vm.renderState.value.controlResult?.ok == true)
             assertEquals("bode", fake.controlRequests.last().kind)
 
             vm.setControlSubMode(ControlSubMode.PHASE)
@@ -187,11 +193,11 @@ class GraphViewModelTest {
             advanceUntilIdle()
 
             assertEquals(GraphMode.TWO_D, vm.uiState.value.mode)
-            assertTrue(vm.uiState.value.params.containsKey("a"))
+            assertTrue(vm.paramState.value.params.containsKey("a"))
 
             vm.updateParam("a", 10.0) // clamped to 5.0
             advanceUntilIdle()
-            assertEquals(5.0, vm.uiState.value.params["a"]!!, 1e-9)
+            assertEquals(5.0, vm.paramState.value.params["a"]!!, 1e-9)
 
             // Table of values with 200-row cap
             vm.openTableSheet()
@@ -206,8 +212,8 @@ class GraphViewModelTest {
             vm.toggleTraceMode()
             vm.traceAtWorldX(2.0)
             advanceUntilIdle()
-            assertEquals(2.0, vm.uiState.value.traceResult!!.x, 1e-9)
-            assertEquals(4.0, vm.uiState.value.traceResult!!.y, 1e-9)
+            assertEquals(2.0, vm.renderState.value.traceResult!!.x, 1e-9)
+            assertEquals(4.0, vm.renderState.value.traceResult!!.y, 1e-9)
         } finally {
             store.clear()
         }
@@ -267,7 +273,7 @@ class GraphViewModelTest {
             vm.setMode(GraphMode.IMPLICIT)
             advanceUntilIdle()
 
-            val vp = vm.uiState.value.viewport
+            val vp = vm.renderState.value.viewport
             val w = 800f
             val h = 600f
             val hitRadius = 48f
@@ -278,7 +284,7 @@ class GraphViewModelTest {
             vm.inspectPointAtScreen(upperTapX, upperTapY, w, h, hitRadius)
             advanceUntilIdle()
 
-            val inspected = vm.uiState.value.inspectedPoint
+            val inspected = vm.renderState.value.inspectedPoint
             assertNotNull(inspected)
             assertEquals(1.8, inspected!!.x, 1e-6)
             assertEquals(2.4, inspected.y, 1e-6)
@@ -291,7 +297,7 @@ class GraphViewModelTest {
             val emptyY = GraphHitTest.worldToScreenY(0.0, h, vp)
             vm.inspectPointAtScreen(emptyX, emptyY, w, h, hitRadius)
             advanceUntilIdle()
-            assertEquals(null, vm.uiState.value.inspectedPoint)
+            assertEquals(null, vm.renderState.value.inspectedPoint)
 
             // Enable Trace Mode and trace lower branch near (1.8, -2.4)
             vm.toggleTraceMode()
@@ -303,7 +309,7 @@ class GraphViewModelTest {
             val traceReq = implicitEvaluator.traceRequests.last()
             assertEquals("implicit", traceReq.mode)
             assertTrue(traceReq.y!! < 0.0)
-            val traceRes = vm.uiState.value.traceResult
+            val traceRes = vm.renderState.value.traceResult
             assertNotNull(traceRes)
             assertEquals(1.8, traceRes!!.x, 1e-6)
             assertEquals(-2.4, traceRes.y, 1e-6)
@@ -330,7 +336,7 @@ class GraphViewModelTest {
             vm.updateParam("a", 3.5)
             vm.zoomCenter(0.5)
             advanceUntilIdle()
-            val savedViewport = vm.uiState.value.viewport
+            val savedViewport = vm.renderState.value.viewport
 
             // Open keypad to edit curve, then press system Back (closeKeypad)
             val curveId = vm.uiState.value.curves.first().id
@@ -339,8 +345,8 @@ class GraphViewModelTest {
 
             vm.closeKeypad()
             assertFalse(vm.uiState.value.keypadVisible)
-            assertEquals(savedViewport, vm.uiState.value.viewport)
-            assertEquals(3.5, vm.uiState.value.params["a"]!!, 1e-9)
+            assertEquals(savedViewport, vm.renderState.value.viewport)
+            assertEquals(3.5, vm.paramState.value.params["a"]!!, 1e-9)
 
             // Reusing the hoisted ViewModel for a new incoming expression keeps prior curve & slider value
             val reusedVm = createViewModel(store, fake, dispatcher)
@@ -350,7 +356,7 @@ class GraphViewModelTest {
 
             val exprs = reusedVm.uiState.value.curves.map { it.exprRaw }
             assertEquals(listOf("a*sin(x)", "x^2 - 1"), exprs)
-            assertEquals(3.5, reusedVm.uiState.value.params["a"]!!, 1e-9)
+            assertEquals(3.5, reusedVm.paramState.value.params["a"]!!, 1e-9)
         } finally {
             store.clear()
         }
@@ -378,7 +384,7 @@ class GraphViewModelTest {
             assertEquals(GraphMode.THREE_D, vm.uiState.value.mode)
             assertEquals(1, vm.uiState.value.curves.size)
             assertEquals("x*y", vm.uiState.value.curves.first().exprRaw)
-            assertTrue(vm.uiState.value.params.isEmpty())
+            assertTrue(vm.paramState.value.params.isEmpty())
             assertEquals("x*y", fake.eval3dRequests.last().expr)
 
             // 2. Multi-curve 2D handoff with integral bounds (e.g., Taylor / Tangent / Area)
@@ -397,7 +403,7 @@ class GraphViewModelTest {
             assertTrue(vm.uiState.value.curves[0].integralEnabled)
             assertEquals("0", vm.uiState.value.curves[0].integralA)
             assertEquals("pi", vm.uiState.value.curves[0].integralB)
-            assertTrue(vm.uiState.value.params.isEmpty())
+            assertTrue(vm.paramState.value.params.isEmpty())
             assertEquals(2, fake.eval2dRequests.last().exprs.size)
 
             // 3. Implicit 2D curve handoff
@@ -411,7 +417,192 @@ class GraphViewModelTest {
             assertEquals(GraphMode.IMPLICIT, vm.uiState.value.mode)
             assertEquals("x^2 + y^2 = 16", vm.uiState.value.curves.first().exprRaw)
             assertEquals("implicit", fake.eval2dRequests.last().exprs.first().mode)
-            assertTrue(vm.uiState.value.params.isEmpty())
+            assertTrue(vm.paramState.value.params.isEmpty())
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun highFrequencyPanZoomOrbitAndParamAnimation_doNotEmitToUiState() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val fake = FakeGraphEvaluator()
+
+        try {
+            val vm = createViewModel(store, fake, dispatcher)
+            vm.consumeInitialExpression("a*sin(x)")
+            advanceUntilIdle()
+
+            // Start param playback before measuring high-frequency frames
+            vm.togglePlayParam("a")
+            advanceUntilIdle()
+
+            val uiEmissions = mutableListOf<GraphUiState>()
+            val renderEmissions = mutableListOf<GraphRenderState>()
+            val paramEmissions = mutableListOf<GraphParamState>()
+
+            val uiJob = launch { vm.uiState.drop(1).collect { uiEmissions.add(it) } }
+            val renderJob = launch { vm.renderState.drop(1).collect { renderEmissions.add(it) } }
+            val paramJob = launch { vm.paramState.drop(1).collect { paramEmissions.add(it) } }
+            runCurrent()
+
+            // 1. Pan 2D
+            val vpBeforePan = vm.renderState.value.viewport
+            vm.panWorld(1.5, -0.75)
+            advanceUntilIdle()
+            assertNotEquals(vpBeforePan, vm.renderState.value.viewport)
+
+            // 2. Zoom 2D
+            val vpBeforeZoom = vm.renderState.value.viewport
+            vm.zoomAtWorld(0.5, 0.5, 1.5)
+            advanceUntilIdle()
+            assertNotEquals(vpBeforeZoom, vm.renderState.value.viewport)
+
+            // 3. Orbit 3D
+            val yawBefore = vm.renderState.value.yawRad
+            vm.orbit3d(0.25f, 0.12f, 1.1f)
+            advanceUntilIdle()
+            assertNotEquals(yawBefore, vm.renderState.value.yawRad)
+
+            // 4. Step parameter animation across multiple frames
+            val paramBefore = vm.paramState.value.params["a"]!!
+            vm.stepParamAnimation(1_000_000_000L)
+            vm.stepParamAnimation(1_016_000_000L)
+            vm.stepParamAnimation(1_032_000_000L)
+            advanceUntilIdle()
+            assertNotEquals(paramBefore, vm.paramState.value.params["a"]!!)
+
+            uiJob.cancel()
+            renderJob.cancel()
+            paramJob.cancel()
+
+            assertEquals("uiState must not emit during pan/zoom/orbit/param animation", 0, uiEmissions.size)
+            assertTrue("renderState should emit during gestures and animation", renderEmissions.isNotEmpty())
+            assertTrue("paramState should emit during stepParamAnimation", paramEmissions.isNotEmpty())
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun settledViewport_defersDuringInteractiveGesturesAndUpdatesOnSettleAndDiscreteActions() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val fake = FakeGraphEvaluator()
+
+        try {
+            val vm = createViewModel(store, fake, dispatcher)
+            advanceUntilIdle()
+
+            val initialSettled = vm.settledViewport.value
+
+            // Interactive pan updates renderState immediately, but NOT settledViewport until 120ms settleJob finishes
+            vm.panWorld(2.0, -1.0)
+            advanceTimeBy(60L)
+            runCurrent()
+            assertEquals(initialSettled, vm.settledViewport.value)
+            assertNotEquals(initialSettled, vm.renderState.value.viewport)
+
+            // After settle delay completes, settledViewport catches up
+            advanceUntilIdle()
+            assertEquals(vm.renderState.value.viewport, vm.settledViewport.value)
+
+            // Discrete actions update settledViewport immediately
+            vm.zoomCenter(2.0)
+            assertEquals(vm.renderState.value.viewport, vm.settledViewport.value)
+
+            vm.resetViewport()
+            assertEquals(GraphViewport.Default, vm.settledViewport.value)
+
+            vm.setMode(GraphMode.BODE)
+            assertEquals(GraphViewport.PhaseDefault, vm.settledViewport.value)
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun buildGraphSummary_preservesPtBrAndEnFormattingWithoutArabicLeakage() {
+        val curves = listOf(
+            GraphCurveEntry(id = "c1", exprRaw = "sin(x)", latex = "\\sin(x)", colorArgb = 0xFF10B981L)
+        )
+        val vp = GraphViewport(-8.0, 8.0, -6.0, 6.0)
+
+        val ptSummary = buildGraphSummary(GraphMode.TWO_D, ControlSubMode.BODE, curves, vp, isPortuguese = true)
+        val enSummary = buildGraphSummary(GraphMode.TWO_D, ControlSubMode.BODE, curves, vp, isPortuguese = false)
+
+        assertEquals("Gráfico 2D, 1 curva visível, x de -8 até 8, y de -6 até 6", ptSummary)
+        assertEquals("2D graph, 1 visible curve, x from -8 to 8, y from -6 to 6", enSummary)
+        val arabicRegex = Regex("[\\u0600-\\u06FF]")
+        assertFalse(arabicRegex.containsMatchIn(ptSummary))
+        assertFalse(arabicRegex.containsMatchIn(enSummary))
+    }
+
+    @Test
+    fun uiStateErrorFields_updateOnlyWhenErrorsChange() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        var returnError: String? = null
+
+        val togglingEvaluator = object : GraphEvaluator {
+            override fun eval2d(request: Eval2dRequest): Eval2dResult = Eval2dResult(
+                ok = returnError == null,
+                curves = request.exprs.map { spec ->
+                    CurveData(id = spec.id, segments = emptyList(), error = returnError)
+                }
+            )
+            override fun trace2d(request: Trace2dRequest) = Trace2dResult(ok = true)
+            override fun evalTable(request: EvalTableRequest) = EvalTableResult(ok = true)
+            override fun eval3d(request: Eval3dRequest) = Eval3dResult(ok = true)
+            override fun evalControl(request: ControlRequest) = ControlResult(ok = true)
+            override fun evalScalarWithParams(
+                expr: String,
+                params: Map<String, Double>,
+                angleMode: AngleMode,
+                notation: OutputNotation,
+                precision: Int,
+                decimalSeparator: DecimalSeparator
+            ) = ScalarEvalResult(ok = true, value = 0.0, formatted = "0")
+        }
+
+        try {
+            val vm = createViewModel(store, togglingEvaluator, dispatcher)
+            advanceUntilIdle()
+            assertTrue(vm.uiState.value.curveErrors.isEmpty())
+
+            val uiEmissions = mutableListOf<GraphUiState>()
+            val job = launch { vm.uiState.drop(1).collect { uiEmissions.add(it) } }
+            runCurrent()
+
+            // Re-evaluating with same error state (empty) does not emit to uiState
+            vm.panWorld(1.0, 0.0)
+            advanceUntilIdle()
+            assertEquals(0, uiEmissions.size)
+
+            // Transitioning to an error emits once
+            returnError = "Syntax error"
+            vm.panWorld(1.0, 0.0)
+            advanceUntilIdle()
+            assertEquals(1, uiEmissions.size)
+            assertEquals("Syntax error", vm.uiState.value.curveErrors.values.first())
+
+            // Staying on the same error does not re-emit
+            vm.panWorld(1.0, 0.0)
+            advanceUntilIdle()
+            assertEquals(1, uiEmissions.size)
+
+            // Clearing the error emits once
+            returnError = null
+            vm.panWorld(1.0, 0.0)
+            advanceUntilIdle()
+            assertEquals(2, uiEmissions.size)
+            assertNull(vm.uiState.value.curveErrors.values.firstOrNull())
+
+            job.cancel()
         } finally {
             store.clear()
         }

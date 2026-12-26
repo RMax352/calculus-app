@@ -33,6 +33,19 @@ import java.math.BigDecimal
 import kotlin.math.abs
 import kotlin.math.floor
 
+private val VIEWMODEL_TWO_D_MODES = setOf(
+    GraphMode.TWO_D,
+    GraphMode.IMPLICIT,
+    GraphMode.POLAR,
+    GraphMode.PARAM
+)
+
+private val VIEWMODEL_TABLE_MODES = setOf(
+    GraphMode.TWO_D,
+    GraphMode.POLAR,
+    GraphMode.PARAM
+)
+
 class GraphViewModel(
     private val evaluator: GraphEvaluator,
     private val evalDispatcher: CoroutineDispatcher = Dispatchers.Default
@@ -69,6 +82,15 @@ class GraphViewModel(
         )
     )
     val uiState: StateFlow<GraphUiState> = _uiState.asStateFlow()
+
+    private val _renderState = MutableStateFlow(GraphRenderState())
+    val renderState: StateFlow<GraphRenderState> = _renderState.asStateFlow()
+
+    private val _paramState = MutableStateFlow(GraphParamState())
+    val paramState: StateFlow<GraphParamState> = _paramState.asStateFlow()
+
+    private val _settledViewport = MutableStateFlow(GraphViewport.Default)
+    val settledViewport: StateFlow<GraphViewport> = _settledViewport.asStateFlow()
 
     private val evalRequests = Channel<Boolean>(Channel.CONFLATED)
     private var settleJob: Job? = null
@@ -111,6 +133,7 @@ class GraphViewModel(
             settleJob?.cancel()
             settleJob = viewModelScope.launch {
                 delay(120L)
+                _settledViewport.value = _renderState.value.viewport
                 evalRequests.trySend(false)
             }
         } else {
@@ -120,21 +143,32 @@ class GraphViewModel(
         }
     }
 
+    private fun clearInspectedPointIfPresent() {
+        if (_renderState.value.inspectedPoint != null) {
+            _renderState.update { it.copy(inspectedPoint = null) }
+        }
+    }
+
     private suspend fun evaluateNow(interactive: Boolean) {
         val snap = _uiState.value
-        _uiState.update { it.copy(isEvaluating = true) }
+        val renderSnap = _renderState.value
+        val paramsSnap = _paramState.value.params
+        _renderState.update { it.copy(isEvaluating = true) }
         when (snap.mode) {
             GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM -> {
                 val specs = snap.curves
                     .filter { it.visible }
                     .mapNotNull { GraphExprHelper.toCurveSpec(it, snap.mode) }
                 if (specs.isEmpty()) {
-                    _uiState.update {
+                    _renderState.update {
                         it.copy(
                             eval2dResult = null,
                             inspectedPoint = null,
                             isEvaluating = false
                         )
+                    }
+                    if (_uiState.value.curveErrors.isNotEmpty()) {
+                        _uiState.update { it.copy(curveErrors = emptyMap()) }
                     }
                     return
                 }
@@ -145,42 +179,55 @@ class GraphViewModel(
                 }
                 val req = Eval2dRequest(
                     exprs = specs,
-                    params = snap.params,
-                    xMin = snap.viewport.xMin,
-                    xMax = snap.viewport.xMax,
-                    yMin = snap.viewport.yMin,
-                    yMax = snap.viewport.yMax,
+                    params = paramsSnap,
+                    xMin = renderSnap.viewport.xMin,
+                    xMax = renderSnap.viewport.xMax,
+                    yMin = renderSnap.viewport.yMin,
+                    yMax = renderSnap.viewport.yMax,
                     samples = samples,
                     interactive = interactive
                 )
                 val res = withContext(evalDispatcher) {
                     evaluator.eval2d(req)
                 }
-                _uiState.update { it.copy(eval2dResult = res, isEvaluating = false) }
+                _renderState.update { it.copy(eval2dResult = res, isEvaluating = false) }
+                val nextErrors = res.curves
+                    .mapNotNull { c -> c.error?.takeIf { it.isNotBlank() }?.let { c.id to it } }
+                    .toMap()
+                if (_uiState.value.curveErrors != nextErrors) {
+                    _uiState.update { it.copy(curveErrors = nextErrors) }
+                }
             }
             GraphMode.THREE_D -> {
                 val active = snap.curves.firstOrNull { it.visible && it.exprRaw.isNotBlank() }
                 if (active == null) {
-                    _uiState.update { it.copy(eval3dResult = null, isEvaluating = false) }
+                    _renderState.update { it.copy(eval3dResult = null, isEvaluating = false) }
+                    if (_uiState.value.eval3dError != null) {
+                        _uiState.update { it.copy(eval3dError = null) }
+                    }
                     return
                 }
                 val xBounds = GraphExprHelper.resolveDomainBounds(snap.domain3dXMin, snap.domain3dXMax)
                 val yBounds = GraphExprHelper.resolveDomainBounds(snap.domain3dYMin, snap.domain3dYMax)
                 if (xBounds == null || yBounds == null) {
-                    _uiState.update {
+                    val errMsg = "Invalid domain: require xMin < xMax and yMin < yMax"
+                    _renderState.update {
                         it.copy(
                             eval3dResult = Eval3dResult(
                                 ok = false,
-                                error = "Invalid domain: require xMin < xMax and yMin < yMax"
+                                error = errMsg
                             ),
                             isEvaluating = false
                         )
+                    }
+                    if (_uiState.value.eval3dError != errMsg) {
+                        _uiState.update { it.copy(eval3dError = errMsg) }
                     }
                     return
                 }
                 val req = Eval3dRequest(
                     expr = GraphExprHelper.normalizeForRust(active.exprRaw),
-                    params = snap.params,
+                    params = paramsSnap,
                     xMin = xBounds.first,
                     xMax = xBounds.second,
                     yMin = yBounds.first,
@@ -190,7 +237,11 @@ class GraphViewModel(
                 val res = withContext(evalDispatcher) {
                     evaluator.eval3d(req)
                 }
-                _uiState.update { it.copy(eval3dResult = res, isEvaluating = false) }
+                _renderState.update { it.copy(eval3dResult = res, isEvaluating = false) }
+                val next3dErr = if (!res.ok) res.error?.takeIf { it.isNotBlank() } ?: "" else null
+                if (_uiState.value.eval3dError != next3dErr) {
+                    _uiState.update { it.copy(eval3dError = next3dErr) }
+                }
             }
             GraphMode.BODE -> {
                 val req = when (snap.controlSubMode) {
@@ -208,18 +259,22 @@ class GraphViewModel(
                             kind = ControlSubMode.PHASE.wireKind,
                             dx = GraphExprHelper.normalizeForRust(snap.phaseDx).ifBlank { "y" },
                             dy = GraphExprHelper.normalizeForRust(snap.phaseDy).ifBlank { "-x" },
-                            xMin = snap.viewport.xMin,
-                            xMax = snap.viewport.xMax,
-                            yMin = snap.viewport.yMin,
-                            yMax = snap.viewport.yMax,
-                            params = snap.params
+                            xMin = renderSnap.viewport.xMin,
+                            xMax = renderSnap.viewport.xMax,
+                            yMin = renderSnap.viewport.yMin,
+                            yMax = renderSnap.viewport.yMax,
+                            params = paramsSnap
                         )
                     }
                 }
                 val res = withContext(evalDispatcher) {
                     evaluator.evalControl(req)
                 }
-                _uiState.update { it.copy(controlResult = res, isEvaluating = false) }
+                _renderState.update { it.copy(controlResult = res, isEvaluating = false) }
+                val nextControlErr = res.error?.takeIf { it.isNotBlank() }
+                if (_uiState.value.controlError != nextControlErr) {
+                    _uiState.update { it.copy(controlError = nextControlErr) }
+                }
             }
         }
     }
@@ -239,21 +294,32 @@ class GraphViewModel(
         val (defStart, defEnd, defStep) = defaultTableRangeFor(newMode, nextCurves, nextSelectedId)
         traceJob?.cancel()
         inspectJob?.cancel()
+        val renderCur = _renderState.value
+        val nextViewport = baseViewport.fitAspect(renderCur.canvasWidthPx, renderCur.canvasHeightPx)
+        _renderState.update {
+            it.copy(
+                viewport = nextViewport,
+                traceResult = null,
+                traceCurveId = null,
+                inspectedPoint = null
+            )
+        }
+        _settledViewport.value = nextViewport
         _uiState.update {
             it.copy(
                 mode = newMode,
                 curves = nextCurves,
                 selectedCurveId = nextSelectedId,
-                viewport = baseViewport.fitAspect(it.canvasWidthPx, it.canvasHeightPx),
                 traceMode = false,
-                traceResult = null,
-                inspectedPoint = null,
                 keypadVisible = false,
                 showTableSheet = false,
                 playingParam = null,
                 tableStart = defStart,
                 tableEnd = defEnd,
-                tableStep = defStep
+                tableStep = defStep,
+                curveErrors = emptyMap(),
+                eval3dError = null,
+                controlError = null
             )
         }
         syncParamsFromState()
@@ -261,16 +327,23 @@ class GraphViewModel(
     }
 
     fun setControlSubMode(subMode: ControlSubMode) {
+        if (subMode == ControlSubMode.PHASE) {
+            val renderCur = _renderState.value
+            val nextViewport = GraphViewport.PhaseDefault.fitAspect(renderCur.canvasWidthPx, renderCur.canvasHeightPx)
+            _renderState.update {
+                it.copy(
+                    inspectedPoint = null,
+                    viewport = nextViewport
+                )
+            }
+            _settledViewport.value = nextViewport
+        } else {
+            clearInspectedPointIfPresent()
+        }
         _uiState.update {
             it.copy(
                 controlSubMode = subMode,
-                inspectedPoint = null,
-                keypadVisible = false,
-                viewport = if (subMode == ControlSubMode.PHASE) {
-                    GraphViewport.PhaseDefault.fitAspect(it.canvasWidthPx, it.canvasHeightPx)
-                } else {
-                    it.viewport
-                }
+                keypadVisible = false
             )
         }
         syncParamsFromState()
@@ -343,15 +416,23 @@ class GraphViewModel(
 
         modeCurves[targetMode] = updatedList
         val (defStart, defEnd, defStep) = defaultTableRangeFor(targetMode, updatedList, targetId)
+        val renderCur = _renderState.value
+        val nextViewport = GraphViewport.Default.fitAspect(renderCur.canvasWidthPx, renderCur.canvasHeightPx)
+        _renderState.update {
+            it.copy(
+                viewport = nextViewport,
+                traceResult = null,
+                traceCurveId = null,
+                inspectedPoint = null
+            )
+        }
+        _settledViewport.value = nextViewport
         _uiState.update {
             it.copy(
                 mode = targetMode,
                 curves = updatedList,
                 selectedCurveId = targetId,
-                viewport = GraphViewport.Default.fitAspect(it.canvasWidthPx, it.canvasHeightPx),
                 traceMode = false,
-                traceResult = null,
-                inspectedPoint = null,
                 keypadVisible = false,
                 showTableSheet = false,
                 playingParam = null,
@@ -424,13 +505,18 @@ class GraphViewModel(
         val state = _uiState.value
         val next = state.curves.filterNot { it.id == id }
         modeCurves[state.mode] = next
+        _renderState.update {
+            it.copy(
+                traceResult = if (it.traceCurveId == id) null else it.traceResult,
+                traceCurveId = if (it.traceCurveId == id) null else it.traceCurveId,
+                inspectedPoint = if (it.inspectedPoint?.curveIds?.contains(id) == true) null else it.inspectedPoint
+            )
+        }
         _uiState.update {
             it.copy(
                 curves = next,
                 selectedCurveId = if (it.selectedCurveId == id) next.firstOrNull()?.id else it.selectedCurveId,
-                keypadVisible = if (it.selectedCurveId == id) false else it.keypadVisible,
-                traceResult = if (it.traceCurveId == id) null else it.traceResult,
-                inspectedPoint = if (it.inspectedPoint?.curveIds?.contains(id) == true) null else it.inspectedPoint
+                keypadVisible = if (it.selectedCurveId == id) false else it.keypadVisible
             )
         }
         syncParamsFromState()
@@ -442,15 +528,11 @@ class GraphViewModel(
         val next = state.curves.map { if (it.id == id) it.copy(visible = !it.visible) else it }
         val nowHidden = next.firstOrNull { it.id == id }?.visible == false
         modeCurves[state.mode] = next
+        if (nowHidden && _renderState.value.inspectedPoint?.curveIds?.contains(id) == true) {
+            _renderState.update { it.copy(inspectedPoint = null) }
+        }
         _uiState.update {
-            it.copy(
-                curves = next,
-                inspectedPoint = if (nowHidden && it.inspectedPoint?.curveIds?.contains(id) == true) {
-                    null
-                } else {
-                    it.inspectedPoint
-                }
-            )
+            it.copy(curves = next)
         }
         requestEvaluate()
     }
@@ -541,10 +623,12 @@ class GraphViewModel(
                     if (it.id == cid) it.copy(exprRaw = rawText, latex = displayLatex) else it
                 }
                 modeCurves[state.mode] = next
+                if (_renderState.value.inspectedPoint?.curveIds?.contains(cid) == true) {
+                    _renderState.update { it.copy(inspectedPoint = null) }
+                }
                 _uiState.update {
                     it.copy(
                         curves = next,
-                        inspectedPoint = if (it.inspectedPoint?.curveIds?.contains(cid) == true) null else it.inspectedPoint,
                         editorLatex = cursorLatex,
                         editorPlain = rawText
                     )
@@ -555,10 +639,12 @@ class GraphViewModel(
                     if (it.id == cid) it.copy(exprYRaw = rawText) else it
                 }
                 modeCurves[state.mode] = next
+                if (_renderState.value.inspectedPoint?.curveIds?.contains(cid) == true) {
+                    _renderState.update { it.copy(inspectedPoint = null) }
+                }
                 _uiState.update {
                     it.copy(
                         curves = next,
-                        inspectedPoint = if (it.inspectedPoint?.curveIds?.contains(cid) == true) null else it.inspectedPoint,
                         editorLatex = cursorLatex,
                         editorPlain = rawText
                     )
@@ -641,6 +727,7 @@ class GraphViewModel(
 
     private fun syncParamsFromState() {
         val state = _uiState.value
+        val paramSnap = _paramState.value
         val activeExprs = when (state.mode) {
             GraphMode.BODE -> if (state.controlSubMode == ControlSubMode.PHASE) {
                 listOf(state.phaseDx, state.phaseDy)
@@ -653,19 +740,21 @@ class GraphViewModel(
         val nextParams = LinkedHashMap<String, Double>()
         val nextConfigs = LinkedHashMap<String, ParamConfig>()
         for (name in names) {
-            val config = state.paramConfigs[name] ?: ParamConfig(
-                value = state.params[name] ?: ParamConfig.DEFAULT_VALUE
+            val config = paramSnap.paramConfigs[name] ?: ParamConfig(
+                value = paramSnap.params[name] ?: ParamConfig.DEFAULT_VALUE
             )
             nextConfigs[name] = config
             nextParams[name] = config.value
         }
         val nextPlaying = if (state.playingParam in nextParams) state.playingParam else null
-        _uiState.update {
+        _paramState.update {
             it.copy(
                 params = nextParams,
-                paramConfigs = nextConfigs,
-                playingParam = nextPlaying
+                paramConfigs = nextConfigs
             )
+        }
+        if (state.playingParam != nextPlaying) {
+            _uiState.update { it.copy(playingParam = nextPlaying) }
         }
     }
 
@@ -675,9 +764,9 @@ class GraphViewModel(
         snapToStep: Boolean = true,
         interactive: Boolean = true
     ) {
-        _uiState.update { state ->
-            val currentCfg = state.paramConfigs[name] ?: ParamConfig(
-                value = state.params[name] ?: ParamConfig.DEFAULT_VALUE
+        _paramState.update { paramSnap ->
+            val currentCfg = paramSnap.paramConfigs[name] ?: ParamConfig(
+                value = paramSnap.params[name] ?: ParamConfig.DEFAULT_VALUE
             )
             val nextVal = if (snapToStep) {
                 currentCfg.snapAndClamp(value)
@@ -685,14 +774,14 @@ class GraphViewModel(
                 currentCfg.clamp(value)
             }
             val updatedCfg = currentCfg.copy(value = nextVal)
-            val updatedParams = LinkedHashMap(state.params).apply { put(name, nextVal) }
-            val updatedConfigs = LinkedHashMap(state.paramConfigs).apply { put(name, updatedCfg) }
-            state.copy(
+            val updatedParams = LinkedHashMap(paramSnap.params).apply { put(name, nextVal) }
+            val updatedConfigs = LinkedHashMap(paramSnap.paramConfigs).apply { put(name, updatedCfg) }
+            paramSnap.copy(
                 params = updatedParams,
-                paramConfigs = updatedConfigs,
-                inspectedPoint = null
+                paramConfigs = updatedConfigs
             )
         }
+        clearInspectedPointIfPresent()
         requestEvaluate(interactive = interactive)
     }
 
@@ -703,9 +792,9 @@ class GraphViewModel(
         step: Double,
         value: Double? = null
     ): Boolean {
-        val snap = _uiState.value
-        val currentCfg = snap.paramConfigs[name] ?: ParamConfig(
-            value = snap.params[name] ?: ParamConfig.DEFAULT_VALUE
+        val paramSnap = _paramState.value
+        val currentCfg = paramSnap.paramConfigs[name] ?: ParamConfig(
+            value = paramSnap.params[name] ?: ParamConfig.DEFAULT_VALUE
         )
         val validation = ParamConfig.validate(
             min = min,
@@ -715,15 +804,15 @@ class GraphViewModel(
         )
         if (validation !is ParamBoundsValidation.Valid) return false
         val nextCfg = validation.config
-        _uiState.update { state ->
-            val updatedParams = LinkedHashMap(state.params).apply { put(name, nextCfg.value) }
-            val updatedConfigs = LinkedHashMap(state.paramConfigs).apply { put(name, nextCfg) }
-            state.copy(
+        _paramState.update { current ->
+            val updatedParams = LinkedHashMap(current.params).apply { put(name, nextCfg.value) }
+            val updatedConfigs = LinkedHashMap(current.paramConfigs).apply { put(name, nextCfg) }
+            current.copy(
                 params = updatedParams,
-                paramConfigs = updatedConfigs,
-                inspectedPoint = null
+                paramConfigs = updatedConfigs
             )
         }
+        clearInspectedPointIfPresent()
         requestEvaluate()
         return true
     }
@@ -742,16 +831,16 @@ class GraphViewModel(
     }
 
     fun stepParamAnimation(frameTimeNanos: Long) {
-        val snap = _uiState.value
-        val name = snap.playingParam ?: return
+        val name = _uiState.value.playingParam ?: return
         if (lastAnimNanos == 0L) {
             lastAnimNanos = frameTimeNanos
             return
         }
         val dt = ((frameTimeNanos - lastAnimNanos) / 1_000_000_000.0).coerceIn(0.0, 0.05)
         lastAnimNanos = frameTimeNanos
-        val cfg = snap.paramConfigs[name] ?: ParamConfig(
-            value = snap.params[name] ?: ParamConfig.DEFAULT_VALUE
+        val paramSnap = _paramState.value
+        val cfg = paramSnap.paramConfigs[name] ?: ParamConfig(
+            value = paramSnap.params[name] ?: ParamConfig.DEFAULT_VALUE
         )
         val curDir = paramDirection[name] ?: 1.0
         val (nextVal, nextDir) = cfg.stepBounce(curDir, dt)
@@ -783,11 +872,11 @@ class GraphViewModel(
         if (state.keypadVisible && state.editingField == GraphEditField.EXPR_X) {
             editBuffer.setExpression(expr)
         }
+        clearInspectedPointIfPresent()
         _uiState.update {
             it.copy(
                 curves = nextList,
                 selectedCurveId = finalId,
-                inspectedPoint = null,
                 editorLatex = if (it.keypadVisible && it.editingField == GraphEditField.EXPR_X) {
                     editBuffer.toLatex(showCursor = true)
                 } else {
@@ -827,7 +916,7 @@ class GraphViewModel(
 
     fun openTableSheet() {
         val state = _uiState.value
-        if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) return
+        if (state.mode !in VIEWMODEL_TABLE_MODES) return
         val (defStart, defEnd, defStep) = defaultTableRangeFor(state.mode, state.curves, state.selectedCurveId)
         _uiState.update {
             it.copy(
@@ -858,7 +947,7 @@ class GraphViewModel(
 
     fun evaluateTable() {
         val state = _uiState.value
-        if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) return
+        if (state.mode !in VIEWMODEL_TABLE_MODES) return
 
         val paramHeader = when (state.mode) {
             GraphMode.TWO_D -> "x"
@@ -940,7 +1029,7 @@ class GraphViewModel(
         val rawCount = floor((endVal - startVal) / stepVal + 1e-9).toLong() + 1L
         val capped = rawCount > 200L
         val rowCount = rawCount.coerceIn(0L, 200L).toInt()
-        val paramsSnapshot = state.params
+        val paramsSnapshot = _paramState.value.params
         val curveSpecs = activeSpecs.map { it.third }
 
         tableJob?.cancel()
@@ -992,17 +1081,20 @@ class GraphViewModel(
 
     fun jumpTraceToParam(paramValue: Double) {
         val state = _uiState.value
-        if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) return
+        if (state.mode !in VIEWMODEL_TABLE_MODES) return
         val targetCurve = state.curves.firstOrNull { it.id == state.selectedCurveId && it.visible }
             ?: state.curves.firstOrNull { it.visible }
             ?: return
         val spec = GraphExprHelper.toCurveSpec(targetCurve, state.mode) ?: return
         if (spec.mode == "implicit") return
 
+        clearInspectedPointIfPresent()
         _uiState.update {
-            it.copy(showTableSheet = false, traceMode = true, inspectedPoint = null)
+            it.copy(showTableSheet = false, traceMode = true)
         }
 
+        val paramsSnapshot = _paramState.value.params
+        val viewportSnapshot = _renderState.value.viewport
         traceJob?.cancel()
         traceJob = viewModelScope.launch {
             val res = withContext(evalDispatcher) {
@@ -1011,10 +1103,10 @@ class GraphViewModel(
                         expr = spec.expr,
                         mode = spec.mode,
                         exprY = spec.exprY,
-                        params = state.params,
+                        params = paramsSnapshot,
                         x = paramValue,
-                        xMin = state.viewport.xMin,
-                        xMax = state.viewport.xMax,
+                        xMin = viewportSnapshot.xMin,
+                        xMax = viewportSnapshot.xMax,
                         snapPoints = emptyList(),
                         snapRadius = 0.0
                     )
@@ -1022,7 +1114,8 @@ class GraphViewModel(
             }
             if (res.ok) {
                 var didPan = false
-                _uiState.update { cur ->
+                var settledVp: GraphViewport? = null
+                _renderState.update { cur ->
                     val vp = cur.viewport
                     val outX = res.x.isFinite() && (res.x < vp.xMin || res.x > vp.xMax)
                     val outY = res.y.isFinite() && (res.y < vp.yMin || res.y > vp.yMax)
@@ -1031,18 +1124,21 @@ class GraphViewModel(
                         vp.panByWorld(
                             dx = if (res.x.isFinite()) res.x - vp.centerX else 0.0,
                             dy = if (res.y.isFinite()) res.y - vp.centerY else 0.0
-                        )
+                        ).also { settledVp = it }
                     } else {
                         vp
                     }
                     cur.copy(
                         viewport = nextVp,
-                        traceMode = true,
                         traceResult = res,
                         traceCurveId = targetCurve.id
                     )
                 }
+                if (!_uiState.value.traceMode) {
+                    _uiState.update { it.copy(traceMode = true) }
+                }
                 if (didPan) {
+                    settledVp?.let { _settledViewport.value = it }
                     requestEvaluate()
                 }
             }
@@ -1050,8 +1146,8 @@ class GraphViewModel(
     }
 
     fun zoomAtWorld(worldX: Double, worldY: Double, zoomFactor: Double) {
-        _uiState.update { state ->
-            state.copy(viewport = state.viewport.zoomAt(worldX, worldY, zoomFactor))
+        _renderState.update { render ->
+            render.copy(viewport = render.viewport.zoomAt(worldX, worldY, zoomFactor))
         }
         requestEvaluate(interactive = true)
     }
@@ -1059,39 +1155,47 @@ class GraphViewModel(
     fun zoomCenter(zoomFactor: Double) {
         val state = _uiState.value
         if (state.mode == GraphMode.THREE_D) {
-            _uiState.update {
+            _renderState.update {
                 it.copy(zoom3d = (it.zoom3d * zoomFactor.toFloat()).coerceIn(0.4f, 3.0f))
             }
             return
         }
-        _uiState.update { it.copy(viewport = it.viewport.zoomCenter(zoomFactor)) }
+        var nextVp = _renderState.value.viewport
+        _renderState.update {
+            nextVp = it.viewport.zoomCenter(zoomFactor)
+            it.copy(viewport = nextVp)
+        }
+        _settledViewport.value = nextVp
         requestEvaluate()
     }
 
     fun panWorld(dxWorld: Double, dyWorld: Double) {
-        _uiState.update { it.copy(viewport = it.viewport.panByWorld(dxWorld, dyWorld)) }
+        _renderState.update { it.copy(viewport = it.viewport.panByWorld(dxWorld, dyWorld)) }
         requestEvaluate(interactive = true)
     }
 
     fun onCanvasSizeChanged(widthPx: Int, heightPx: Int) {
         if (widthPx <= 0 || heightPx <= 0) return
         var changed = false
-        _uiState.update { state ->
-            val hadSize = state.canvasWidthPx > 0 && state.canvasHeightPx > 0
+        var nextVp = _renderState.value.viewport
+        _renderState.update { render ->
+            val hadSize = render.canvasWidthPx > 0 && render.canvasHeightPx > 0
             if (hadSize &&
-                abs(state.canvasWidthPx - widthPx) < 2 &&
-                abs(state.canvasHeightPx - heightPx) < 2
+                abs(render.canvasWidthPx - widthPx) < 2 &&
+                abs(render.canvasHeightPx - heightPx) < 2
             ) {
-                return@update state
+                return@update render
             }
             changed = true
-            state.copy(
+            nextVp = render.viewport.fitAspect(widthPx, heightPx)
+            render.copy(
                 canvasWidthPx = widthPx,
                 canvasHeightPx = heightPx,
-                viewport = state.viewport.fitAspect(widthPx, heightPx)
+                viewport = nextVp
             )
         }
         if (changed) {
+            _settledViewport.value = nextVp
             requestEvaluate()
         }
     }
@@ -1099,25 +1203,28 @@ class GraphViewModel(
     fun resetViewport() {
         val state = _uiState.value
         if (state.mode == GraphMode.THREE_D) {
-            _uiState.update { it.copy(yawRad = 0.65f, pitchRad = 0.48f, zoom3d = 1.0f, inspectedPoint = null) }
+            _renderState.update { it.copy(yawRad = 0.65f, pitchRad = 0.48f, zoom3d = 1.0f, inspectedPoint = null) }
             return
         }
         val def = if (state.mode == GraphMode.BODE) GraphViewport.PhaseDefault else GraphViewport.Default
-        _uiState.update {
+        var nextVp = def
+        _renderState.update {
+            nextVp = def.fitAspect(it.canvasWidthPx, it.canvasHeightPx)
             it.copy(
-                viewport = def.fitAspect(it.canvasWidthPx, it.canvasHeightPx),
+                viewport = nextVp,
                 inspectedPoint = null
             )
         }
+        _settledViewport.value = nextVp
         requestEvaluate()
     }
 
     fun orbit3d(dYaw: Float, dPitch: Float, zoomFactor: Float = 1f) {
-        _uiState.update { state ->
-            state.copy(
-                yawRad = state.yawRad + dYaw,
-                pitchRad = (state.pitchRad + dPitch).coerceIn(-1.45f, 1.45f),
-                zoom3d = (state.zoom3d * zoomFactor).coerceIn(0.4f, 3.0f)
+        _renderState.update { render ->
+            render.copy(
+                yawRad = render.yawRad + dYaw,
+                pitchRad = (render.pitchRad + dPitch).coerceIn(-1.45f, 1.45f),
+                zoom3d = (render.zoom3d * zoomFactor).coerceIn(0.4f, 3.0f)
             )
         }
     }
@@ -1131,12 +1238,9 @@ class GraphViewModel(
     ) {
         inspectJob?.cancel()
         val state = _uiState.value
-        if (state.traceMode ||
-            state.mode !in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)
-        ) {
-            if (state.inspectedPoint != null) {
-                _uiState.update { it.copy(inspectedPoint = null) }
-            }
+        val render = _renderState.value
+        if (state.traceMode || state.mode !in VIEWMODEL_TWO_D_MODES) {
+            clearInspectedPointIfPresent()
             return
         }
         val criticalHit = GraphHitTest.findNearestPoint2d(
@@ -1144,13 +1248,13 @@ class GraphViewModel(
             tapY = screenY,
             canvasWidthPx = canvasWidthPx,
             canvasHeightPx = canvasHeightPx,
-            viewport = state.viewport,
+            viewport = render.viewport,
             curves = state.curves,
-            eval2dResult = state.eval2dResult,
+            eval2dResult = render.eval2dResult,
             hitRadiusPx = hitRadiusPx
         )
         if (criticalHit != null) {
-            _uiState.update { it.copy(inspectedPoint = criticalHit) }
+            _renderState.update { it.copy(inspectedPoint = criticalHit) }
             return
         }
 
@@ -1161,22 +1265,24 @@ class GraphViewModel(
                 tapY = screenY,
                 canvasWidthPx = canvasWidthPx,
                 canvasHeightPx = canvasHeightPx,
-                viewport = state.viewport,
+                viewport = render.viewport,
                 curves = state.curves,
-                eval2dResult = state.eval2dResult,
+                eval2dResult = render.eval2dResult,
                 hitRadiusPx = hitRadiusPx,
                 allowedCurveIds = implicitIds
             )
         } else {
             null
         }
-        _uiState.update { it.copy(inspectedPoint = contourHit) }
+        _renderState.update { it.copy(inspectedPoint = contourHit) }
 
         if (contourHit != null) {
             val curveId = contourHit.curveIds.firstOrNull()
             val targetCurve = state.curves.firstOrNull { it.id == curveId && it.visible } ?: return
             val spec = GraphExprHelper.toCurveSpec(targetCurve, state.mode) ?: return
             if (spec.mode != "implicit") return
+            val paramsSnapshot = _paramState.value.params
+            val viewportSnapshot = render.viewport
             inspectJob = viewModelScope.launch {
                 val res = withContext(evalDispatcher) {
                     evaluator.trace2d(
@@ -1184,19 +1290,19 @@ class GraphViewModel(
                             expr = spec.expr,
                             mode = spec.mode,
                             exprY = spec.exprY,
-                            params = state.params,
+                            params = paramsSnapshot,
                             x = contourHit.x,
                             y = contourHit.y,
-                            xMin = state.viewport.xMin,
-                            xMax = state.viewport.xMax,
+                            xMin = viewportSnapshot.xMin,
+                            xMax = viewportSnapshot.xMax,
                             snapPoints = emptyList(),
                             snapRadius = 0.0
                         )
                     )
                 }
                 if (res.ok && res.x.isFinite() && res.y.isFinite()) {
-                    _uiState.update { cur ->
-                        if (!cur.traceMode && cur.inspectedPoint == contourHit) {
+                    _renderState.update { cur ->
+                        if (!_uiState.value.traceMode && cur.inspectedPoint == contourHit) {
                             cur.copy(inspectedPoint = contourHit.copy(x = res.x, y = res.y))
                         } else {
                             cur
@@ -1209,18 +1315,17 @@ class GraphViewModel(
 
     fun clearInspectedPoint() {
         inspectJob?.cancel()
-        if (_uiState.value.inspectedPoint != null) {
-            _uiState.update { it.copy(inspectedPoint = null) }
-        }
+        clearInspectedPointIfPresent()
     }
+
     fun toggleTraceMode() {
         inspectJob?.cancel()
-        _uiState.update { state ->
-            val next = !state.traceMode
-            state.copy(
-                traceMode = next,
-                traceResult = if (!next) null else state.traceResult,
-                inspectedPoint = if (next) null else state.inspectedPoint
+        val next = !_uiState.value.traceMode
+        _uiState.update { it.copy(traceMode = next) }
+        _renderState.update { render ->
+            render.copy(
+                traceResult = if (!next) null else render.traceResult,
+                inspectedPoint = if (next) null else render.inspectedPoint
             )
         }
     }
@@ -1233,16 +1338,17 @@ class GraphViewModel(
         hitRadiusPx: Float
     ) {
         val state = _uiState.value
-        if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) return
+        val render = _renderState.value
+        if (state.mode !in VIEWMODEL_TWO_D_MODES) return
 
         val criticalHit = GraphHitTest.findNearestPoint2d(
             tapX = screenX,
             tapY = screenY,
             canvasWidthPx = canvasWidthPx,
             canvasHeightPx = canvasHeightPx,
-            viewport = state.viewport,
+            viewport = render.viewport,
             curves = state.curves,
-            eval2dResult = state.eval2dResult,
+            eval2dResult = render.eval2dResult,
             hitRadiusPx = hitRadiusPx
         )
         val implicitIds = visibleImplicitCurveIds(state)
@@ -1256,9 +1362,9 @@ class GraphViewModel(
                 tapY = screenY,
                 canvasWidthPx = canvasWidthPx,
                 canvasHeightPx = canvasHeightPx,
-                viewport = state.viewport,
+                viewport = render.viewport,
                 curves = state.curves,
-                eval2dResult = state.eval2dResult,
+                eval2dResult = render.eval2dResult,
                 hitRadiusPx = hitRadiusPx,
                 allowedCurveIds = implicitIds
             ) ?: GraphHitTest.findNearestCurvePoint2d(
@@ -1266,35 +1372,36 @@ class GraphViewModel(
                 tapY = screenY,
                 canvasWidthPx = canvasWidthPx,
                 canvasHeightPx = canvasHeightPx,
-                viewport = state.viewport,
+                viewport = render.viewport,
                 curves = state.curves,
-                eval2dResult = state.eval2dResult,
+                eval2dResult = render.eval2dResult,
                 hitRadiusPx = Float.POSITIVE_INFINITY,
                 allowedCurveIds = implicitIds
             )
         } else {
             null
         }
-        val worldX = GraphHitTest.screenXToWorld(screenX, canvasWidthPx, state.viewport)
-        val worldY = GraphHitTest.screenYToWorld(screenY, canvasHeightPx, state.viewport)
-        traceInternal(state = state, worldX = worldX, worldY = worldY, hit2d = hit2d)
+        val worldX = GraphHitTest.screenXToWorld(screenX, canvasWidthPx, render.viewport)
+        val worldY = GraphHitTest.screenYToWorld(screenY, canvasHeightPx, render.viewport)
+        traceInternal(state = state, render = render, worldX = worldX, worldY = worldY, hit2d = hit2d)
     }
 
     fun traceAtWorldX(worldX: Double) {
         val state = _uiState.value
-        if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) return
-        val fallbackY = state.traceResult?.y?.takeIf { it.isFinite() } ?: state.viewport.centerY
+        val render = _renderState.value
+        if (state.mode !in VIEWMODEL_TWO_D_MODES) return
+        val fallbackY = render.traceResult?.y?.takeIf { it.isFinite() } ?: render.viewport.centerY
         val implicitIds = visibleImplicitCurveIds(state)
         val hit2d = if (implicitIds.isNotEmpty() &&
             (state.mode == GraphMode.IMPLICIT ||
                 state.selectedCurveId in implicitIds ||
                 state.curves.firstOrNull { it.visible }?.id in implicitIds)
         ) {
-            findNearestImplicitPointForWorldX(state, implicitIds, worldX, fallbackY)
+            findNearestImplicitPointForWorldX(state, render, implicitIds, worldX, fallbackY)
         } else {
             null
         }
-        traceInternal(state = state, worldX = worldX, worldY = fallbackY, hit2d = hit2d)
+        traceInternal(state = state, render = render, worldX = worldX, worldY = fallbackY, hit2d = hit2d)
     }
 
     private fun visibleImplicitCurveIds(state: GraphUiState): Set<String> =
@@ -1305,11 +1412,12 @@ class GraphViewModel(
 
     private fun findNearestImplicitPointForWorldX(
         state: GraphUiState,
+        render: GraphRenderState,
         implicitIds: Set<String>,
         worldX: Double,
         referenceY: Double
     ): InspectedGraphPoint? {
-        val eval = state.eval2dResult ?: return null
+        val eval = render.eval2dResult ?: return null
         if (!eval.ok) return null
         val visibleById = state.curves
             .filter { it.visible && it.id in implicitIds }
@@ -1351,6 +1459,7 @@ class GraphViewModel(
 
     private fun traceInternal(
         state: GraphUiState,
+        render: GraphRenderState,
         worldX: Double,
         worldY: Double?,
         hit2d: InspectedGraphPoint?
@@ -1368,7 +1477,7 @@ class GraphViewModel(
         } else if (hit2d != null && hit2d.kind != "curve") {
             listOf(CriticalPoint(kind = hit2d.kind, x = hit2d.x, y = hit2d.y))
         } else {
-            val evalData = state.eval2dResult
+            val evalData = render.eval2dResult
             val visibleIds = state.curves.asSequence().filter { it.visible }.map { it.id }.toSet()
             buildList {
                 evalData?.curves?.firstOrNull { it.id == targetCurve.id }?.criticalPoints?.let { addAll(it) }
@@ -1383,17 +1492,18 @@ class GraphViewModel(
         }
         val queryX = when (state.mode) {
             GraphMode.POLAR -> {
-                val frac = ((worldX - state.viewport.xMin) / state.viewport.width).coerceIn(0.0, 1.0)
+                val frac = ((worldX - render.viewport.xMin) / render.viewport.width).coerceIn(0.0, 1.0)
                 targetCurve.tMin + frac * (targetCurve.tMax - targetCurve.tMin)
             }
             GraphMode.PARAM -> {
-                val frac = ((worldX - state.viewport.xMin) / state.viewport.width).coerceIn(0.0, 1.0)
+                val frac = ((worldX - render.viewport.xMin) / render.viewport.width).coerceIn(0.0, 1.0)
                 targetCurve.tMin + frac * (targetCurve.tMax - targetCurve.tMin)
             }
             else -> hit2d?.x ?: worldX
         }
         val queryY = if (isImplicit) (hit2d?.y ?: worldY) else null
-        val snapRadius = if (isImplicit) 0.0 else state.viewport.width * 0.035
+        val snapRadius = if (isImplicit) 0.0 else render.viewport.width * 0.035
+        val paramsSnapshot = _paramState.value.params
 
         traceJob?.cancel()
         traceJob = viewModelScope.launch {
@@ -1403,18 +1513,18 @@ class GraphViewModel(
                         expr = spec.expr,
                         mode = spec.mode,
                         exprY = spec.exprY,
-                        params = state.params,
+                        params = paramsSnapshot,
                         x = queryX,
                         y = queryY,
-                        xMin = state.viewport.xMin,
-                        xMax = state.viewport.xMax,
+                        xMin = render.viewport.xMin,
+                        xMax = render.viewport.xMax,
                         snapPoints = snapPoints,
                         snapRadius = snapRadius
                     )
                 )
             }
             if (res.ok) {
-                _uiState.update {
+                _renderState.update {
                     it.copy(traceResult = res, traceCurveId = targetCurve.id)
                 }
             }

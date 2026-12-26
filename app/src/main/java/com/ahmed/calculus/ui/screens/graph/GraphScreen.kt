@@ -74,6 +74,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.material3.OutlinedTextField
@@ -116,9 +117,39 @@ import com.ahmed.calculus.ui.components.MathKeypadDock
 import com.ahmed.calculus.ui.components.MixedLatexText
 import com.ahmed.calculus.ui.components.QuickKeypadToken
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+
+private val GRAPH_MODES = listOf(
+    GraphMode.TWO_D,
+    GraphMode.IMPLICIT,
+    GraphMode.POLAR,
+    GraphMode.PARAM,
+    GraphMode.THREE_D,
+    GraphMode.BODE
+)
+
+private val CONTROL_SUB_MODES = listOf(
+    ControlSubMode.BODE,
+    ControlSubMode.NYQUIST,
+    ControlSubMode.PHASE
+)
+
+private val TABLE_SUPPORTED_MODES = setOf(
+    GraphMode.TWO_D,
+    GraphMode.POLAR,
+    GraphMode.PARAM
+)
+
+private val TWO_D_GRAPH_MODES = setOf(
+    GraphMode.TWO_D,
+    GraphMode.IMPLICIT,
+    GraphMode.POLAR,
+    GraphMode.PARAM
+)
 
 private val GRAPH_QUICK_TOKENS = listOf(
     QuickKeypadToken("a", MathKeyToken.Variable("a"), latex = "a"),
@@ -141,6 +172,9 @@ fun GraphScreen(
 ) {
     val vm = viewModel
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val renderState = vm.renderState.collectAsStateWithLifecycle()
+    val paramState = vm.paramState.collectAsStateWithLifecycle()
+    val settledViewport = vm.settledViewport.collectAsStateWithLifecycle()
     val strings = AppStrings.forLanguage(settings.language.code)
     val isPt = settings.language.code.startsWith("pt")
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -168,9 +202,14 @@ fun GraphScreen(
         }
     }
 
-    LaunchedEffect(state.curves, state.params) {
+    LaunchedEffect(state.showTableSheet, state.curves) {
         if (state.showTableSheet) {
-            vm.evaluateTable()
+            vm.paramState
+                .map { it.params }
+                .distinctUntilChanged()
+                .collect {
+                    vm.evaluateTable()
+                }
         }
     }
 
@@ -207,15 +246,15 @@ fun GraphScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val modes = listOf(
-                            GraphMode.TWO_D to strings.graphMode2d,
-                            GraphMode.IMPLICIT to strings.graphModeImplicit,
-                            GraphMode.POLAR to strings.graphModePolar,
-                            GraphMode.PARAM to strings.graphModeParam,
-                            GraphMode.THREE_D to strings.graphMode3d,
-                            GraphMode.BODE to strings.graphModeBode
-                        )
-                        modes.forEach { (mode, label) ->
+                        GRAPH_MODES.forEach { mode ->
+                            val label = when (mode) {
+                                GraphMode.TWO_D -> strings.graphMode2d
+                                GraphMode.IMPLICIT -> strings.graphModeImplicit
+                                GraphMode.POLAR -> strings.graphModePolar
+                                GraphMode.PARAM -> strings.graphModeParam
+                                GraphMode.THREE_D -> strings.graphMode3d
+                                GraphMode.BODE -> strings.graphModeBode
+                            }
                             FilterChip(
                                 selected = state.mode == mode,
                                 onClick = { vm.setMode(mode) },
@@ -231,7 +270,7 @@ fun GraphScreen(
                     }
                 },
                 actions = {
-                    if (state.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) {
+                    if (state.mode in TABLE_SUPPORTED_MODES) {
                         IconButton(
                             onClick = vm::openTableSheet,
                             modifier = Modifier.size(48.dp)
@@ -320,6 +359,8 @@ fun GraphScreen(
             ) {
                 GraphCanvas(
                     state = state,
+                    renderState = renderState,
+                    settledViewport = settledViewport,
                     isPortuguese = isPt,
                     modifier = Modifier
                         .fillMaxSize()
@@ -352,7 +393,7 @@ fun GraphScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalAlignment = Alignment.End
                 ) {
-                    if (state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) {
+                    if (state.mode in TWO_D_GRAPH_MODES) {
                         SmallFloatingActionButton(
                             onClick = vm::toggleTraceMode,
                             modifier = Modifier.size(48.dp),
@@ -462,7 +503,7 @@ fun GraphScreen(
                             }
                         }
 
-                        if (state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) {
+                        if (state.mode in TWO_D_GRAPH_MODES) {
                             TextButton(onClick = vm::addNewCurve) {
                                 Icon(
                                     Icons.Rounded.Add,
@@ -476,18 +517,15 @@ fun GraphScreen(
                     }
 
                     // Pinned compact parameter slider bar (stays visible when expression panel collapses)
-                    if (state.params.isNotEmpty()) {
-                        PinnedParamSliderBar(
-                            params = state.params,
-                            paramConfigs = state.paramConfigs,
-                            playingParam = state.playingParam,
-                            strings = strings,
-                            showBottomDivider = state.panelExpanded,
-                            onTogglePlay = vm::togglePlayParam,
-                            onUpdateParam = { name, value -> vm.updateParam(name, value) },
-                            onOpenBounds = { name -> editingBoundsParam = name }
-                        )
-                    }
+                    PinnedParamSliderBar(
+                        paramState = paramState,
+                        playingParam = state.playingParam,
+                        strings = strings,
+                        showBottomDivider = state.panelExpanded,
+                        onTogglePlay = vm::togglePlayParam,
+                        onUpdateParam = { name, value -> vm.updateParam(name, value) },
+                        onOpenBounds = { name -> editingBoundsParam = name }
+                    )
 
                     AnimatedVisibility(visible = state.panelExpanded) {
                         Column(
@@ -524,11 +562,9 @@ fun GraphScreen(
                                 ) {
                                     itemsIndexed(state.curves, key = { _, c -> c.id }) { index, curve ->
                                         val curveError = if (state.mode == GraphMode.THREE_D) {
-                                            state.eval3dResult?.takeIf { !it.ok }?.error
+                                            state.eval3dError
                                         } else {
-                                            state.eval2dResult?.curves
-                                                ?.firstOrNull { it.id == curve.id }
-                                                ?.error
+                                            state.curveErrors[curve.id]
                                         }
                                         CurveCard(
                                             index = index,
@@ -600,36 +636,52 @@ fun GraphScreen(
     }
 
     editingBoundsParam?.let { paramName ->
-        val config = state.paramConfigs[paramName]
-        if (config == null) {
-            editingBoundsParam = null
-        } else {
-            ParamBoundsDialog(
-                paramName = paramName,
-                config = config,
-                strings = strings,
-                onDismiss = { editingBoundsParam = null },
-                onApply = { validated ->
-                    if (vm.updateParamConfig(
-                            name = paramName,
-                            min = validated.min,
-                            max = validated.max,
-                            step = validated.step,
-                            value = validated.value
-                        )
-                    ) {
-                        editingBoundsParam = null
-                    }
+        ParamBoundsDialogHost(
+            paramName = paramName,
+            paramState = paramState,
+            strings = strings,
+            onDismiss = { editingBoundsParam = null },
+            onApply = { validated ->
+                if (vm.updateParamConfig(
+                        name = paramName,
+                        min = validated.min,
+                        max = validated.max,
+                        step = validated.step,
+                        value = validated.value
+                    )
+                ) {
+                    editingBoundsParam = null
                 }
-            )
-        }
+            }
+        )
     }
 }
 
 @Composable
+private fun ParamBoundsDialogHost(
+    paramName: String,
+    paramState: State<GraphParamState>,
+    strings: com.ahmed.calculus.core.i18n.UiStrings,
+    onDismiss: () -> Unit,
+    onApply: (ParamConfig) -> Unit
+) {
+    val config = paramState.value.paramConfigs[paramName]
+    if (config == null) {
+        LaunchedEffect(paramName) { onDismiss() }
+        return
+    }
+    ParamBoundsDialog(
+        paramName = paramName,
+        config = config,
+        strings = strings,
+        onDismiss = onDismiss,
+        onApply = onApply
+    )
+}
+
+@Composable
 private fun PinnedParamSliderBar(
-    params: Map<String, Double>,
-    paramConfigs: Map<String, ParamConfig>,
+    paramState: State<GraphParamState>,
     playingParam: String?,
     strings: com.ahmed.calculus.core.i18n.UiStrings,
     showBottomDivider: Boolean,
@@ -637,6 +689,10 @@ private fun PinnedParamSliderBar(
     onUpdateParam: (String, Double) -> Unit,
     onOpenBounds: (String) -> Unit
 ) {
+    val currentParamState = paramState.value
+    val params = currentParamState.params
+    if (params.isEmpty()) return
+    val paramConfigs = currentParamState.paramConfigs
     val tabularLabelStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
 
     Column(
@@ -1543,11 +1599,12 @@ private fun BodeExpressionSection(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf(
-                ControlSubMode.BODE to strings.controlBode,
-                ControlSubMode.NYQUIST to strings.controlNyquist,
-                ControlSubMode.PHASE to strings.controlPhase
-            ).forEach { (sub, label) ->
+            CONTROL_SUB_MODES.forEach { sub ->
+                val label = when (sub) {
+                    ControlSubMode.BODE -> strings.controlBode
+                    ControlSubMode.NYQUIST -> strings.controlNyquist
+                    ControlSubMode.PHASE -> strings.controlPhase
+                }
                 FilterChip(
                     selected = state.controlSubMode == sub,
                     onClick = { onSelectSubMode(sub) },
@@ -1588,7 +1645,7 @@ private fun BodeExpressionSection(
             )
         }
 
-        state.controlResult?.error?.let { err ->
+        state.controlError?.let { err ->
             Text(
                 text = err,
                 style = MaterialTheme.typography.labelSmall,
