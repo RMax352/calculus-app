@@ -116,7 +116,7 @@ fun StepsBottomSheet(
     var copied by remember { mutableStateOf(false) }
     var exportingPdf by remember { mutableStateOf(false) }
     var pdfExportError by remember(result) { mutableStateOf(false) }
-    val expandedMicroSteps = remember { mutableStateMapOf<Int, Boolean>() }
+    val expandedMicroSteps = remember(result) { mutableStateMapOf<Int, Boolean>() }
 
     LaunchedEffect(copied) {
         if (copied) {
@@ -218,238 +218,10 @@ fun StepsBottomSheet(
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 2. Result & Verification Card
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                border = BorderStroke(1.dp, LocalCalculusColors.current.subtleBorder)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    if (result.rootsTex.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                        ) {
-                            LatexView(
-                                tex = result.rootsTex,
-                                textSizeSp = 20f,
-                                color = MaterialTheme.colorScheme.primary,
-                                displayMode = true
-                            )
-                        }
-                    } else if (result.latex.isNotBlank()) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .horizontalScroll(rememberScrollState())
-                        ) {
-                            LatexView(
-                                tex = result.latex,
-                                textSizeSp = 22f,
-                                color = MaterialTheme.colorScheme.primary,
-                                displayMode = true
-                            )
-                        }
-                    } else if (result.result.isNotBlank()) {
-                        Text(
-                            text = result.result,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-
-                    val formattedDecimal = NumberFormatter.formatDecimalString(result.decimal, settings)
-                    if (formattedDecimal.isNotBlank()) {
-                        Text(
-                            text = "≈ $formattedDecimal",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    val verif = resolveVerificationText(result, isPt)
-
-                    if (verif.isNotBlank() || result.verificationLatex.isNotBlank()) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth(),
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
-                            border = BorderStroke(1.dp, LocalCalculusColors.current.subtleBorder)
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = null,
-                                        tint = tokens.verificationAccent,
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    MixedLatexText(
-                                        text = verif.ifBlank {
-                                            if (isPt) "Verificação simbólica" else "Symbolic verification"
-                                        },
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                        textSizeSp = 13f,
-                                        mathSizeSp = 14f,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
-
-                                if (result.verificationLatex.isNotBlank()) {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .horizontalScroll(rememberScrollState())
-                                    ) {
-                                        LatexView(
-                                            tex = result.verificationLatex,
-                                            textSizeSp = 14.5f,
-                                            color = MaterialTheme.colorScheme.onSecondaryContainer
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // 3. Action Row: Copiar LaTeX | Plotar | PDF
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                val texToCopy = result.latex.ifBlank { result.result }
-                if (texToCopy.isNotBlank()) {
-                    OutlinedButton(
-                        onClick = {
-                            scope.launch {
-                                clipboard.setClipEntry(
-                                    ClipEntry(ClipData.newPlainText("LaTeX", texToCopy))
-                                )
-                                copied = true
-                            }
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (copied) strings.copiedLatex else strings.copyLatex,
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                if (graphHandoff != null) {
-                    FilledTonalButton(
-                        onClick = {
-                            onDismiss()
-                            onPlotInGraph(graphHandoff)
-                        },
-                        modifier = Modifier.weight(1f),
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ShowChart,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isPt) "Plotar" else "Plot",
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                FilledTonalButton(
-                    onClick = {
-                        if (!exportingPdf) {
-                            scope.launch {
-                                exportingPdf = true
-                                pdfExportError = false
-                                try {
-                                    val exported = SolutionExporter.shareSolutionPdf(
-                                        context = context,
-                                        result = result,
-                                        isPt = isPt,
-                                        settings = settings
-                                    )
-                                    if (!exported) {
-                                        pdfExportError = true
-                                    }
-                                } finally {
-                                    exportingPdf = false
-                                }
-                            }
-                        }
-                    },
-                    enabled = !exportingPdf,
-                    modifier = Modifier.weight(0.85f),
-                    shape = RoundedCornerShape(14.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
-                ) {
-                    if (exportingPdf) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(15.dp),
-                            strokeWidth = 2.dp
-                        )
-                    } else {
-                        Icon(
-                            imageVector = Icons.Rounded.PictureAsPdf,
-                            contentDescription = if (isPt) "Exportar PDF" else "Export PDF",
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "PDF",
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1
-                    )
-                }
-            }
-
-            if (pdfExportError) {
-                Spacer(modifier = Modifier.height(8.dp))
-                PdfExportErrorBanner(
-                    message = strings.pdfExportError,
-                    closeDescription = strings.close,
-                    onDismiss = { pdfExportError = false }
-                )
-            }
-
             Spacer(modifier = Modifier.height(12.dp))
             HorizontalDivider(color = LocalCalculusColors.current.subtleBorder)
 
-            // 4. Steps List (Didático vs Resumido)
+            // 2. Scrollable Content: Result & Verification, Actions, Steps List (Didático vs Resumido), Sections
             LazyColumn(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -457,6 +229,234 @@ fun StepsBottomSheet(
                 contentPadding = PaddingValues(vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(if (displayMode == StepsDisplayMode.DIDACTIC) 12.dp else 8.dp)
             ) {
+                item(key = "result_summary") {
+                    // Result & Verification Card
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        border = BorderStroke(1.dp, LocalCalculusColors.current.subtleBorder)
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            if (result.rootsTex.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                ) {
+                                    LatexView(
+                                        tex = result.rootsTex,
+                                        textSizeSp = 20f,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        displayMode = true
+                                    )
+                                }
+                            } else if (result.latex.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState())
+                                ) {
+                                    LatexView(
+                                        tex = result.latex,
+                                        textSizeSp = 22f,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        displayMode = true
+                                    )
+                                }
+                            } else if (result.result.isNotBlank()) {
+                                Text(
+                                    text = result.result,
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+
+                            val formattedDecimal = NumberFormatter.formatDecimalString(result.decimal, settings)
+                            if (formattedDecimal.isNotBlank()) {
+                                Text(
+                                    text = "≈ $formattedDecimal",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+
+                            val verif = resolveVerificationText(result, isPt)
+
+                            if (verif.isNotBlank() || result.verificationLatex.isNotBlank()) {
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.6f),
+                                    border = BorderStroke(1.dp, LocalCalculusColors.current.subtleBorder)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.CheckCircle,
+                                                contentDescription = null,
+                                                tint = tokens.verificationAccent,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            MixedLatexText(
+                                                text = verif.ifBlank {
+                                                    if (isPt) "Verificação simbólica" else "Symbolic verification"
+                                                },
+                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                textSizeSp = 13f,
+                                                mathSizeSp = 14f,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                        }
+
+                                        if (result.verificationLatex.isNotBlank()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .horizontalScroll(rememberScrollState())
+                                            ) {
+                                                LatexView(
+                                                    tex = result.verificationLatex,
+                                                    textSizeSp = 14.5f,
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                item(key = "action_row") {
+                    // Action Row: Copiar LaTeX | Plotar | PDF
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val texToCopy = result.latex.ifBlank { result.result }
+                        if (texToCopy.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = {
+                                    scope.launch {
+                                        clipboard.setClipEntry(
+                                            ClipEntry(ClipData.newPlainText("LaTeX", texToCopy))
+                                        )
+                                        copied = true
+                                    }
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (copied) Icons.Rounded.Check else Icons.Rounded.ContentCopy,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (copied) strings.copiedLatex else strings.copyLatex,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        if (graphHandoff != null) {
+                            FilledTonalButton(
+                                onClick = {
+                                    onDismiss()
+                                    onPlotInGraph(graphHandoff)
+                                },
+                                modifier = Modifier.weight(1f),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ShowChart,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = if (isPt) "Plotar" else "Plot",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        FilledTonalButton(
+                            onClick = {
+                                if (!exportingPdf) {
+                                    scope.launch {
+                                        exportingPdf = true
+                                        pdfExportError = false
+                                        try {
+                                            val exported = SolutionExporter.shareSolutionPdf(
+                                            context = context,
+                                            result = result,
+                                            isPt = isPt,
+                                            settings = settings
+                                        )
+                                            if (!exported) {
+                                                pdfExportError = true
+                                            }
+                                        } finally {
+                                            exportingPdf = false
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !exportingPdf,
+                            modifier = Modifier.weight(0.85f),
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            if (exportingPdf) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(15.dp),
+                                    strokeWidth = 2.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.PictureAsPdf,
+                                    contentDescription = if (isPt) "Exportar PDF" else "Export PDF",
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "PDF",
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+
+                if (pdfExportError) {
+                    item(key = "pdf_export_error") {
+                        PdfExportErrorBanner(
+                            message = strings.pdfExportError,
+                            closeDescription = strings.close,
+                            onDismiss = { pdfExportError = false }
+                        )
+                    }
+                }
                 itemsIndexed(result.steps) { index, step ->
                     if (displayMode == StepsDisplayMode.DIDACTIC) {
                         DidacticStepCard(

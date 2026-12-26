@@ -53,7 +53,15 @@ class SympyModelsTest {
             null
           ],
           "sections": [
-            {"title": null, "value": null, "latex": null}
+            {
+              "title": null,
+              "value": null,
+              "latex": null,
+              "titlePt": null,
+              "titleEn": null,
+              "valuePt": null,
+              "valueEn": null
+            }
           ],
           "textbook": {
             "given": null,
@@ -115,6 +123,10 @@ class SympyModelsTest {
         assertEquals("", res.sections.first().title)
         assertEquals("", res.sections.first().value)
         assertEquals("", res.sections.first().latex)
+        assertEquals("", res.sections.first().titlePt)
+        assertEquals("", res.sections.first().titleEn)
+        assertEquals("", res.sections.first().valuePt)
+        assertEquals("", res.sections.first().valueEn)
 
         assertNotNull(res.textbook)
         val tb = res.textbook!!

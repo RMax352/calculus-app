@@ -4,8 +4,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.colorspace.ColorSpace
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.ahmed.calculus.core.export.InlineLatexSegment
 import com.ahmed.calculus.core.export.splitInlineLatex
+import com.ahmed.calculus.ui.theme.buildCalculusTypography
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -307,5 +311,50 @@ class LatexViewTest {
             ),
             mixedBlocks[2]
         )
+    }
+
+    @Test
+    fun resolveMixedLatexTextStyle_preservesBodyLargeWithoutDoubleScalingAndKeeps14spDefault() {
+        val defaultStyle = TextStyle(fontSize = 14.sp)
+        val scaledTypography = buildCalculusTypography(fontScale = 1.30f)
+
+        // DidacticStepCard passes textStyle = MaterialTheme.typography.bodyLarge without textSizeSp
+        val didacticStyle = resolveMixedLatexTextStyle(
+            textSizeSp = null,
+            textStyle = scaledTypography.bodyLarge,
+            defaultStyle = defaultStyle,
+            mathFontScale = 1.30f
+        )
+        assertEquals((16f * 1.30f).sp, didacticStyle.fontSize)
+        assertEquals((22f * 1.30f).sp, didacticStyle.lineHeight)
+
+        // Callers omitting both textStyle and textSizeSp keep the 14f * mathFontScale default
+        val implicitDefault = resolveMixedLatexTextStyle(
+            textSizeSp = null,
+            textStyle = null,
+            defaultStyle = defaultStyle,
+            mathFontScale = 1.15f
+        )
+        assertEquals((14f * 1.15f).sp, implicitDefault.fontSize)
+
+        // Callers passing explicit textSizeSp continue to apply textSizeSp * mathFontScale
+        val explicitSize = resolveMixedLatexTextStyle(
+            textSizeSp = 13f,
+            textStyle = scaledTypography.labelLarge,
+            defaultStyle = defaultStyle,
+            mathFontScale = 1.15f
+        )
+        assertEquals((13f * 1.15f).sp, explicitSize.fontSize)
+        assertEquals(FontWeight.SemiBold, explicitSize.fontWeight)
+
+        // Callers passing a TextStyle with Unspecified fontSize fall back to 14f * mathFontScale
+        val unspecifiedStyle = resolveMixedLatexTextStyle(
+            textSizeSp = null,
+            textStyle = TextStyle(fontWeight = FontWeight.Medium),
+            defaultStyle = defaultStyle,
+            mathFontScale = 1.20f
+        )
+        assertEquals((14f * 1.20f).sp, unspecifiedStyle.fontSize)
+        assertEquals(FontWeight.Medium, unspecifiedStyle.fontWeight)
     }
 }

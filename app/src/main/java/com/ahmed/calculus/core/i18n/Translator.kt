@@ -295,10 +295,30 @@ class Translator(jsonString: String) {
         }
 
         val translatedSections = res.sections.map { sec ->
+            val cleanTitlePt = sanitizeZeroArabic(sec.titlePt)
+            val cleanTitleEn = sanitizeZeroArabic(sec.titleEn)
+            val finalTitle = if (pt) {
+                cleanTitlePt.ifBlank { translateText(sec.title, lang) }.ifBlank { cleanTitleEn }
+            } else {
+                cleanTitleEn.ifBlank { translateText(sec.title, lang) }.ifBlank { cleanTitlePt }
+            }
+
+            val cleanValuePt = sanitizeZeroArabic(sec.valuePt)
+            val cleanValueEn = sanitizeZeroArabic(sec.valueEn)
+            val finalValue = if (pt) {
+                cleanValuePt.ifBlank { translateText(sec.value, lang) }.ifBlank { cleanValueEn }
+            } else {
+                cleanValueEn.ifBlank { translateText(sec.value, lang) }.ifBlank { cleanValuePt }
+            }
+
             SympySection(
-                title = translateText(sec.title, lang),
-                value = translateText(sec.value, lang),
-                latex = sanitizeLatex(sec.latex)
+                title = finalTitle,
+                value = finalValue,
+                latex = sanitizeLatex(sec.latex),
+                titlePt = cleanTitlePt,
+                titleEn = cleanTitleEn,
+                valuePt = cleanValuePt,
+                valueEn = cleanValueEn
             )
         }
 
