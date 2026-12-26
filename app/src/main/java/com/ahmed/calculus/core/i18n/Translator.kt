@@ -19,17 +19,22 @@ class Translator(jsonString: String) {
 
     private data class Entry(val ptBr: String, val en: String)
 
-    private val dictionary: Map<String, Entry>
+    private class TrieNode {
+        var entry: Entry? = null
+        var children: HashMap<String, TrieNode>? = null
+    }
+
+    private val rootTrie: TrieNode
     private val rulesPt: Map<String, String>
     private val rulesPtLower: Map<String, String>
     private val whyPt: Map<String, String>
     private val whyPtLower: Map<String, String>
-    private val maxNGramWords: Int
 
     init {
         val root = JSONObject(jsonString)
-        val merged = HashMap<String, Entry>(1500)
-        var maxWords = 1
+        val trieRoot = TrieNode().apply {
+            children = HashMap(1024)
+        }
 
         fun ingestMap(obj: JSONObject?) {
             if (obj == null) return
@@ -39,11 +44,25 @@ class Translator(jsonString: String) {
                 val arr = obj.optJSONArray(rawKey) ?: continue
                 val pt = arr.optString(0, "")
                 val en = arr.optString(1, "")
-                val normKey = normArabic(rawKey).trim()
-                if (normKey.isNotEmpty()) {
-                    merged[normKey] = Entry(pt, en)
-                    val wc = normKey.split(WHITESPACE_REGEX).size
-                    if (wc > maxWords) maxWords = wc
+                val normKey = normalizeKey(rawKey)
+                if (normKey.isEmpty()) continue
+
+                var node = trieRoot
+                var pos = 0
+                val len = normKey.length
+                var insertedToken = false
+                while (pos < len) {
+                    while (pos < len && normKey[pos].isWhitespace()) pos++
+                    if (pos >= len) break
+                    val start = pos
+                    while (pos < len && !normKey[pos].isWhitespace()) pos++
+                    val token = if (start == 0 && pos == len) normKey else normKey.substring(start, pos)
+                    val children = node.children ?: HashMap<String, TrieNode>(2).also { node.children = it }
+                    node = children.getOrPut(token) { TrieNode() }
+                    insertedToken = true
+                }
+                if (insertedToken) {
+                    node.entry = Entry(pt, en)
                 }
             }
         }
@@ -84,12 +103,11 @@ class Translator(jsonString: String) {
             }
         }
 
-        dictionary = merged
+        rootTrie = trieRoot
         rulesPt = rulesMap
         rulesPtLower = rulesLowerMap
         whyPt = whyMap
         whyPtLower = whyLowerMap
-        maxNGramWords = maxWords
     }
 
     fun isPortuguese(lang: String): Boolean {
@@ -98,71 +116,81 @@ class Translator(jsonString: String) {
     }
 
     fun translateText(text: String, lang: String = "pt-BR"): String {
-        if (text.isEmpty()) return ""
-        val pt = isPortuguese(lang)
+        if (text.isEmpty() || !containsArabicOrBidi(text)) return text
         val normalizedPunct = normalizeDigitsAndPunct(text)
-        if (!ARABIC_CHAR_REGEX.containsMatchIn(normalizedPunct)) {
+        if (!containsArabicChar(normalizedPunct)) {
             return normalizedPunct
         }
 
+        val pt = isPortuguese(lang)
         val replaced = ARABIC_RUN_REGEX.replace(normalizedPunct) { match ->
             translateArabicRun(match.value, pt)
         }
-        return sanitizeZeroArabic(replaced)
+        return sanitizeAlreadyNormalized(replaced)
     }
 
     private fun translateArabicRun(run: String, pt: Boolean): String {
-        val words = run.trim().split(WHITESPACE_REGEX).filter { it.isNotEmpty() }
-        if (words.isEmpty()) return ""
-        val normWords = words.map { normArabic(it) }
-        val out = mutableListOf<String>()
+        val normWords = ArrayList<String>()
+        var pos = 0
+        val runLen = run.length
+        while (pos < runLen) {
+            while (pos < runLen && run[pos].isWhitespace()) pos++
+            if (pos >= runLen) break
+            val start = pos
+            while (pos < runLen && !run[pos].isWhitespace()) pos++
+            val rawWord = if (start == 0 && pos == runLen) run else run.substring(start, pos)
+            normWords.add(normArabic(rawWord))
+        }
+        if (normWords.isEmpty()) return ""
+
+        val out = StringBuilder()
         var i = 0
         while (i < normWords.size) {
-            var matched = false
-            val maxLen = minOf(maxNGramWords, normWords.size - i)
-            for (len in maxLen downTo 1) {
-                val candidate = normWords.subList(i, i + len).joinToString(" ")
-                val entry = dictionary[candidate]
-                if (entry != null) {
-                    val chosen = pickLang(entry, pt)
-                    if (chosen.isNotEmpty()) {
-                        out.add(chosen)
-                    }
-                    i += len
-                    matched = true
-                    break
+            var node: TrieNode? = rootTrie
+            var bestEntry: Entry? = null
+            var bestLen = 0
+            var j = i
+            while (j < normWords.size) {
+                val next = node?.children?.get(normWords[j]) ?: break
+                node = next
+                j++
+                if (next.entry != null) {
+                    bestEntry = next.entry
+                    bestLen = j - i
                 }
             }
-            if (!matched) {
-                val single = normWords[i]
-                val prefixed = matchWithPrefixOrSuffix(single, pt)
+            if (bestEntry != null) {
+                val chosen = pickLang(bestEntry, pt)
+                if (chosen.isNotEmpty()) {
+                    if (out.isNotEmpty()) out.append(' ')
+                    out.append(chosen)
+                }
+                i += bestLen
+            } else {
+                val prefixed = matchWithPrefixOrSuffix(normWords[i], pt)
                 if (prefixed != null) {
-                    out.add(prefixed)
+                    if (out.isNotEmpty()) out.append(' ')
+                    out.append(prefixed)
                 }
                 i++
             }
         }
-        return out.joinToString(" ").trim()
+        return out.toString().trim()
     }
 
     private fun matchWithPrefixOrSuffix(word: String, pt: Boolean): String? {
         if (word.length < 2) return null
-        val prefixMap = if (pt) {
-            mapOf('و' to "e", 'ف' to "então", 'ب' to "com", 'ل' to "para")
-        } else {
-            mapOf('و' to "and", 'ف' to "so", 'ب' to "by", 'ل' to "to")
-        }
-        val first = word[0]
-        val rest = word.substring(1)
-        val prefixWord = prefixMap[first]
+        val rootChildren = rootTrie.children ?: return null
+        val prefixMap = if (pt) PREFIX_MAP_PT else PREFIX_MAP_EN
+        val prefixWord = prefixMap[word[0]]
         if (prefixWord != null) {
-            dictionary[rest]?.let { entry ->
+            rootChildren[word.substring(1)]?.entry?.let { entry ->
                 val chosen = pickLang(entry, pt)
                 if (chosen.isNotEmpty()) return "$prefixWord $chosen"
             }
         }
         if (word.startsWith("ال") && word.length > 3) {
-            dictionary[word.substring(2)]?.let { entry ->
+            rootChildren[word.substring(2)]?.entry?.let { entry ->
                 val chosen = pickLang(entry, pt)
                 if (chosen.isNotEmpty()) return chosen
             }
@@ -237,7 +265,7 @@ class Translator(jsonString: String) {
                 if (seg.k != "m") {
                     StepSegment(seg.k, translateText(seg.v, lang))
                 } else {
-                    StepSegment(seg.k, if (ARABIC_CHAR_REGEX.containsMatchIn(seg.v)) sanitizeZeroArabic(seg.v) else seg.v)
+                    StepSegment(seg.k, if (containsArabicChar(seg.v)) sanitizeZeroArabic(seg.v) else seg.v)
                 }
             }
             val cleanLaymanPt = sanitizeZeroArabic(step.laymanPt)
@@ -329,22 +357,110 @@ class Translator(jsonString: String) {
         private val ARABIC_RUN_REGEX = Regex(
             "[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF]+(?:\\s+[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF]+)*"
         )
-        private val DIACRITICS_REGEX = Regex("[\\u064B-\\u0652\\u0640]")
-        private val ALEF_REGEX = Regex("[\\u0623\\u0625\\u0622\\u0671]")
-        private val WHITESPACE_REGEX = Regex("\\s+")
         private val MULTI_SPACE_REGEX = Regex("[ \\t]{2,}")
 
+        private val PREFIX_MAP_PT: Map<Char, String> = mapOf(
+            'و' to "e",
+            'ف' to "então",
+            'ب' to "com",
+            'ل' to "para"
+        )
+        private val PREFIX_MAP_EN: Map<Char, String> = mapOf(
+            'و' to "and",
+            'ف' to "so",
+            'ب' to "by",
+            'ل' to "to"
+        )
+
+        private fun isArabicChar(ch: Char): Boolean {
+            return ch in '\u0600'..'\u06FF' ||
+                ch in '\u0750'..'\u077F' ||
+                ch in '\u08A0'..'\u08FF'
+        }
+
+        private fun containsArabicChar(text: String): Boolean {
+            for (i in 0 until text.length) {
+                if (isArabicChar(text[i])) return true
+            }
+            return false
+        }
+
+        private fun containsArabicOrBidi(text: String): Boolean {
+            for (i in 0 until text.length) {
+                val ch = text[i]
+                if (isArabicChar(ch) || ch == '\u200F' || ch == '\u200E') {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun isDigitsOrPunctNormChar(ch: Char): Boolean {
+            return ch in '\u0660'..'\u0669' ||
+                ch in '\u06F0'..'\u06F9' ||
+                ch == '٫' ||
+                ch == '،' ||
+                ch == '؟' ||
+                ch == '؛' ||
+                ch == '\u200F' ||
+                ch == '\u200E'
+        }
+
+        private fun needsArabicNorm(text: String): Boolean {
+            for (i in 0 until text.length) {
+                val ch = text[i]
+                if (ch in '\u064B'..'\u0652' ||
+                    ch == '\u0640' ||
+                    ch == '\u0623' ||
+                    ch == '\u0625' ||
+                    ch == '\u0622' ||
+                    ch == '\u0671' ||
+                    ch == '\u0649' ||
+                    ch == '\u0629'
+                ) {
+                    return true
+                }
+            }
+            return false
+        }
+
+        private fun normalizeKey(rawKey: String): String {
+            if (rawKey.isEmpty()) return ""
+            val hasEdgeWhitespace = rawKey[0].isWhitespace() || rawKey[rawKey.length - 1].isWhitespace()
+            val normalized = if (needsArabicNorm(rawKey)) normArabic(rawKey) else rawKey
+            if (!hasEdgeWhitespace && normalized === rawKey) return rawKey
+            return normalized.trim()
+        }
+
         fun normArabic(text: String): String {
-            var s = DIACRITICS_REGEX.replace(text, "")
-            s = ALEF_REGEX.replace(s, "\u0627")
-            s = s.replace('\u0649', '\u064A')
-            s = s.replace('\u0629', '\u0647')
-            return s
+            if (!needsArabicNorm(text)) return text
+            val sb = StringBuilder(text.length)
+            for (i in 0 until text.length) {
+                val ch = text[i]
+                when {
+                    ch in '\u064B'..'\u0652' || ch == '\u0640' -> Unit
+                    ch == '\u0623' || ch == '\u0625' || ch == '\u0622' || ch == '\u0671' -> sb.append('\u0627')
+                    ch == '\u0649' -> sb.append('\u064A')
+                    ch == '\u0629' -> sb.append('\u0647')
+                    else -> sb.append(ch)
+                }
+            }
+            return sb.toString()
         }
 
         fun normalizeDigitsAndPunct(text: String): String {
+            var firstIdx = -1
+            for (i in 0 until text.length) {
+                if (isDigitsOrPunctNormChar(text[i])) {
+                    firstIdx = i
+                    break
+                }
+            }
+            if (firstIdx < 0) return text
             val sb = StringBuilder(text.length)
-            for (ch in text) {
+            sb.append(text, 0, firstIdx)
+            for (i in firstIdx until text.length) {
+                val ch = text[i]
                 when (ch) {
                     in '\u0660'..'\u0669' -> sb.append(('0'.code + (ch.code - 0x0660)).toChar())
                     in '\u06F0'..'\u06F9' -> sb.append(('0'.code + (ch.code - 0x06F0)).toChar())
@@ -359,18 +475,22 @@ class Translator(jsonString: String) {
             return sb.toString()
         }
 
-        fun sanitizeZeroArabic(text: String): String {
+        private fun sanitizeAlreadyNormalized(text: String): String {
             if (text.isEmpty()) return ""
-            var s = normalizeDigitsAndPunct(text)
-            s = ARABIC_STRIP_REGEX.replace(s, "")
+            var s = if (containsArabicChar(text)) ARABIC_STRIP_REGEX.replace(text, "") else text
             s = MULTI_SPACE_REGEX.replace(s, " ")
             s = s.replace(" :", ":").replace(" ,", ",").replace(" .", ".")
             return s.trim()
         }
 
+        fun sanitizeZeroArabic(text: String): String {
+            if (text.isEmpty()) return ""
+            return sanitizeAlreadyNormalized(normalizeDigitsAndPunct(text))
+        }
+
         fun sanitizeLatex(tex: String): String {
             if (tex.isEmpty()) return ""
-            return if (ARABIC_CHAR_REGEX.containsMatchIn(tex)) {
+            return if (containsArabicChar(tex)) {
                 sanitizeZeroArabic(tex)
             } else {
                 tex

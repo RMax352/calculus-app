@@ -4,6 +4,7 @@ import com.ahmed.calculus.core.sympy.SympyResult
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -543,5 +544,145 @@ class TranslatorTest {
         val ptRes = translator.translateSympyResult(SympyResult.fromJson(legacyJson), "pt-BR")
         assertTrue("Expected verificationText fallback to translated check", ptRes.verificationText.contains("verificado"))
         assertTrue("Expected laymanText fallback to translated why", ptRes.steps[0].laymanText.contains("derivada"))
+    }
+
+    @Test
+    fun asciiAndLatexFastPaths_returnOriginalInstanceUntouched() {
+        val asciiText = "Differentiate  x^2 + 3*x  with respect to x"
+        val latex = "\\frac{d}{dx}  \\left(x^{2} + 1\\right) = 2x"
+        val alreadyNormArabic = "المشتقه الاولي"
+
+        assertSame(asciiText, translator.translateText(asciiText, "pt-BR"))
+        assertSame(asciiText, translator.translateText(asciiText, "en"))
+        assertSame(asciiText, Translator.normalizeDigitsAndPunct(asciiText))
+        assertSame(latex, Translator.sanitizeLatex(latex))
+        assertSame(alreadyNormArabic, Translator.normArabic(alreadyNormArabic))
+    }
+
+    @Test
+    fun wordTrie_prefersLongestMatchAndFallsBackWhenLongerBranchDiverges() {
+        val custom = Translator(
+            """
+            {
+              "phrases": {
+                "قاعده": ["regra", "rule"],
+                "قاعده الضرب": ["regra do produto", "product rule"],
+                "قاعده الضرب الثلاثيه": ["regra do produto triplo", "triple product rule"],
+                "البسيطه": ["simples", "simple"]
+              }
+            }
+            """.trimIndent()
+        )
+
+        assertEquals(
+            "regra do produto triplo",
+            custom.translateText("قاعدة الضرب الثلاثية", "pt-BR")
+        )
+        assertEquals(
+            "triple product rule",
+            custom.translateText("قاعدة الضرب الثلاثية", "en")
+        )
+        // Diverges after 2 words: should match 2-word phrase + 1-word phrase.
+        assertEquals(
+            "regra do produto simples",
+            custom.translateText("قاعدة الضرب البسيطة", "pt-BR")
+        )
+        assertEquals(
+            "product rule simple",
+            custom.translateText("قاعدة الضرب البسيطة", "en")
+        )
+    }
+
+    @Test
+    fun overrides_takePrecedenceOverPhrasesOnCollisions() {
+        val custom = Translator(
+            """
+            {
+              "phrases": {
+                "داله": ["função antiga", "old function"],
+                "قاعده السلسله": ["regra antiga", "old chain rule"]
+              },
+              "overrides": {
+                "داله": ["função nova", "new function"],
+                "قاعده السلسله": ["regra da cadeia", "chain rule"]
+              }
+            }
+            """.trimIndent()
+        )
+
+        assertEquals("função nova", custom.translateText("دالة", "pt-BR"))
+        assertEquals("new function", custom.translateText("دالة", "en"))
+        assertEquals("regra da cadeia", custom.translateText("قاعدة السلسلة", "pt-BR"))
+        assertEquals("chain rule", custom.translateText("قاعدة السلسلة", "en"))
+    }
+
+    @Test
+    fun unnormalizedCustomJsonKeys_normalizeAndMatchAtLookup() {
+        val custom = Translator(
+            """
+            {
+              "phrases": {
+                "  المُشْتَقَّةُ الأُولَى  ": ["primeira derivada", "first derivative"],
+                "بـاي": ["pi", "pi"],
+                " إِحْدَى  الدَّالَّةِ ": ["uma função", "one function"]
+              }
+            }
+            """.trimIndent()
+        )
+
+        assertEquals("primeira derivada", custom.translateText("المشتقة الأولى", "pt-BR"))
+        assertEquals("first derivative", custom.translateText("المشتقه الاولي", "en"))
+        assertEquals("pi", custom.translateText("باي", "pt-BR"))
+        assertEquals("uma função", custom.translateText("احدي الداله", "pt-BR"))
+    }
+
+    @Test
+    fun digitsPunctuationAndBidiWithoutArabicLetters_stillNormalized() {
+        val arabicIndic = "x = ١٢٫٥، y = ٣٤؛ z = ٠؟"
+        val extendedIndic = "v = ۵۶٫۷۸"
+        val bidiOnly = "\u200E2x  +  1\u200F"
+
+        val out1 = translator.translateText(arabicIndic, "pt-BR")
+        assertZeroArabic("arabicIndicOnly", out1)
+        assertEquals("x = 12.5, y = 34; z = 0?", out1)
+
+        val out2 = translator.translateText(extendedIndic, "en")
+        assertZeroArabic("extendedIndicOnly", out2)
+        assertEquals("v = 56.78", out2)
+
+        val out3 = translator.translateText(bidiOnly, "pt-BR")
+        assertZeroArabic("bidiOnly", out3)
+        assertEquals("2x  +  1", out3)
+    }
+
+    @Test
+    fun prefixAndDefiniteArticleFallback_translatedWithZeroArabicLeakage() {
+        val custom = Translator(
+            """
+            {
+              "phrases": {
+                "داله": ["função", "function"],
+                "نهايه": ["limite", "limit"],
+                "مشتقه": ["derivada", "derivative"]
+              }
+            }
+            """.trimIndent()
+        )
+
+        val ptConj = custom.translateText("ودالة فنهاية بمشتقة لدالة", "pt-BR")
+        assertZeroArabic("prefixPt", ptConj)
+        assertEquals("e função então limite com derivada para função", ptConj)
+
+        val enConj = custom.translateText("ودالة فنهاية بمشتقة لدالة", "en")
+        assertZeroArabic("prefixEn", enConj)
+        assertEquals("and function so limit by derivative to function", enConj)
+
+        val ptAl = custom.translateText("الدالة النهاية كلمةغيرمعروفة", "pt-BR")
+        assertZeroArabic("alFallbackPt", ptAl)
+        assertEquals("função limite", ptAl)
+
+        val enAl = custom.translateText("الدالة النهاية كلمةغيرمعروفة", "en")
+        assertZeroArabic("alFallbackEn", enAl)
+        assertEquals("function limit", enAl)
     }
 }
