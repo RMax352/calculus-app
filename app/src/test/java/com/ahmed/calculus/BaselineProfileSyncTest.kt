@@ -1,9 +1,6 @@
 package com.ahmed.calculus
 
-import com.ahmed.calculus.core.i18n.AppStrings
-import com.ahmed.calculus.ui.components.CalcDrawerTab
-import com.ahmed.calculus.ui.components.DrawerKeySpec
-import com.ahmed.calculus.ui.components.buildCalculusDrawerRows
+import com.ahmed.calculus.ui.UiTestTags
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,7 +9,7 @@ import java.io.File
 class BaselineProfileSyncTest {
 
     @Test
-    fun generatorKeycapSelectorsMatchActiveLocalizedSpokenDescriptions() {
+    fun generatorUsesStableTestTagSelectorsAndFailFastAssertions() {
         val generatorFile = resolveRepoFile(
             "baselineprofile/src/main/java/com/ahmed/calculus/baselineprofile/BaselineProfileGenerator.kt"
         )
@@ -26,77 +23,35 @@ class BaselineProfileSyncTest {
             "BaselineProfileGenerator must not silently ignore missing nodes with '?.click()'",
             source.contains("?.click()")
         )
-
-        val ptStrings = AppStrings.forLanguage("pt-BR")
-        val enStrings = AppStrings.forLanguage("en")
-
-        val activeDrawerKeys = CalcDrawerTab.entries.flatMap { tab ->
-            buildCalculusDrawerRows(
-                tab = tab,
-                invActive = false,
-                hypActive = false,
-                onToggleInv = {},
-                onToggleHyp = {}
-            ).flatten()
-        }
-
-        val latexDrawerLabels = activeDrawerKeys
-            .filterIsInstance<DrawerKeySpec.Action>()
-            .filter { it.latex != null }
-            .map { it.label }
-            .toSet()
-
-        val validSpokenDescriptions = activeDrawerKeys
-            .flatMap { spec ->
-                val label = when (spec) {
-                    is DrawerKeySpec.Action -> spec.label
-                    is DrawerKeySpec.Toggle -> spec.label
-                }
-                listOf(ptStrings.keyLabelSpoken(label), enStrings.keyLabelSpoken(label))
-            }
-            .toSet()
-
-        // Ensure LaTeX-rendered drawer keycaps are never queried via clickText(...)
-        val clickTextCalls = Regex("""clickText\(\s*device\s*,\s*"([^"]+)"\s*\)""")
-            .findAll(source)
-            .map { it.groupValues[1] }
-            .toList()
-        assertTrue("Expected clickText calls in BaselineProfileGenerator.kt", clickTextCalls.isNotEmpty())
-        for (label in clickTextCalls) {
-            assertFalse(
-                "LaTeX drawer key '$label' renders as an Image and must use clickRequiredDesc(...) instead of clickText(...)",
-                label in latexDrawerLabels
-            )
-        }
-
-        // Ensure every clickRequiredDesc(...) argument matches an active pt-BR or en spoken description
-        val descCallRegex = Regex("""clickRequiredDesc\(\s*device\s*,([^)]+)\)""")
-        val descCalls = descCallRegex.findAll(source).toList()
-        assertTrue(
-            "Expected clickRequiredDesc calls for LaTeX keycaps in BaselineProfileGenerator.kt",
-            descCalls.size >= 3
+        assertFalse(
+            "BaselineProfileGenerator must use stable UiTestTags resource-ids instead of By.text(...)",
+            source.contains("By.text(")
         )
 
-        val stringLiteralRegex = Regex(""""([^"]+)"""")
-        for (call in descCalls) {
-            val args = stringLiteralRegex.findAll(call.groupValues[1])
-                .map { it.groupValues[1] }
-                .toList()
-            assertTrue("Expected at least one description in ${call.value}", args.isNotEmpty())
-            for (desc in args) {
-                assertTrue(
-                    "Description '$desc' in ${call.value} does not match any active pt-BR or en AppStrings.keyLabelSpoken value",
-                    desc in validSpokenDescriptions
-                )
-            }
+        val requiredTags = listOf(
+            UiTestTags.NAV_DRAWER_BUTTON,
+            UiTestTags.SCREEN_CALCULATOR,
+            UiTestTags.SCREEN_GRAPH,
+            UiTestTags.SCREEN_TOOLS,
+            UiTestTags.SCREEN_LIBRARY,
+            UiTestTags.SCREEN_SETTINGS,
+            UiTestTags.drawerItem(Routes.CALCULATOR),
+            UiTestTags.drawerItem(Routes.GRAPH),
+            UiTestTags.drawerItem(Routes.TOOLS),
+            UiTestTags.drawerItem(Routes.LIBRARY),
+            UiTestTags.drawerItem(Routes.SETTINGS),
+            UiTestTags.KEYPAD_TAB_CALCULUS,
+            UiTestTags.KEYPAD_TAB_ALGEBRA,
+            UiTestTags.drawerKey("d/dx"),
+            UiTestTags.drawerKey("x"),
+            UiTestTags.drawerKey("x²")
+        )
+        for (tag in requiredTags) {
+            assertTrue(
+                "BaselineProfileGenerator.kt is missing stable UiTestTag '$tag'",
+                source.contains("\"$tag\"")
+            )
         }
-
-        // Explicitly verify the symbolic calculus journey keycaps (d/dx, x, x²)
-        assertTrue(source.contains(ptStrings.keyLabelSpoken("d/dx")))
-        assertTrue(source.contains(enStrings.keyLabelSpoken("d/dx")))
-        assertTrue(source.contains(ptStrings.keyLabelSpoken("x")))
-        assertTrue(source.contains(ptStrings.keyLabelSpoken("x²")))
-        assertTrue(source.contains(enStrings.keyLabelSpoken("x²")))
     }
 
     @Test

@@ -58,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -71,6 +72,7 @@ import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.history.HistoryItem
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.settings.AppSettings
+import com.ahmed.calculus.ui.UiTestTags
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.LiveLatexEditorViewport
 import com.ahmed.calculus.ui.components.MathKeypad
@@ -109,7 +111,9 @@ fun CalculatorScreen(
     }
 
     Surface(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag(UiTestTags.SCREEN_CALCULATOR),
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
@@ -133,7 +137,9 @@ fun CalculatorScreen(
             ) {
                 IconButton(
                     onClick = onOpenDrawer,
-                    modifier = Modifier.size(48.dp)
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag(UiTestTags.NAV_DRAWER_BUTTON)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Menu,
@@ -431,6 +437,7 @@ fun CalculatorScreen(
                                     val detailCount = if (hasSteps) sympyRes.steps.size else sympyRes.sections.size
                                     FilledTonalButton(
                                         onClick = { viewModel.setShowStepsSheet(true) },
+                                        modifier = Modifier.testTag(UiTestTags.CALC_STEPS_BUTTON),
                                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
                                         shape = RoundedCornerShape(14.dp),
                                         colors = ButtonDefaults.filledTonalButtonColors(

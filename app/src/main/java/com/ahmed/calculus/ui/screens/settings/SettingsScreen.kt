@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +71,7 @@ import com.ahmed.calculus.core.settings.SeedPalette
 import com.ahmed.calculus.core.settings.SettingsRepository
 import com.ahmed.calculus.core.settings.ThemeMode
 import com.ahmed.calculus.core.sympy.SympyBridge
+import com.ahmed.calculus.ui.UiTestTags
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
 import kotlinx.coroutines.Dispatchers
@@ -124,7 +126,9 @@ fun SettingsScreen(
     }
 
     Surface(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag(UiTestTags.SCREEN_SETTINGS),
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
@@ -154,7 +158,10 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.headlineSmall
                 )
             }
-            IconButton(onClick = onOpenDrawer) {
+            IconButton(
+                onClick = onOpenDrawer,
+                modifier = Modifier.testTag(UiTestTags.NAV_DRAWER_BUTTON)
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.Menu,
                     contentDescription = strings.openNavigationDrawer

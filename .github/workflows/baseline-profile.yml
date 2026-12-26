@@ -4,6 +4,14 @@ on:
   workflow_dispatch:
   release:
     types: [published]
+  pull_request:
+    paths:
+      - 'baselineprofile/**'
+      - 'app/src/main/java/com/ahmed/calculus/CalculusApp.kt'
+      - 'app/src/main/java/com/ahmed/calculus/ui/UiTestTags.kt'
+      - 'app/src/main/java/com/ahmed/calculus/ui/components/MathKeypad.kt'
+      - 'app/src/main/java/com/ahmed/calculus/ui/screens/**'
+      - '.github/workflows/baseline-profile.yml'
 
 permissions:
   contents: read
@@ -89,6 +97,18 @@ jobs:
           fi
           wc -l "$STARTUP" "$BASELINE"
           git diff --stat app/src/release/generated/baselineProfiles/
+      - name: Upload baseline profile test reports and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: baseline-profile-diagnostics
+          if-no-files-found: ignore
+          path: |
+            baselineprofile/build/reports/androidTests/
+            baselineprofile/build/outputs/androidTest-results/
+            baselineprofile/build/outputs/managed_device_android_test_additional_output/
+            baselineprofile/build/outputs/connected_android_test_additional_output/
+          retention-days: 14
       - name: Upload captured baseline profiles as workflow artifact
         uses: actions/upload-artifact@v6
         with:

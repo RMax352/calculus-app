@@ -72,6 +72,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.platform.testTag
+import com.ahmed.calculus.ui.UiTestTags
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -190,13 +192,16 @@ fun GraphScreen(
     }
 
     Scaffold(
+        modifier = Modifier.testTag(UiTestTags.SCREEN_GRAPH),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 navigationIcon = {
                     IconButton(
                         onClick = onOpenDrawer,
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag(UiTestTags.NAV_DRAWER_BUTTON)
                     ) {
                         Icon(Icons.Rounded.Menu, contentDescription = strings.openNavigationDrawer)
                     }
