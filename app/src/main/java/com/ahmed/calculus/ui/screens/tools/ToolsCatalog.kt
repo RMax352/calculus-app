@@ -601,6 +601,37 @@ object ToolsPayloadBuilder {
             b = problemExpr.trim(),
             c = userAnswer.trim()
         )
+
+    fun buildPracticeHint(topic: String, problemExpr: String): SympyPayload =
+        SympyPayload(
+            kind = "practice_hint",
+            a = topic.trim().ifEmpty { "diff" },
+            b = problemExpr.trim()
+        )
+
+    fun buildPracticeReveal(topic: String, problemExpr: String): SympyPayload =
+        SympyPayload(
+            kind = "practice_reveal",
+            a = topic.trim().ifEmpty { "diff" },
+            b = problemExpr.trim()
+        )
+
+    fun buildPracticeSteps(topic: String, problemExpr: String): SympyPayload {
+        val cleanExpr = problemExpr.trim()
+        return when (topic.trim().lowercase()) {
+            "int" -> SympyPayload(kind = "int", a = cleanExpr)
+            "limit" -> {
+                val fx = cleanExpr.substringBefore('@').trim()
+                val at = cleanExpr.substringAfter('@', "0").trim().ifEmpty { "0" }
+                SympyPayload(kind = "limit", a = fx, b = at)
+            }
+            "solve" -> {
+                val eq = if (cleanExpr.contains('=')) cleanExpr else "$cleanExpr = 0"
+                SympyPayload(kind = "solve", a = eq)
+            }
+            else -> SympyPayload(kind = "diff", a = cleanExpr, b = "1")
+        }
+    }
 }
 
 // =============================================================================
