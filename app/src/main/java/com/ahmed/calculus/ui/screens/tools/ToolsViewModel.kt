@@ -50,6 +50,7 @@ data class ToolsUiState(
     val keypadVisible: Boolean = false,
     val activeField: ActiveEditorField? = null,
     val activeEditorLatex: String = "",
+    val activeEditorCursorProgress: Float = 1f,
 
     // 1. FUNC_ANALYZE
     val analyzeExpr: String = "x^3 - 3*x",
@@ -209,7 +210,8 @@ class ToolsViewModel : ViewModel() {
             it.copy(
                 keypadVisible = true,
                 activeField = field,
-                activeEditorLatex = editBuffer.toLatex(showCursor = true)
+                activeEditorLatex = editBuffer.toLatex(showCursor = true),
+                activeEditorCursorProgress = editBuffer.cursorProgress()
             )
         }
     }
@@ -267,62 +269,63 @@ class ToolsViewModel : ViewModel() {
         val text = (editBuffer.toRustExpr() ?: editBuffer.toSympyCmd())
             .replace(", ", ",")
         val tex = editBuffer.toLatex(showCursor = true)
+        val cursorProgress = editBuffer.cursorProgress()
         val field = _uiState.value.activeField ?: return
 
         _uiState.update { s ->
-            when (field) {
-                ActiveEditorField.AnalyzeExpr -> s.copy(analyzeExpr = text, activeEditorLatex = tex)
-                ActiveEditorField.SeriesExpr -> s.copy(seriesExpr = text, activeEditorLatex = tex)
-                ActiveEditorField.SeriesParam -> s.copy(seriesParam = text, activeEditorLatex = tex)
-                ActiveEditorField.TanAreaF -> s.copy(tanAreaF = text, activeEditorLatex = tex)
-                ActiveEditorField.TanAreaSecond -> s.copy(tanAreaSecond = text, activeEditorLatex = tex)
-                ActiveEditorField.TanAreaXMin -> s.copy(tanAreaXMin = text, activeEditorLatex = tex)
-                ActiveEditorField.TanAreaXMax -> s.copy(tanAreaXMax = text, activeEditorLatex = tex)
-                ActiveEditorField.MultiIntegrand -> s.copy(multiIntegrand = text, activeEditorLatex = tex)
+            val updated = when (field) {
+                ActiveEditorField.AnalyzeExpr -> s.copy(analyzeExpr = text)
+                ActiveEditorField.SeriesExpr -> s.copy(seriesExpr = text)
+                ActiveEditorField.SeriesParam -> s.copy(seriesParam = text)
+                ActiveEditorField.TanAreaF -> s.copy(tanAreaF = text)
+                ActiveEditorField.TanAreaSecond -> s.copy(tanAreaSecond = text)
+                ActiveEditorField.TanAreaXMin -> s.copy(tanAreaXMin = text)
+                ActiveEditorField.TanAreaXMax -> s.copy(tanAreaXMax = text)
+                ActiveEditorField.MultiIntegrand -> s.copy(multiIntegrand = text)
                 is ActiveEditorField.MultiBoundField -> {
-                    val updated = s.multiBounds.mapIndexed { idx, b ->
+                    val updatedBounds = s.multiBounds.mapIndexed { idx, b ->
                         if (idx == field.index) {
                             if (field.isUpper) b.copy(hi = text) else b.copy(lo = text)
                         } else b
                     }
-                    s.copy(multiBounds = updated, activeEditorLatex = tex)
+                    s.copy(multiBounds = updatedBounds)
                 }
-                ActiveEditorField.VecScalar -> s.copy(vecScalarExpr = text, activeEditorLatex = tex)
-                ActiveEditorField.VecFx -> s.copy(vecFx = text, activeEditorLatex = tex)
-                ActiveEditorField.VecFy -> s.copy(vecFy = text, activeEditorLatex = tex)
-                ActiveEditorField.VecFz -> s.copy(vecFz = text, activeEditorLatex = tex)
+                ActiveEditorField.VecScalar -> s.copy(vecScalarExpr = text)
+                ActiveEditorField.VecFx -> s.copy(vecFx = text)
+                ActiveEditorField.VecFy -> s.copy(vecFy = text)
+                ActiveEditorField.VecFz -> s.copy(vecFz = text)
                 is ActiveEditorField.Vec3dComp -> {
                     if (!field.isSecondVector) {
                         when (field.axis) {
-                            0 -> s.copy(uX = text, activeEditorLatex = tex)
-                            1 -> s.copy(uY = text, activeEditorLatex = tex)
-                            else -> s.copy(uZ = text, activeEditorLatex = tex)
+                            0 -> s.copy(uX = text)
+                            1 -> s.copy(uY = text)
+                            else -> s.copy(uZ = text)
                         }
                     } else {
                         when (field.axis) {
-                            0 -> s.copy(vX = text, activeEditorLatex = tex)
-                            1 -> s.copy(vY = text, activeEditorLatex = tex)
-                            else -> s.copy(vZ = text, activeEditorLatex = tex)
+                            0 -> s.copy(vX = text)
+                            1 -> s.copy(vY = text)
+                            else -> s.copy(vZ = text)
                         }
                     }
                 }
                 is ActiveEditorField.MatrixCell -> {
-                    val updated = s.matrixGrid.mapIndexed { ri, row ->
+                    val updatedGrid = s.matrixGrid.mapIndexed { ri, row ->
                         if (ri == field.row) {
                             row.mapIndexed { ci, cell -> if (ci == field.col) text else cell }
                         } else row
                     }
-                    s.copy(matrixGrid = updated, activeEditorLatex = tex)
+                    s.copy(matrixGrid = updatedGrid)
                 }
                 is ActiveEditorField.MatrixRhsCell -> {
-                    val updated = s.matrixRhs.mapIndexed { ri, v ->
+                    val updatedRhs = s.matrixRhs.mapIndexed { ri, v ->
                         if (ri == field.row) text else v
                     }
-                    s.copy(matrixRhs = updated, activeEditorLatex = tex)
+                    s.copy(matrixRhs = updatedRhs)
                 }
-                ActiveEditorField.BeamSpan -> s.copy(beamSpanL = text, activeEditorLatex = tex)
+                ActiveEditorField.BeamSpan -> s.copy(beamSpanL = text)
                 is ActiveEditorField.BeamLoadField -> {
-                    val updated = s.beamLoads.mapIndexed { idx, ld ->
+                    val updatedLoads = s.beamLoads.mapIndexed { idx, ld ->
                         if (idx == field.index) {
                             when (field.part) {
                                 0 -> ld.copy(magnitude = text)
@@ -331,33 +334,37 @@ class ToolsViewModel : ViewModel() {
                             }
                         } else ld
                     }
-                    s.copy(beamLoads = updated, activeEditorLatex = tex)
+                    s.copy(beamLoads = updatedLoads)
                 }
                 is ActiveEditorField.ForceField -> {
-                    val updated = s.forceRows.mapIndexed { idx, row ->
+                    val updatedForces = s.forceRows.mapIndexed { idx, row ->
                         if (idx == field.index) {
                             if (field.isAngle) row.copy(angleDeg = text) else row.copy(magnitude = text)
                         } else row
                     }
-                    s.copy(forceRows = updated, activeEditorLatex = tex)
+                    s.copy(forceRows = updatedForces)
                 }
                 is ActiveEditorField.SuvatField -> when (field.symbol) {
-                    "s" -> s.copy(suvatS = text, activeEditorLatex = tex)
-                    "u" -> s.copy(suvatU = text, activeEditorLatex = tex)
-                    "v" -> s.copy(suvatV = text, activeEditorLatex = tex)
-                    "a" -> s.copy(suvatA = text, activeEditorLatex = tex)
-                    else -> s.copy(suvatT = text, activeEditorLatex = tex)
+                    "s" -> s.copy(suvatS = text)
+                    "u" -> s.copy(suvatU = text)
+                    "v" -> s.copy(suvatV = text)
+                    "a" -> s.copy(suvatA = text)
+                    else -> s.copy(suvatT = text)
                 }
                 is ActiveEditorField.ProjectileField -> when (field.key) {
-                    "v0" -> s.copy(projV0 = text, activeEditorLatex = tex)
-                    "angle" -> s.copy(projAngle = text, activeEditorLatex = tex)
-                    "h0" -> s.copy(projH0 = text, activeEditorLatex = tex)
-                    else -> s.copy(projG = text, activeEditorLatex = tex)
+                    "v0" -> s.copy(projV0 = text)
+                    "angle" -> s.copy(projAngle = text)
+                    "h0" -> s.copy(projH0 = text)
+                    else -> s.copy(projG = text)
                 }
-                ActiveEditorField.OdeExpr -> s.copy(odeExpr = text, activeEditorLatex = tex)
-                ActiveEditorField.ComplexExpr -> s.copy(complexExpr = text, activeEditorLatex = tex)
-                ActiveEditorField.PracticeAnswer -> s.copy(practiceUserAnswer = text, activeEditorLatex = tex)
+                ActiveEditorField.OdeExpr -> s.copy(odeExpr = text)
+                ActiveEditorField.ComplexExpr -> s.copy(complexExpr = text)
+                ActiveEditorField.PracticeAnswer -> s.copy(practiceUserAnswer = text)
             }
+            updated.copy(
+                activeEditorLatex = tex,
+                activeEditorCursorProgress = cursorProgress
+            )
         }
     }
 
@@ -1186,7 +1193,8 @@ class ToolsViewModel : ViewModel() {
                 updated.copy(
                     keypadVisible = false,
                     activeField = null,
-                    activeEditorLatex = ""
+                    activeEditorLatex = "",
+                    activeEditorCursorProgress = 1f
                 )
             } else {
                 updated

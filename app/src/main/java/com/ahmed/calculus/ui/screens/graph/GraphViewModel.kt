@@ -498,7 +498,8 @@ class GraphViewModel(
                 keypadVisible = true,
                 panelExpanded = true,
                 editorLatex = editBuffer.toLatex(showCursor = true),
-                editorPlain = initialRaw
+                editorPlain = initialRaw,
+                editorCursorProgress = editBuffer.cursorProgress()
             )
         }
     }
@@ -531,6 +532,7 @@ class GraphViewModel(
         val rawText = (editBuffer.toRustExpr() ?: editBuffer.toSympyCmd())
             .replace(", ", ",")
         val cursorLatex = editBuffer.toLatex(showCursor = true)
+        val cursorProgress = editBuffer.cursorProgress()
         val displayLatex = editBuffer.toLatex(showCursor = false).ifBlank { "\\square" }
         val state = _uiState.value
         val cid = state.selectedCurveId
@@ -546,7 +548,8 @@ class GraphViewModel(
                         curves = next,
                         inspectedPoint = if (it.inspectedPoint?.curveIds?.contains(cid) == true) null else it.inspectedPoint,
                         editorLatex = cursorLatex,
-                        editorPlain = rawText
+                        editorPlain = rawText,
+                        editorCursorProgress = cursorProgress
                     )
                 }
             }
@@ -560,7 +563,8 @@ class GraphViewModel(
                         curves = next,
                         inspectedPoint = if (it.inspectedPoint?.curveIds?.contains(cid) == true) null else it.inspectedPoint,
                         editorLatex = cursorLatex,
-                        editorPlain = rawText
+                        editorPlain = rawText,
+                        editorCursorProgress = cursorProgress
                     )
                 }
             }
@@ -569,14 +573,14 @@ class GraphViewModel(
                     if (it.id == cid) it.copy(integralA = rawText) else it
                 }
                 modeCurves[state.mode] = next
-                _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText) }
+                _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText, editorCursorProgress = cursorProgress) }
             }
             GraphEditField.INTEGRAL_B -> if (cid != null) {
                 val next = state.curves.map {
                     if (it.id == cid) it.copy(integralB = rawText) else it
                 }
                 modeCurves[state.mode] = next
-                _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText) }
+                _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText, editorCursorProgress = cursorProgress) }
             }
             GraphEditField.DOMAIN_T_MIN -> if (cid != null) {
                 val next = state.curves.map { c ->
@@ -592,7 +596,7 @@ class GraphViewModel(
                     }
                 }
                 modeCurves[state.mode] = next
-                _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText) }
+                _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText, editorCursorProgress = cursorProgress) }
             }
             GraphEditField.DOMAIN_T_MAX -> if (cid != null) {
                 val next = state.curves.map { c ->
@@ -608,31 +612,31 @@ class GraphViewModel(
                     }
                 }
                 modeCurves[state.mode] = next
-                _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText) }
+                _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText, editorCursorProgress = cursorProgress) }
             }
             GraphEditField.DOMAIN_3D_X_MIN -> {
-                _uiState.update { it.copy(domain3dXMin = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
+                _uiState.update { it.copy(domain3dXMin = rawText, editorLatex = cursorLatex, editorPlain = rawText, editorCursorProgress = cursorProgress) }
             }
             GraphEditField.DOMAIN_3D_X_MAX -> {
-                _uiState.update { it.copy(domain3dXMax = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
+                _uiState.update { it.copy(domain3dXMax = rawText, editorLatex = cursorLatex, editorPlain = rawText, editorCursorProgress = cursorProgress) }
             }
             GraphEditField.DOMAIN_3D_Y_MIN -> {
-                _uiState.update { it.copy(domain3dYMin = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
+                _uiState.update { it.copy(domain3dYMin = rawText, editorLatex = cursorLatex, editorPlain = rawText, editorCursorProgress = cursorProgress) }
             }
             GraphEditField.DOMAIN_3D_Y_MAX -> {
-                _uiState.update { it.copy(domain3dYMax = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
+                _uiState.update { it.copy(domain3dYMax = rawText, editorLatex = cursorLatex, editorPlain = rawText, editorCursorProgress = cursorProgress) }
             }
             GraphEditField.BODE_NUM -> {
-                _uiState.update { it.copy(bodeNum = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
+                _uiState.update { it.copy(bodeNum = rawText, editorLatex = cursorLatex, editorPlain = rawText, editorCursorProgress = cursorProgress) }
             }
             GraphEditField.BODE_DEN -> {
-                _uiState.update { it.copy(bodeDen = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
+                _uiState.update { it.copy(bodeDen = rawText, editorLatex = cursorLatex, editorPlain = rawText, editorCursorProgress = cursorProgress) }
             }
             GraphEditField.PHASE_DX -> {
-                _uiState.update { it.copy(phaseDx = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
+                _uiState.update { it.copy(phaseDx = rawText, editorLatex = cursorLatex, editorPlain = rawText, editorCursorProgress = cursorProgress) }
             }
             GraphEditField.PHASE_DY -> {
-                _uiState.update { it.copy(phaseDy = rawText, editorLatex = cursorLatex, editorPlain = rawText) }
+                _uiState.update { it.copy(phaseDy = rawText, editorLatex = cursorLatex, editorPlain = rawText, editorCursorProgress = cursorProgress) }
             }
         }
         syncParamsFromState()
@@ -797,6 +801,11 @@ class GraphViewModel(
                     expr
                 } else {
                     it.editorPlain
+                },
+                editorCursorProgress = if (it.keypadVisible && it.editingField == GraphEditField.EXPR_X) {
+                    editBuffer.cursorProgress()
+                } else {
+                    it.editorCursorProgress
                 }
             )
         }

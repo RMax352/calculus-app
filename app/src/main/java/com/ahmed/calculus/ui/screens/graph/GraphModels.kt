@@ -316,6 +316,7 @@ data class GraphUiState(
     val keypadVisible: Boolean = false,
     val editorLatex: String = "",
     val editorPlain: String = "",
+    val editorCursorProgress: Float = 1f,
     val showTableSheet: Boolean = false,
     val tableStart: String = "-5",
     val tableEnd: String = "5",

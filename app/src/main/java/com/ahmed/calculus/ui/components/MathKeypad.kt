@@ -626,11 +626,7 @@ internal fun buildCalculusDrawerRows(
             DrawerKeySpec.Action(
                 label = "x²",
                 latex = "x^{2}",
-                tokens = listOf(
-                    MathKeyToken.Power,
-                    MathKeyToken.Digit('2'),
-                    MathKeyToken.MoveRight
-                )
+                tokens = listOf(MathKeyToken.PowerWithExponent("2"))
             ),
             DrawerKeySpec.Action(
                 label = "xʸ",
@@ -640,11 +636,7 @@ internal fun buildCalculusDrawerRows(
                     KeyVariant(
                         label = "x³",
                         latex = "x^{3}",
-                        tokens = listOf(
-                            MathKeyToken.Power,
-                            MathKeyToken.Digit('3'),
-                            MathKeyToken.MoveRight
-                        )
+                        tokens = listOf(MathKeyToken.PowerWithExponent("3"))
                     ),
                     KeyVariant(
                         label = "eˣ",
@@ -892,20 +884,12 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
                     KeyVariant(
                         label = "x²",
                         latex = "x^{2}",
-                        tokens = listOf(
-                            MathKeyToken.Power,
-                            MathKeyToken.Digit('2'),
-                            MathKeyToken.MoveRight
-                        )
+                        tokens = listOf(MathKeyToken.PowerWithExponent("2"))
                     ),
                     KeyVariant(
                         label = "x³",
                         latex = "x^{3}",
-                        tokens = listOf(
-                            MathKeyToken.Power,
-                            MathKeyToken.Digit('3'),
-                            MathKeyToken.MoveRight
-                        )
+                        tokens = listOf(MathKeyToken.PowerWithExponent("3"))
                     ),
                     KeyVariant(
                         label = "eˣ",

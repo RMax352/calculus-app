@@ -65,7 +65,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -120,6 +122,8 @@ import com.ahmed.calculus.ui.theme.LocalUiStrings
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+
+private val LocalActiveEditorCursorProgress = compositionLocalOf { 1f }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalCoroutinesApi::class)
 @Composable
@@ -238,6 +242,9 @@ fun ToolsScreen(
             )
         }
     ) { innerPadding ->
+        CompositionLocalProvider(
+            LocalActiveEditorCursorProgress provides state.activeEditorCursorProgress
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -564,10 +571,12 @@ fun ToolsScreen(
                         onInsertToken = vm::onInsertToken,
                         onBackspace = vm::onBackspace,
                         onClear = vm::onClearEditor,
-                        onSubmit = { vm.onKeypadSubmit(sympyBridge, lang) }
+                        onSubmit = { vm.onKeypadSubmit(sympyBridge, lang) },
+                        cursorProgress = state.activeEditorCursorProgress
                     )
                 }
             }
+        }
         }
     }
 
@@ -3218,7 +3227,8 @@ private fun ClickableLatexField(
     isActive: Boolean,
     activeEditorLatex: String = "",
     onClick: () -> Unit,
-    fieldLabel: String = ""
+    fieldLabel: String = "",
+    cursorProgress: Float = LocalActiveEditorCursorProgress.current
 ) {
     val isPortuguese = LocalIsPortuguese.current
     val tokens = LocalCalculusDesignTokens.current
@@ -3279,7 +3289,8 @@ private fun ClickableLatexField(
                 textSizeSp = 18f,
                 color = MaterialTheme.colorScheme.onSurface,
                 spokenDescription = spokenExpr,
-                latexModifier = Modifier.clearAndSetSemantics {}
+                latexModifier = Modifier.clearAndSetSemantics {},
+                cursorProgress = cursorProgress
             )
         } else {
             Box(

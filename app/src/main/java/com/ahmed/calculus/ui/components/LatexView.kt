@@ -25,6 +25,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -451,12 +452,36 @@ fun LatexView(
     }
 }
 
+internal fun computeEditorScrollTargetPx(
+    cursorProgress: Float,
+    currentScrollPx: Int,
+    maxScrollPx: Int,
+    viewportWidthPx: Int,
+    contentWidthPx: Int,
+    marginPx: Int
+): Int? {
+    if (maxScrollPx <= 0 || viewportWidthPx <= 0 || contentWidthPx <= 0) {
+        return if (currentScrollPx != 0) 0 else null
+    }
+    val progress = cursorProgress.coerceIn(0f, 1f)
+    val cursorX = (progress * contentWidthPx).roundToInt().coerceIn(0, contentWidthPx)
+    val safeMargin = marginPx.coerceIn(0, viewportWidthPx / 3)
+    val visibleLeft = currentScrollPx + safeMargin
+    val visibleRight = currentScrollPx + viewportWidthPx - safeMargin
+    val target = when {
+        cursorX < visibleLeft -> (cursorX - safeMargin).coerceIn(0, maxScrollPx)
+        cursorX > visibleRight -> (cursorX - viewportWidthPx + safeMargin).coerceIn(0, maxScrollPx)
+        else -> return null
+    }
+    return if (target != currentScrollPx) target else null
+}
+
 /**
  * Shared live math editor viewport for Calculator, Graph, and Tools inputs.
  * Keeps the previous rendered bitmap visible while the next frame renders, bypasses
  * [LatexBitmapCache] so transient edits never evict static formulas, applies the
- * theme-aware cursor fallback when blank, and smoothly scrolls horizontally to keep
- * the active cursor visible on long expressions.
+ * theme-aware cursor fallback when blank, and smoothly scrolls horizontally only when
+ * the estimated active cursor leaves the visible window.
  */
 @Composable
 fun LiveLatexEditorViewport(
@@ -467,21 +492,37 @@ fun LiveLatexEditorViewport(
     color: Color = LocalContentColor.current,
     displayMode: Boolean = false,
     spokenDescription: String? = null,
-    latexModifier: Modifier = Modifier
+    latexModifier: Modifier = Modifier,
+    cursorProgress: Float = 1f
 ) {
     val tokens = LocalCalculusDesignTokens.current
     val resolvedTex = tex.ifBlank { tokens.latexCursorTex }
     val scrollState = rememberScrollState()
-    LaunchedEffect(resolvedTex, scrollState.maxValue) {
-        scrollState.animateScrollTo(scrollState.maxValue)
+    val marginPx = with(LocalDensity.current) { 24.dp.roundToPx() }
+    var viewportWidthPx by remember { mutableIntStateOf(0) }
+    var contentWidthPx by remember { mutableIntStateOf(0) }
+    LaunchedEffect(resolvedTex, cursorProgress, scrollState.maxValue, viewportWidthPx, contentWidthPx) {
+        val target = computeEditorScrollTargetPx(
+            cursorProgress = cursorProgress,
+            currentScrollPx = scrollState.value,
+            maxScrollPx = scrollState.maxValue,
+            viewportWidthPx = viewportWidthPx,
+            contentWidthPx = contentWidthPx,
+            marginPx = marginPx
+        )
+        if (target != null) {
+            scrollState.animateScrollTo(target)
+        }
     }
     Box(
-        modifier = modifier.horizontalScroll(scrollState),
+        modifier = modifier
+            .onSizeChanged { viewportWidthPx = it.width }
+            .horizontalScroll(scrollState),
         contentAlignment = contentAlignment
     ) {
         LatexView(
             tex = resolvedTex,
-            modifier = latexModifier,
+            modifier = latexModifier.onSizeChanged { contentWidthPx = it.width },
             textSizeSp = textSizeSp,
             color = color,
             displayMode = displayMode,

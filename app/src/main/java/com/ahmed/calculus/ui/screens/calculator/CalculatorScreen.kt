@@ -322,7 +322,8 @@ fun CalculatorScreen(
                             textSizeSp = 28f,
                             color = MaterialTheme.colorScheme.onSurface,
                             displayMode = true,
-                            spokenDescription = uiState.exprSpoken.ifBlank { null }
+                            spokenDescription = uiState.exprSpoken.ifBlank { null },
+                            cursorProgress = uiState.cursorProgress
                         )
                     }
 

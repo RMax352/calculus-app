@@ -308,4 +308,81 @@ class LatexViewTest {
             mixedBlocks[2]
         )
     }
+
+    @Test
+    fun computeEditorScrollTargetPx_keepsCursorVisibleWithoutSnappingToMaxValue() {
+        val viewportWidth = 400
+        val contentWidth = 1200
+        val maxScroll = 800
+        val margin = 48
+
+        // Cursor already inside visible window at right edge: moving slightly left does NOT snap back
+        assertNull(
+            computeEditorScrollTargetPx(
+                cursorProgress = 0.85f,
+                currentScrollPx = 800,
+                maxScrollPx = maxScroll,
+                viewportWidthPx = viewportWidth,
+                contentWidthPx = contentWidth,
+                marginPx = margin
+            )
+        )
+
+        // Cursor moves left past visibleLeft (800 + 48 = 848): scrolls left to reveal cursor with margin
+        val scrollLeft = computeEditorScrollTargetPx(
+            cursorProgress = 0.5f, // cursorX = 600
+            currentScrollPx = 800,
+            maxScrollPx = maxScroll,
+            viewportWidthPx = viewportWidth,
+            contentWidthPx = contentWidth,
+            marginPx = margin
+        )
+        assertEquals(552, scrollLeft)
+
+        // Cursor at start (0f) scrolls all the way to 0
+        val scrollStart = computeEditorScrollTargetPx(
+            cursorProgress = 0f,
+            currentScrollPx = 552,
+            maxScrollPx = maxScroll,
+            viewportWidthPx = viewportWidth,
+            contentWidthPx = contentWidth,
+            marginPx = margin
+        )
+        assertEquals(0, scrollStart)
+
+        // Editing near the start of a long expression stays at scroll 0 instead of jumping to maxScroll
+        assertNull(
+            computeEditorScrollTargetPx(
+                cursorProgress = 0.08f, // cursorX = 96, within [48, 352]
+                currentScrollPx = 0,
+                maxScrollPx = maxScroll,
+                viewportWidthPx = viewportWidth,
+                contentWidthPx = contentWidth,
+                marginPx = margin
+            )
+        )
+
+        // Typing at the far right edge (1f) scrolls right to maxScroll
+        val scrollEnd = computeEditorScrollTargetPx(
+            cursorProgress = 1f,
+            currentScrollPx = 700,
+            maxScrollPx = maxScroll,
+            viewportWidthPx = viewportWidth,
+            contentWidthPx = contentWidth,
+            marginPx = margin
+        )
+        assertEquals(maxScroll, scrollEnd)
+
+        // Content fits within viewport (maxScroll == 0): no-op when already at 0
+        assertNull(
+            computeEditorScrollTargetPx(
+                cursorProgress = 0.5f,
+                currentScrollPx = 0,
+                maxScrollPx = 0,
+                viewportWidthPx = viewportWidth,
+                contentWidthPx = 300,
+                marginPx = margin
+            )
+        )
+    }
 }

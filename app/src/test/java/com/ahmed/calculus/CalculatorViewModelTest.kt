@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
+import com.ahmed.calculus.core.history.HistoryItem
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.rust.ScalarEvalResult
@@ -308,5 +309,174 @@ class CalculatorViewModelTest {
         assertEquals(1, ovsecCalls)
         assertEquals(2, gateway.cancelAllCount)
         assertNull(vm.uiState.value.sympyResult)
+    }
+
+    @Test
+    fun editOrHistoryLoadDuringSuspendedSolve_cancelsActiveSolveClearsIsSolvingAndDiscardsLateResult() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val translator = requireNotNull(Translator.fromAssetFileOrNull())
+
+        data class EditTrigger(
+            val name: String,
+            val expectedRaw: String,
+            val expectedGraphable: String?,
+            val apply: (CalculatorViewModel) -> Unit
+        )
+
+        val triggers = listOf(
+            EditTrigger(
+                name = "onInsertToken",
+                expectedRaw = "x+1",
+                expectedGraphable = "x+1",
+                apply = { vm ->
+                    vm.onInsertToken(MathKeyToken.Operator(OpKind.ADD))
+                    vm.onInsertToken(MathKeyToken.Digit('1'))
+                }
+            ),
+            EditTrigger(
+                name = "onBackspace",
+                expectedRaw = "",
+                expectedGraphable = null,
+                apply = { vm -> vm.onBackspace() }
+            ),
+            EditTrigger(
+                name = "setExpression",
+                expectedRaw = "2+3",
+                expectedGraphable = null,
+                apply = { vm -> vm.setExpression("2+3", autoSubmit = false) }
+            ),
+            EditTrigger(
+                name = "insertHistoryItem",
+                expectedRaw = "cos(x)",
+                expectedGraphable = "cos(x)",
+                apply = { vm ->
+                    vm.insertHistoryItem(
+                        HistoryItem(
+                            id = "h1",
+                            expression = "cos(x)",
+                            latex = "\\cos(x)",
+                            result = "cos(x)",
+                            resultLatex = "\\cos(x)",
+                            timestampMs = 1L,
+                            graphableExpr = "cos(x)"
+                        )
+                    )
+                }
+            )
+        )
+
+        for (trigger in triggers) {
+            val gateway = StubGateway(
+                responseJson = """{"ok":true,"title":"Stale","result":"999*x","latex":"999x","decimal":"999"}"""
+            )
+            val bridge = SympyBridge(
+                translatorDeferred = CompletableDeferred(translator),
+                gateway = gateway,
+                ioDispatcher = dispatcher,
+                scope = this
+            )
+            val settingsRepo = SettingsRepository(
+                PreferenceDataStoreFactory.create(
+                    scope = backgroundScope,
+                    produceFile = { File(tempFolder.root, "guard_${trigger.name}_settings.preferences_pb") }
+                )
+            )
+            val historyRepo = HistoryRepository(
+                PreferenceDataStoreFactory.create(
+                    scope = backgroundScope,
+                    produceFile = { File(tempFolder.root, "guard_${trigger.name}_history.preferences_pb") }
+                )
+            )
+            val vm = CalculatorViewModel(
+                sympyBridge = bridge,
+                settingsRepository = settingsRepo,
+                historyRepository = historyRepo,
+                scalarEvaluator = ScalarEvaluator { _, _, _, _, _ -> ScalarEvalResult(ok = false) },
+                evalDispatcher = dispatcher
+            )
+
+            vm.setExpression("x", autoSubmit = true)
+            testScheduler.runCurrent()
+            assertTrue("Expected isSolving=true before ${trigger.name}", vm.uiState.value.isSolving)
+
+            trigger.apply(vm)
+            assertFalse("Expected isSolving=false immediately after ${trigger.name}", vm.uiState.value.isSolving)
+            assertNull("Expected sympyResult=null after ${trigger.name}", vm.uiState.value.sympyResult)
+            testScheduler.runCurrent()
+            assertTrue("Expected cancelAll() called on ${trigger.name}", gateway.cancelAllCount >= 1)
+
+            // Let SymPy become ready later; stale solve must be discarded completely.
+            bridge.startAsync(null)
+            advanceUntilIdle()
+
+            assertFalse("Late solve must not re-enable isSolving for ${trigger.name}", vm.uiState.value.isSolving)
+            assertNull("Late solve must not overwrite sympyResult for ${trigger.name}", vm.uiState.value.sympyResult)
+            assertEquals("exprRaw must match new input for ${trigger.name}", trigger.expectedRaw, vm.uiState.value.exprRaw)
+            assertEquals(
+                "graphableExpr must not be overwritten by stale solve for ${trigger.name}",
+                trigger.expectedGraphable,
+                vm.uiState.value.graphableExpr
+            )
+            assertTrue(
+                "Cancelled solve must not be recorded in history for ${trigger.name}",
+                historyRepo.history.first().isEmpty()
+            )
+        }
+    }
+
+    @Test
+    fun runSuggestion_discardsStaleResultWhenUserEditsBeforeCompletion() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val translator = requireNotNull(Translator.fromAssetFileOrNull())
+
+        val gateway = StubGateway(
+            responseJson = """{"ok":true,"title":"Stale","result":"2*x","latex":"2x"}"""
+        )
+        val bridge = SympyBridge(
+            translatorDeferred = CompletableDeferred(translator),
+            gateway = gateway,
+            ioDispatcher = dispatcher,
+            scope = this
+        )
+        val settingsRepo = SettingsRepository(
+            PreferenceDataStoreFactory.create(
+                scope = backgroundScope,
+                produceFile = { File(tempFolder.root, "suggest_guard_settings.preferences_pb") }
+            )
+        )
+        val historyRepo = HistoryRepository(
+            PreferenceDataStoreFactory.create(
+                scope = backgroundScope,
+                produceFile = { File(tempFolder.root, "suggest_guard_history.preferences_pb") }
+            )
+        )
+        val vm = CalculatorViewModel(
+            sympyBridge = bridge,
+            settingsRepository = settingsRepo,
+            historyRepository = historyRepo,
+            scalarEvaluator = ScalarEvaluator { _, _, _, _, _ -> ScalarEvalResult(ok = false) },
+            evalDispatcher = dispatcher
+        )
+
+        vm.runSuggestion(SuggestItem(l = "Simplify", k = "simplify", a = "x+x"))
+        testScheduler.runCurrent()
+        assertTrue(vm.uiState.value.isSolving)
+
+        vm.onInsertToken(MathKeyToken.Digit('5'))
+        assertFalse(vm.uiState.value.isSolving)
+        assertNull(vm.uiState.value.sympyResult)
+        testScheduler.runCurrent()
+        assertEquals(1, gateway.cancelAllCount)
+
+        bridge.startAsync(null)
+        advanceUntilIdle()
+
+        assertFalse(vm.uiState.value.isSolving)
+        assertNull(vm.uiState.value.sympyResult)
+        assertEquals("5", vm.uiState.value.exprRaw)
+        assertNull(vm.uiState.value.graphableExpr)
+        assertNull(vm.uiState.value.graphHandoff)
     }
 }

@@ -48,7 +48,8 @@ fun MathKeypadDock(
     isSolving: Boolean = false,
     showGraphKeys: Boolean = true,
     showCalculusStrip: Boolean = false,
-    showMoveButtons: Boolean = true
+    showMoveButtons: Boolean = true,
+    cursorProgress: Float = 1f
 ) {
     Column(
         modifier = modifier
@@ -70,7 +71,8 @@ fun MathKeypadDock(
                     .background(MaterialTheme.colorScheme.surface)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 textSizeSp = 18f,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                cursorProgress = cursorProgress
             )
             Spacer(Modifier.width(6.dp))
             FilledTonalIconButton(onClick = onHide) {

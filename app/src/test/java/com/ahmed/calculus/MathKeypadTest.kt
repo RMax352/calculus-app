@@ -266,4 +266,35 @@ class MathKeypadTest {
         assertEquals("\\cosh", trigFuncLatex("cos", inv = false, hyp = true))
         assertEquals("\\tanh^{-1}", trigFuncLatex("tan", inv = true, hyp = true))
     }
+
+    @Test
+    fun algebraAndGraphPowerShortcuts_emitAtomicPowerWithExponentTokens() {
+        val algebraActions = buildCalculusDrawerRows(
+            tab = CalcDrawerTab.ALGEBRA,
+            invActive = false,
+            hypActive = false,
+            onToggleInv = {},
+            onToggleHyp = {}
+        ).flatten().filterIsInstance<DrawerKeySpec.Action>()
+
+        val algebraSq = algebraActions.first { it.label == "x²" }
+        assertEquals(listOf(MathKeyToken.PowerWithExponent("2")), algebraSq.tokens)
+
+        val algebraPow = algebraActions.first { it.label == "xʸ" }
+        val algebraCube = algebraPow.variants.first { it.label == "x³" }
+        assertEquals(listOf(MathKeyToken.PowerWithExponent("3")), algebraCube.tokens)
+
+        val graphActions = buildGraphDrawerRows(GraphDrawerTab.FUNCTIONS)
+            .flatten()
+            .filterIsInstance<DrawerKeySpec.Action>()
+        val graphPow = graphActions.first { it.label == "xʸ" }
+        assertEquals(
+            listOf(MathKeyToken.PowerWithExponent("2")),
+            graphPow.variants.first { it.label == "x²" }.tokens
+        )
+        assertEquals(
+            listOf(MathKeyToken.PowerWithExponent("3")),
+            graphPow.variants.first { it.label == "x³" }.tokens
+        )
+    }
 }
