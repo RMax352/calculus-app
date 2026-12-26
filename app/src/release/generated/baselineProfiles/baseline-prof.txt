@@ -17,6 +17,12 @@ Lcom/ahmed/calculus/AppRuntime;
 HSPLLcom/ahmed/calculus/AppRuntime;->**(**)**
 Lcom/ahmed/calculus/CalculusAppKt;
 HSPLLcom/ahmed/calculus/CalculusAppKt;->**(**)**
+Lcom/ahmed/calculus/NavControllerCalculusNavigator;
+HSPLLcom/ahmed/calculus/NavControllerCalculusNavigator;->**(**)**
+Lcom/ahmed/calculus/core/handoff/CalculatorHandoffPayload;
+HSPLLcom/ahmed/calculus/core/handoff/CalculatorHandoffPayload;->**(**)**
+Lcom/ahmed/calculus/core/handoff/GraphHandoffPayload;
+HSPLLcom/ahmed/calculus/core/handoff/GraphHandoffPayload;->**(**)**
 Lcom/ahmed/calculus/core/settings/AppSettings;
 HSPLLcom/ahmed/calculus/core/settings/AppSettings;->**(**)**
 Lcom/ahmed/calculus/core/settings/SettingsRepository;
@@ -33,14 +39,22 @@ Lcom/ahmed/calculus/core/expr/Slot;
 HSPLLcom/ahmed/calculus/core/expr/Slot;->**(**)**
 Lcom/ahmed/calculus/core/expr/Cursor;
 HSPLLcom/ahmed/calculus/core/expr/Cursor;->**(**)**
+Lcom/ahmed/calculus/ui/theme/AdaptiveLayoutKt;
+HSPLLcom/ahmed/calculus/ui/theme/AdaptiveLayoutKt;->**(**)**
+Lcom/ahmed/calculus/ui/theme/DesignTokensKt;
+HSPLLcom/ahmed/calculus/ui/theme/DesignTokensKt;->**(**)**
 Lcom/ahmed/calculus/ui/theme/ThemeKt;
 HSPLLcom/ahmed/calculus/ui/theme/ThemeKt;->**(**)**
 Lcom/ahmed/calculus/ui/theme/ColorKt;
 HSPLLcom/ahmed/calculus/ui/theme/ColorKt;->**(**)**
+Lcom/ahmed/calculus/ui/theme/TypeKt;
+HSPLLcom/ahmed/calculus/ui/theme/TypeKt;->**(**)**
 Lcom/ahmed/calculus/ui/screens/calculator/CalculatorScreenKt;
 HSPLLcom/ahmed/calculus/ui/screens/calculator/CalculatorScreenKt;->**(**)**
 Lcom/ahmed/calculus/ui/screens/calculator/CalculatorViewModel;
 HSPLLcom/ahmed/calculus/ui/screens/calculator/CalculatorViewModel;->**(**)**
+Lcom/ahmed/calculus/ui/components/MathKeypadDockKt;
+HSPLLcom/ahmed/calculus/ui/components/MathKeypadDockKt;->**(**)**
 Lcom/ahmed/calculus/ui/components/MathKeypadKt;
 HSPLLcom/ahmed/calculus/ui/components/MathKeypadKt;->**(**)**
 
