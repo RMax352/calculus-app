@@ -141,8 +141,8 @@ cd ../../../..
 
 ## Honest Status & Known Limitations
 
-- **Verified suites:** `68/68` Rust tests (`cargo test --release`), `23/23` fast-tier Python 3.10 AST/SymPy suites, green Kotlin JVM unit tests (`329` `@Test` methods), Android Lint, Baseline Profile compile, and `aapt2` offline audit in CI (`52013826447`). APK `calculus-m3e-v2.4.0-arm64.apk` (`versionCode 340`, `20.53 MB`) built via Colab CLI.
-- **Cold-start latency:** Previous physical-device `am start -W` runs on `v2.3.0-compose-m3e` averaged `616 ms` (`774 ms`, `550 ms`, `523 ms`); `v2.4.0` adds startup optimizations (`#79`, `#80`, `#82`) and has not yet been re-benchmarked on device.
+- **Verified suites & device check:** `68/68` Rust tests (`cargo test --release`), `23/23` fast-tier Python 3.10 AST/SymPy suites, green Kotlin JVM unit tests (`329` `@Test` methods), Android Lint, Baseline Profile compile, and `aapt2` offline audit in CI (`52013826447`). APK `calculus-m3e-v2.4.0-arm64.apk` (`versionCode 340`, `20.53 MB`) built via Colab CLI and verified on a physical `SM-A556E` (Android 17, `PID=10069`) with zero app errors in `logcat` under R8 and visual checks of Calculator, Graph 2D (`sin(x)`), Tools Hub, and Settings.
+- **Cold-start latency:** 3 real-device `am start -W` runs of `v2.4.0-compose-m3e` on `SM-A556E` averaged `563 ms` (`713 ms`, `514 ms`, `463 ms`), down `-53 ms` (`-8.6%`) from `616 ms` in `v2.3.0` and `-249 ms` from `812 ms` in `v2.1.0`, still above the internal `< 450 ms` target.
 - **ABI:** Prebuilt release targets `arm64-v8a` only; other architectures require building from source.
 - **Languages:** The native Compose UI and pedagogical layer currently support `pt-BR` and `en`.
 

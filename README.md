@@ -162,10 +162,10 @@ cd ../../../..
 - **Rust (`calc-core`):** `68/68` testes passando (`cargo test --release`, CI `52013826447`).
 - **Kotlin JVM:** suíte `:app:testDebugUnitTest` + `:app:lintDebug` + compilação de `:baselineprofile` verdes na CI `52013826447` (`329` métodos `@Test`).
 - **Python / SymPy (AST 3.10):** `23/23` suítes de *fast-tier* aprovadas na CI `52013826447` (`0` falhas, `0` timeouts).
-- **Auditoria no APK (`v2.4.0-compose-m3e`):** compilação `arm64-v8a` via Colab CLI com `aapt2 dump permissions` confirmando 0 permissões `INTERNET`/`ACCESS_NETWORK_STATE`/`CHANGE_NETWORK_STATE`/`ACCESS_WIFI_STATE`, `0` referências a `WebView`, `libcalc_core.so` (`704,768` B) e `assets/dexopt/baseline.prof` (`6,419` B) / `baseline.profm` (`611` B) presentes.
+- **Auditoria no APK e em dispositivo real (`v2.4.0-compose-m3e`):** compilação `arm64-v8a` via Colab CLI com `aapt2 dump permissions` confirmando 0 permissões `INTERNET`/`ACCESS_NETWORK_STATE`/`CHANGE_NETWORK_STATE`/`ACCESS_WIFI_STATE`, `0` referências a `WebView`, `libcalc_core.so` (`704,768` B) e `assets/dexopt/baseline.prof` (`6,419` B) / `baseline.profm` (`611` B) presentes. Instalado e validado em `SM-A556E` (Android 17, `PID=10069`) com `0` erros do app no `logcat` sob R8 e verificação visual de Calculadora, Gráfico 2D (`sin(x)`), Hub de Ferramentas e Configurações.
 
 ### Limitações conhecidas na v2.4.0
-- **Tempo de inicialização a frio (*cold start*):** As medições anteriores na `v2.3.0-compose-m3e` via `am start -W` em dispositivo físico registraram média de `616 ms` (`774 ms`, `550 ms`, `523 ms`); a `v2.4.0` inclui otimizações de inicialização (`#79`, `#80`, `#82`), mas ainda não foi re-medida em dispositivo físico.
+- **Tempo de inicialização a frio (*cold start*):** As 3 medições reais da `v2.4.0-compose-m3e` via `am start -W` em `SM-A556E` (Android 17) registraram `713 ms`, `514 ms` e `463 ms` (média de `563 ms`, redução de `-53 ms` / `-8.6%` frente aos `616 ms` médios da `v2.3.0` e `-249 ms` frente aos `812 ms` da `v2.1.0`), ainda acima da meta interna de `< 450 ms`.
 - **ABI publicada:** Apenas `arm64-v8a` está disponível pré-compilado na Release; outras arquiteturas exigem build local.
 - **Idiomas na interface Compose:** A interface nativa e a camada pedagógica cobrem `pt-BR` e `en` (os demais idiomas do `d/dx` original ainda não foram portados para o app Compose).
 
