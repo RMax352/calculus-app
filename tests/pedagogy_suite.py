@@ -127,6 +127,63 @@ check(
 )
 
 # ---------------------------------------------------------------------------
+# 1b. Direct RULE_PEDAGOGY catalog invariants (all entries)
+# ---------------------------------------------------------------------------
+check(
+    len(pedagogy.RULE_PEDAGOGY) >= 159,
+    f'RULE_PEDAGOGY expected at least 159 entries, got {len(pedagogy.RULE_PEDAGOGY)}',
+)
+_ESCAPED_PRIME = r"\'"
+for rule_key, entry in pedagogy.RULE_PEDAGOGY.items():
+    check(
+        isinstance(entry, tuple) and len(entry) == 3,
+        f'RULE_PEDAGOGY[{rule_key!r}]: expected 3-tuple, got {entry!r}',
+    )
+    if not (isinstance(entry, tuple) and len(entry) == 3):
+        continue
+    formula_tex, layman_pt, layman_en = entry
+    check(
+        not ARABIC_RE.search(rule_key),
+        f'RULE_PEDAGOGY key has Arabic: {rule_key!r}',
+    )
+    for field_name, val in (
+        ('formula', formula_tex),
+        ('layman_pt', layman_pt),
+        ('layman_en', layman_en),
+    ):
+        check(
+            isinstance(val, str),
+            f'RULE_PEDAGOGY[{rule_key!r}].{field_name}: expected str, got {type(val).__name__}',
+        )
+        if not isinstance(val, str):
+            continue
+        check(
+            val.count('$') % 2 == 0,
+            f'RULE_PEDAGOGY[{rule_key!r}].{field_name}: unbalanced $ delimiters in {val!r}',
+        )
+        check(
+            _ESCAPED_PRIME not in val,
+            f'RULE_PEDAGOGY[{rule_key!r}].{field_name}: escaped prime in {val!r}',
+        )
+        check(
+            not ARABIC_RE.search(val),
+            f'RULE_PEDAGOGY[{rule_key!r}].{field_name}: Arabic leaked in {val!r}',
+        )
+    for field_name, prose in (('layman_pt', layman_pt), ('layman_en', layman_en)):
+        check(
+            bool(prose.strip()),
+            f'RULE_PEDAGOGY[{rule_key!r}].{field_name}: empty prose',
+        )
+        check(
+            '!' not in prose,
+            f'RULE_PEDAGOGY[{rule_key!r}].{field_name}: exclamation mark in {prose!r}',
+        )
+        check(
+            not EMOJI_RE.search(prose),
+            f'RULE_PEDAGOGY[{rule_key!r}].{field_name}: emoji in {prose!r}',
+        )
+
+# ---------------------------------------------------------------------------
 # 2. Specific bug fixes: d/dx exp(x), integral x*e^x dx, x^2-5x+6=0
 # ---------------------------------------------------------------------------
 r_exp = run_smart('d/dx exp(x)')
