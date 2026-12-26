@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,6 +38,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
@@ -63,6 +65,8 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.ahmed.calculus.core.i18n.AppStrings
+import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.rust.BodeData
 import com.ahmed.calculus.core.rust.Eval3dResult
 import com.ahmed.calculus.core.rust.NyquistData
@@ -167,28 +171,25 @@ fun GraphCanvas(
     val inertiaJobHolder = remember { object { var job: Job? = null } }
     val buffers3d = remember { Graph3dScratchBuffers() }
 
-    val graphSummary = remember(state.mode, state.controlSubMode, state.curves, state.viewport, isPortuguese) {
-        val modeLabel = when (state.mode) {
-            GraphMode.TWO_D -> "2D"
-            GraphMode.IMPLICIT -> if (isPortuguese) "Implícita" else "Implicit"
-            GraphMode.POLAR -> "Polar"
-            GraphMode.PARAM -> if (isPortuguese) "Paramétrica" else "Parametric"
-            GraphMode.THREE_D -> "3D"
-            GraphMode.BODE -> when (state.controlSubMode) {
-                ControlSubMode.BODE -> "Bode"
-                ControlSubMode.NYQUIST -> "Nyquist"
-                ControlSubMode.PHASE -> if (isPortuguese) "Retrato de Fase" else "Phase Portrait"
-            }
-        }
-        val visibleCount = state.curves.count { it.visible && it.exprRaw.isNotBlank() }
-        val vp = state.viewport
-        if (isPortuguese) {
-            val curveWord = if (visibleCount == 1) "curva visível" else "curvas visíveis"
-            "Gráfico $modeLabel, $visibleCount $curveWord, x de ${fmtCompact(vp.xMin)} até ${fmtCompact(vp.xMax)}, y de ${fmtCompact(vp.yMin)} até ${fmtCompact(vp.yMax)}"
-        } else {
-            val curveWord = if (visibleCount == 1) "visible curve" else "visible curves"
-            "$modeLabel graph, $visibleCount $curveWord, x from ${fmtCompact(vp.xMin)} to ${fmtCompact(vp.xMax)}, y from ${fmtCompact(vp.yMin)} to ${fmtCompact(vp.yMax)}"
-        }
+    val graphSummary = remember(
+        state.mode,
+        state.controlSubMode,
+        state.curves,
+        state.viewport,
+        state.eval3dResult,
+        state.domain3dXMin,
+        state.domain3dXMax,
+        state.domain3dYMin,
+        state.domain3dYMax,
+        state.controlResult,
+        state.bodeNum,
+        state.bodeDen,
+        state.phaseDx,
+        state.phaseDy,
+        strings,
+        isPortuguese
+    ) {
+        buildGraphContentDescription(state = state, strings = strings, isPortuguese = isPortuguese)
     }
 
     Box(
@@ -491,7 +492,8 @@ fun GraphCanvas(
         }
 
         // Unobtrusive 3D evaluation error status badge
-        if (state.mode == GraphMode.THREE_D && state.eval3dResult?.ok == false) {
+        val eval3d = state.eval3dResult
+        if (state.mode == GraphMode.THREE_D && eval3d?.ok == false) {
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -516,6 +518,75 @@ fun GraphCanvas(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.error
                     )
+                }
+            }
+        } else if (state.mode == GraphMode.THREE_D &&
+            eval3d != null &&
+            eval3d.ok &&
+            eval3d.zMin.isFinite() &&
+            eval3d.zMax.isFinite()
+        ) {
+            // Native M3E Z-range color legend (included in PNG capture, mutually exclusive with error badge)
+            val zLo = min(eval3d.zMin, eval3d.zMax)
+            val zHi = max(eval3d.zMin, eval3d.zMax)
+            val isFlat = abs(zHi - zLo) < 1e-12
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(12.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.92f),
+                tonalElevation = 2.dp,
+                border = BorderStroke(1.dp, tokens.subtleBorder)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    if (isFlat) {
+                        Box(
+                            modifier = Modifier
+                                .size(10.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(tokens.graph3dMid)
+                        )
+                        Text(
+                            text = "z = ${fmtCompact(zLo)}",
+                            style = tokens.graph3dAxisLabelStyle.copy(color = MaterialTheme.colorScheme.onSurface)
+                        )
+                    } else {
+                        Text(
+                            text = "z",
+                            style = tokens.graph3dAxisLabelStyle.copy(
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        )
+                        Text(
+                            text = fmtCompact(zLo),
+                            style = tokens.graph3dAxisLabelStyle.copy(color = MaterialTheme.colorScheme.onSurface)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .width(56.dp)
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            tokens.graph3dLow,
+                                            tokens.graph3dMid,
+                                            tokens.graph3dHigh
+                                        )
+                                    )
+                                )
+                        )
+                        Text(
+                            text = fmtCompact(zHi),
+                            style = tokens.graph3dAxisLabelStyle.copy(color = MaterialTheme.colorScheme.onSurface)
+                        )
+                    }
                 }
             }
         }
@@ -626,6 +697,105 @@ private fun fmtCompact(v: Double): String {
         av >= 1e5 || av < 1e-3 -> String.format(java.util.Locale.US, "%.2e", v)
         abs(v - v.toLong()) < 1e-9 && av < 1e6 -> v.toLong().toString()
         else -> String.format(java.util.Locale.US, "%.3f", v).trimEnd('0').trimEnd('.')
+    }
+}
+
+internal fun buildGraphContentDescription(
+    state: GraphUiState,
+    strings: UiStrings,
+    isPortuguese: Boolean = strings === AppStrings.PtBr
+): String {
+    return when (state.mode) {
+        GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM -> {
+            val modeLabel = when (state.mode) {
+                GraphMode.TWO_D -> strings.graphMode2d
+                GraphMode.IMPLICIT -> strings.graphModeImplicit
+                GraphMode.POLAR -> strings.graphModePolar
+                GraphMode.PARAM -> if (isPortuguese) "Paramétrica" else "Parametric"
+                else -> strings.graphMode2d
+            }
+            val visibleCount = state.curves.count { it.visible && it.exprRaw.isNotBlank() }
+            val vp = state.viewport
+            strings.graphSummary2d(
+                modeLabel,
+                visibleCount,
+                fmtCompact(vp.xMin),
+                fmtCompact(vp.xMax),
+                fmtCompact(vp.yMin),
+                fmtCompact(vp.yMax)
+            )
+        }
+        GraphMode.THREE_D -> {
+            val xMin = state.domain3dXMin.trim().ifEmpty { "-3" }
+            val xMax = state.domain3dXMax.trim().ifEmpty { "3" }
+            val yMin = state.domain3dYMin.trim().ifEmpty { "-3" }
+            val yMax = state.domain3dYMax.trim().ifEmpty { "3" }
+            val res = state.eval3dResult
+            val zSummary = when {
+                res == null -> null
+                !res.ok -> strings.graph3dErrorBadge
+                res.zMin.isFinite() && res.zMax.isFinite() -> {
+                    val zLo = min(res.zMin, res.zMax)
+                    val zHi = max(res.zMin, res.zMax)
+                    if (abs(zHi - zLo) < 1e-12) {
+                        strings.graphSummary3dZConstant(fmtCompact(zLo))
+                    } else {
+                        strings.graphSummary3dZRange(fmtCompact(zLo), fmtCompact(zHi))
+                    }
+                }
+                else -> null
+            }
+            strings.graphSummary3d(xMin, xMax, yMin, yMax, zSummary)
+        }
+        GraphMode.BODE -> {
+            val ctrl = state.controlResult
+            when (state.controlSubMode) {
+                ControlSubMode.BODE -> {
+                    val num = state.bodeNum.trim().ifEmpty { "1" }
+                    val den = state.bodeDen.trim().ifEmpty { "1" }
+                    val detail = when {
+                        ctrl != null && !ctrl.ok -> strings.graphSummaryControlError
+                        ctrl?.bode != null -> {
+                            val freqs = ctrl.bode.freq.filter { it.isFinite() && it > 0.0 }
+                            if (freqs.isNotEmpty()) {
+                                strings.graphSummaryBodeFreqRange(
+                                    fmtCompact(freqs.min()),
+                                    fmtCompact(freqs.max())
+                                )
+                            } else {
+                                null
+                            }
+                        }
+                        else -> null
+                    }
+                    strings.graphSummaryBode(num, den, detail)
+                }
+                ControlSubMode.NYQUIST -> {
+                    val num = state.bodeNum.trim().ifEmpty { "1" }
+                    val den = state.bodeDen.trim().ifEmpty { "1" }
+                    if (ctrl != null && !ctrl.ok) {
+                        "${strings.graphSummaryNyquist(num, den, null)}, ${strings.graphSummaryControlError}"
+                    } else {
+                        val pointCount = ctrl?.nyquist?.points?.size
+                        strings.graphSummaryNyquist(num, den, pointCount)
+                    }
+                }
+                ControlSubMode.PHASE -> {
+                    val dx = state.phaseDx.trim().ifEmpty { "0" }
+                    val dy = state.phaseDy.trim().ifEmpty { "0" }
+                    val vp = state.viewport
+                    val base = strings.graphSummaryPhase(
+                        dx,
+                        dy,
+                        fmtCompact(vp.xMin),
+                        fmtCompact(vp.xMax),
+                        fmtCompact(vp.yMin),
+                        fmtCompact(vp.yMax)
+                    )
+                    if (ctrl != null && !ctrl.ok) "$base, ${strings.graphSummaryControlError}" else base
+                }
+            }
+        }
     }
 }
 
@@ -978,6 +1148,33 @@ internal class Graph3dScratchBuffers {
     }
 }
 
+internal inline fun project3dPoint(
+    px: Float,
+    py: Float,
+    pz: Float,
+    cosY: Float,
+    sinY: Float,
+    cosP: Float,
+    sinP: Float,
+    cx: Float,
+    cy: Float,
+    scale: Float,
+    onProjected: (sx: Float, sy: Float, depth: Float) -> Unit
+): Boolean {
+    val rx = px * cosY - py * sinY
+    val ry = px * sinY + py * cosY
+    val y2 = pz * cosP + ry * sinP
+    val z2 = pz * sinP - ry * cosP
+    val denom = 3.2f - z2 * 0.65f
+    if (abs(denom) < 1e-6f) return false
+    val persp = 3.2f / denom
+    val sx = cx + rx * scale * persp
+    val sy = cy - y2 * scale * persp
+    if (!sx.isFinite() || !sy.isFinite() || !z2.isFinite()) return false
+    onProjected(sx, sy, z2)
+    return true
+}
+
 internal fun project3dGridIntoBuffers(
     res: Eval3dResult,
     cx: Float,
@@ -1057,25 +1254,21 @@ internal fun project3dGridIntoBuffers(
             val py = GraphExprHelper.normalize3dAxis(pt.y, resolvedYMin, resolvedYMax)
             val pz = (((pt.z - zMid) * invHalfZSpan).coerceIn(-1.4, 1.4)).toFloat()
 
-            val rx = px * cosY - py * sinY
-            val ry = px * sinY + py * cosY
-            val y2 = ry * cosP - pz * sinP
-            val z2 = ry * sinP + pz * cosP
-            val denom = 3.2f - z2 * 0.65f
-            if (abs(denom) < 1e-6f) {
-                valid[idx] = false
-                continue
-            }
-            val persp = 3.2f / denom
-            val sx = cx + rx * scale * persp
-            val sy = cy - y2 * scale * persp
-            if (sx.isFinite() && sy.isFinite() && z2.isFinite()) {
+            valid[idx] = project3dPoint(
+                px = px,
+                py = py,
+                pz = pz,
+                cosY = cosY,
+                sinY = sinY,
+                cosP = cosP,
+                sinP = sinP,
+                cx = cx,
+                cy = cy,
+                scale = scale
+            ) { sx, sy, depth ->
                 projX[idx] = sx
                 projY[idx] = sy
-                projDepth[idx] = z2
-                valid[idx] = true
-            } else {
-                valid[idx] = false
+                projDepth[idx] = depth
             }
         }
     }
@@ -1190,75 +1383,127 @@ private fun DrawScope.draw3dScene(
     val cosP = cos(state.pitchRad)
     val sinP = sin(state.pitchRad)
 
-    fun projectAxis(nx: Float, ny: Float, nz: Float): Offset {
-        val rx = nx * cosY - ny * sinY
-        val ry = nx * sinY + ny * cosY
-        val y2 = ry * cosP - nz * sinP
-        val z2 = ry * sinP + nz * cosP
-        val persp = 3.2f / (3.2f - z2 * 0.65f)
-        return Offset(cx + rx * scale * persp, cy - y2 * scale * persp)
-    }
-
-    // Draw 3D reference axes
-    val origin = projectAxis(0f, 0f, 0f)
-    val xEnd = projectAxis(1.2f, 0f, 0f)
-    val yEnd = projectAxis(0f, 1.2f, 0f)
-    val zEnd = projectAxis(0f, 0f, 1.2f)
-    val labelStyle = axisLabelStyle.copy(color = labelColor)
-
-    drawLine(axisColor.copy(alpha = 0.55f), origin, xEnd, 2f)
-    drawLine(axisColor.copy(alpha = 0.55f), origin, yEnd, 2f)
-    drawLine(axisColor.copy(alpha = 0.55f), origin, zEnd, 2f)
-    drawText(textMeasurer.measure("X", labelStyle), topLeft = xEnd)
-    drawText(textMeasurer.measure("Y", labelStyle), topLeft = yEnd)
-    drawText(textMeasurer.measure("Z", labelStyle), topLeft = zEnd)
-
-    if (res == null || !res.ok || res.points.size < 2 || res.points[0].size < 2) return
-
-    val nx = res.points[0].size
-    val quadCount = project3dGridIntoBuffers(
-        res = res,
-        cx = cx,
-        cy = cy,
-        scale = scale,
-        yawRad = state.yawRad,
-        pitchRad = state.pitchRad,
-        buffers = buffers
-    )
-    if (quadCount == 0) return
-
-    val path = buffers.quadPath
-    val wireStroke = buffers.wireStroke
-    val wireColor = Color.Black.copy(alpha = 0.26f)
-    val projX = buffers.projX
-    val projY = buffers.projY
-    val quadTopLeft = buffers.quadTopLeft
-    val quadZNorm = buffers.quadZNorm
-    val quadOrder = buffers.quadOrder
-
-    for (k in 0 until quadCount) {
-        val q = quadOrder[k]
-        val tl = quadTopLeft[q]
-        val tr = tl + 1
-        val bl = tl + nx
-        val br = bl + 1
-
-        path.rewind()
-        path.moveTo(projX[tl], projY[tl])
-        path.lineTo(projX[tr], projY[tr])
-        path.lineTo(projX[br], projY[br])
-        path.lineTo(projX[bl], projY[bl])
-        path.close()
-
-        val zNorm = quadZNorm[q]
-        val fill = if (zNorm < 0.5f) {
-            lerpColor(lowColor, midColor, zNorm * 2f)
-        } else {
-            lerpColor(midColor, highColor, (zNorm - 0.5f) * 2f)
+    fun projectAxis(nx: Float, ny: Float, nz: Float): Offset? {
+        var out: Offset? = null
+        project3dPoint(
+            px = nx,
+            py = ny,
+            pz = nz,
+            cosY = cosY,
+            sinY = sinY,
+            cosP = cosP,
+            sinP = sinP,
+            cx = cx,
+            cy = cy,
+            scale = scale
+        ) { sx, sy, _ ->
+            out = Offset(sx, sy)
         }
-        drawPath(path, color = fill.copy(alpha = 0.88f))
-        drawPath(path, color = wireColor, style = wireStroke)
+        return out
     }
+
+    // Project 3D reference axes using the exact same Z-up camera math as surface vertices
+    val origin = projectAxis(0f, 0f, 0f)
+    val xInner = projectAxis(1.0f, 0f, 0f)
+    val yInner = projectAxis(0f, 1.0f, 0f)
+    val zInner = projectAxis(0f, 0f, 1.0f)
+    val xEnd = projectAxis(1.25f, 0f, 0f)
+    val yEnd = projectAxis(0f, 1.25f, 0f)
+    val zEnd = projectAxis(0f, 0f, 1.25f)
+
+    // Draw subtle background reference axis lines before the surface quads
+    val bgAxisColor = axisColor.copy(alpha = 0.35f)
+    if (origin != null) {
+        if (xEnd != null) drawLine(bgAxisColor, origin, xEnd, strokeWidth = 1.6f)
+        if (yEnd != null) drawLine(bgAxisColor, origin, yEnd, strokeWidth = 1.6f)
+        if (zEnd != null) drawLine(bgAxisColor, origin, zEnd, strokeWidth = 1.6f)
+    }
+
+    if (res != null && res.ok && res.points.size >= 2 && res.points[0].size >= 2) {
+        val nx = res.points[0].size
+        val quadCount = project3dGridIntoBuffers(
+            res = res,
+            cx = cx,
+            cy = cy,
+            scale = scale,
+            yawRad = state.yawRad,
+            pitchRad = state.pitchRad,
+            buffers = buffers
+        )
+        if (quadCount > 0) {
+            val path = buffers.quadPath
+            val wireStroke = buffers.wireStroke
+            val wireColor = Color.Black.copy(alpha = 0.26f)
+            val projX = buffers.projX
+            val projY = buffers.projY
+            val quadTopLeft = buffers.quadTopLeft
+            val quadZNorm = buffers.quadZNorm
+            val quadOrder = buffers.quadOrder
+
+            for (k in 0 until quadCount) {
+                val q = quadOrder[k]
+                val tl = quadTopLeft[q]
+                val tr = tl + 1
+                val bl = tl + nx
+                val br = bl + 1
+
+                path.rewind()
+                path.moveTo(projX[tl], projY[tl])
+                path.lineTo(projX[tr], projY[tr])
+                path.lineTo(projX[br], projY[br])
+                path.lineTo(projX[bl], projY[bl])
+                path.close()
+
+                val zNorm = quadZNorm[q]
+                val fill = if (zNorm < 0.5f) {
+                    lerpColor(lowColor, midColor, zNorm * 2f)
+                } else {
+                    lerpColor(midColor, highColor, (zNorm - 0.5f) * 2f)
+                }
+                drawPath(path, color = fill.copy(alpha = 0.88f))
+                drawPath(path, color = wireColor, style = wireStroke)
+            }
+        }
+    }
+
+    // Draw foreground protruding axis tips and clamped labels after the surface quads
+    val fgAxisColor = axisColor.copy(alpha = 0.80f)
+    val labelStyle = axisLabelStyle.copy(color = labelColor, fontWeight = FontWeight.SemiBold)
+    val marginPx = 6.dp.toPx()
+    val labelNudgePx = 8.dp.toPx()
+
+    fun drawAxisTipAndLabel(inner: Offset?, end: Offset?, label: String) {
+        if (end == null) return
+        if (inner != null) {
+            drawLine(
+                color = fgAxisColor,
+                start = inner,
+                end = end,
+                strokeWidth = 2.2f,
+                cap = StrokeCap.Round
+            )
+        }
+        val measured = textMeasurer.measure(label, labelStyle)
+        val dx = if (origin != null) end.x - origin.x else 0f
+        val dy = if (origin != null) end.y - origin.y else 0f
+        val len = hypot(dx, dy)
+        val ux = if (len > 1e-3f) dx / len else 0f
+        val uy = if (len > 1e-3f) dy / len else 0f
+        val rawX = end.x + ux * labelNudgePx - measured.size.width * 0.5f
+        val rawY = end.y + uy * labelNudgePx - measured.size.height * 0.5f
+        val maxX = (size.width - measured.size.width - marginPx).coerceAtLeast(0f)
+        val maxY = (size.height - measured.size.height - marginPx).coerceAtLeast(0f)
+        val minX = marginPx.coerceAtMost(maxX)
+        val minY = marginPx.coerceAtMost(maxY)
+        drawText(
+            textLayoutResult = measured,
+            topLeft = Offset(rawX.coerceIn(minX, maxX), rawY.coerceIn(minY, maxY))
+        )
+    }
+
+    drawAxisTipAndLabel(xInner, xEnd, "X")
+    drawAxisTipAndLabel(yInner, yEnd, "Y")
+    drawAxisTipAndLabel(zInner, zEnd, "Z")
 }
 
 private fun DrawScope.drawBodeScene(
