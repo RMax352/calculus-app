@@ -10,10 +10,21 @@ Performs:
 import argparse
 import ast
 import glob
+import io
 import os
 import subprocess
 import sys
 import time
+import tokenize
+
+_FSTRING_START = getattr(tokenize, 'FSTRING_START', None)
+_FSTRING_MIDDLE = getattr(tokenize, 'FSTRING_MIDDLE', None)
+_FSTRING_END = getattr(tokenize, 'FSTRING_END', None)
+_HAS_PEP701_TOKENS = (
+    _FSTRING_START is not None
+    and _FSTRING_MIDDLE is not None
+    and _FSTRING_END is not None
+)
 
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PYTHON_DIR = os.path.join(REPO_ROOT, 'app', 'src', 'main', 'python')
@@ -127,6 +138,156 @@ def _has_exit_guard(tree):
     return _visit(tree)
 
 
+def _fstring_quote(start_tok_str):
+    if start_tok_str.endswith('"""'):
+        return '"""'
+    if start_tok_str.endswith("'''"):
+        return "'''"
+    return start_tok_str[-1]
+
+
+def _extract_source_slice(lines, start, end):
+    s_line, s_col = start
+    e_line, e_col = end
+    if s_line < 1 or e_line < s_line or e_line > len(lines):
+        return ''
+    if s_line == e_line:
+        return lines[s_line - 1][s_col:e_col]
+    parts = [lines[s_line - 1][s_col:]]
+    for line_no in range(s_line + 1, e_line):
+        parts.append(lines[line_no - 1])
+    parts.append(lines[e_line - 1][:e_col])
+    return ''.join(parts)
+
+
+def _audit_pep701_fstrings(src):
+    if not _HAS_PEP701_TOKENS:
+        return []
+
+    violations = []
+    lines = src.splitlines(keepends=True)
+    fstring_stack = []
+    prev_end = None
+    prev_tok_type = None
+
+    try:
+        tokens = tokenize.generate_tokens(io.StringIO(src).readline)
+        for tok in tokens:
+            tok_type = tok.type
+            tok_str = tok.string
+            line_no = tok.start[0]
+
+            in_top_expr = bool(
+                fstring_stack
+                and fstring_stack[-1]['expr_stack']
+                and not fstring_stack[-1]['expr_stack'][-1]['in_format_spec']
+            )
+            in_expr = in_top_expr or len(fstring_stack) > 1
+            in_single_quoted_expr = any(
+                (not frame['is_triple']) and frame['expr_stack']
+                for frame in fstring_stack
+            )
+
+            # Check explicit line-continuation backslashes between tokens inside an expression.
+            if in_expr and prev_end is not None and prev_end[0] != tok.start[0]:
+                gap = _extract_source_slice(lines, prev_end, tok.start)
+                if '\\' in gap:
+                    violations.append(
+                        'f-string expression part cannot include a backslash (line %d)' % prev_end[0]
+                    )
+
+            if tok_type == _FSTRING_START:
+                quote = _fstring_quote(tok_str)
+                for outer in fstring_stack:
+                    if outer['quote'] in quote:
+                        violations.append(
+                            'f-string expression cannot reuse outer quote %r (line %d)'
+                            % (outer['quote'], line_no)
+                        )
+                        break
+                fstring_stack.append({
+                    'quote': quote,
+                    'is_triple': len(quote) == 3,
+                    'expr_stack': [],
+                })
+            elif tok_type == _FSTRING_END:
+                if fstring_stack:
+                    fstring_stack.pop()
+            elif tok_type == tokenize.COMMENT:
+                if fstring_stack:
+                    violations.append(
+                        "f-string expression part cannot include '#' comment (line %d)" % line_no
+                    )
+            else:
+                if in_expr and '\\' in tok_str:
+                    violations.append(
+                        'f-string expression part cannot include a backslash (line %d)' % line_no
+                    )
+                elif tok_type == tokenize.STRING and in_expr:
+                    for outer in fstring_stack:
+                        if outer['quote'] in tok_str:
+                            violations.append(
+                                'f-string expression cannot reuse outer quote %r (line %d)'
+                                % (outer['quote'], line_no)
+                            )
+                            break
+                elif tok_type == _FSTRING_MIDDLE and len(fstring_stack) > 1:
+                    for outer in fstring_stack[:-1]:
+                        if outer['quote'] in tok_str:
+                            violations.append(
+                                'f-string expression cannot reuse outer quote %r (line %d)'
+                                % (outer['quote'], line_no)
+                            )
+                            break
+
+                if in_single_quoted_expr:
+                    if tok_type == tokenize.NL:
+                        if prev_tok_type != tokenize.COMMENT:
+                            violations.append(
+                                'single-quoted f-string expression cannot include a newline (line %d)'
+                                % line_no
+                            )
+                    elif '\n' in tok_str or '\r' in tok_str:
+                        violations.append(
+                            'single-quoted f-string expression cannot include a newline (line %d)'
+                            % line_no
+                        )
+
+                if fstring_stack and tok_type == tokenize.OP:
+                    expr_stack = fstring_stack[-1]['expr_stack']
+                    if tok_str == '{':
+                        if not expr_stack or expr_stack[-1]['in_format_spec']:
+                            expr_stack.append({'in_format_spec': False, 'nest_depth': 0})
+                        else:
+                            expr_stack[-1]['nest_depth'] += 1
+                    elif tok_str == '}':
+                        if expr_stack:
+                            if expr_stack[-1]['in_format_spec'] or expr_stack[-1]['nest_depth'] == 0:
+                                expr_stack.pop()
+                            else:
+                                expr_stack[-1]['nest_depth'] -= 1
+                    elif tok_str in ('(', '['):
+                        if expr_stack and not expr_stack[-1]['in_format_spec']:
+                            expr_stack[-1]['nest_depth'] += 1
+                    elif tok_str in (')', ']'):
+                        if expr_stack and not expr_stack[-1]['in_format_spec'] and expr_stack[-1]['nest_depth'] > 0:
+                            expr_stack[-1]['nest_depth'] -= 1
+                    elif tok_str == ':':
+                        if (
+                            expr_stack
+                            and not expr_stack[-1]['in_format_spec']
+                            and expr_stack[-1]['nest_depth'] == 0
+                        ):
+                            expr_stack[-1]['in_format_spec'] = True
+
+            prev_end = tok.end
+            prev_tok_type = tok_type
+    except tokenize.TokenError as exc:
+        violations.append('tokenize error: %s' % (exc,))
+
+    return violations
+
+
 def audit_python310_ast():
     py_files = sorted(glob.glob(os.path.join(PYTHON_DIR, '**', '*.py'), recursive=True))
     py_files += sorted(glob.glob(os.path.join(TESTS_DIR, '**', '*.py'), recursive=True))
@@ -135,9 +296,14 @@ def audit_python310_ast():
         rel = os.path.relpath(path, REPO_ROOT)
         try:
             with open(path, encoding='utf-8') as fh:
-                ast.parse(fh.read(), rel, feature_version=(3, 10))
+                src = fh.read()
+            ast.parse(src, rel, feature_version=(3, 10))
         except SyntaxError as exc:
             errors.append((rel, str(exc)))
+            continue
+        if _HAS_PEP701_TOKENS:
+            for msg in _audit_pep701_fstrings(src):
+                errors.append((rel, msg))
     return len(py_files), errors
 
 
