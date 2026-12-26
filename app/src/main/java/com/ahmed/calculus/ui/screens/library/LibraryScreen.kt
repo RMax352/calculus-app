@@ -360,6 +360,9 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(filteredHistory, key = { it.id }) { item ->
+                            val handoffs = remember(item.expression, item.result, item.graphableExpr) {
+                                resolveHistoryCardHandoffs(item)
+                            }
                             HistoryEntryCard(
                                 item = item,
                                 strings = strings,
@@ -367,16 +370,16 @@ fun LibraryScreen(
                                     scope.launch { historyRepository.toggleFavorite(item.id) }
                                 },
                                 onDelete = { deleteEntryWithUndo(item) },
-                                onOpenInCalculator = {
-                                    HandoffSanitizer.sanitizeCalcPayload(item.expression)?.let(onOpenInCalculator)
+                                onOpenInCalculator = handoffs.openInCalculator?.let { payload ->
+                                    { onOpenInCalculator(payload) }
                                 },
-                                onUseResult = item.result.takeIf { it.isNotBlank() }?.let { res ->
-                                    { HandoffSanitizer.sanitizeCalcPayload(res)?.let(onOpenInCalculator) }
+                                onUseResult = handoffs.useResult?.let { payload ->
+                                    { onOpenInCalculator(payload) }
                                 },
                                 onCopy = { copyWithFeedback(historyCopyPayload(item)) },
-                                onOpenInGraph = item.graphableExpr
-                                    ?.let { HandoffSanitizer.sanitizeGraphPayload(it) }
-                                    ?.let { payload -> { onOpenInGraph(payload) } }
+                                onOpenInGraph = handoffs.openInGraph?.let { payload ->
+                                    { onOpenInGraph(payload) }
+                                }
                             )
                         }
                     }
@@ -397,6 +400,9 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(filteredFavorites, key = { it.id }) { item ->
+                            val handoffs = remember(item.expression, item.result, item.graphableExpr) {
+                                resolveHistoryCardHandoffs(item)
+                            }
                             HistoryEntryCard(
                                 item = item,
                                 strings = strings,
@@ -404,16 +410,16 @@ fun LibraryScreen(
                                     scope.launch { historyRepository.toggleFavorite(item.id) }
                                 },
                                 onDelete = { deleteEntryWithUndo(item) },
-                                onOpenInCalculator = {
-                                    HandoffSanitizer.sanitizeCalcPayload(item.expression)?.let(onOpenInCalculator)
+                                onOpenInCalculator = handoffs.openInCalculator?.let { payload ->
+                                    { onOpenInCalculator(payload) }
                                 },
-                                onUseResult = item.result.takeIf { it.isNotBlank() }?.let { res ->
-                                    { HandoffSanitizer.sanitizeCalcPayload(res)?.let(onOpenInCalculator) }
+                                onUseResult = handoffs.useResult?.let { payload ->
+                                    { onOpenInCalculator(payload) }
                                 },
                                 onCopy = { copyWithFeedback(historyCopyPayload(item)) },
-                                onOpenInGraph = item.graphableExpr
-                                    ?.let { HandoffSanitizer.sanitizeGraphPayload(it) }
-                                    ?.let { payload -> { onOpenInGraph(payload) } }
+                                onOpenInGraph = handoffs.openInGraph?.let { payload ->
+                                    { onOpenInGraph(payload) }
+                                }
                             )
                         }
                     }
@@ -434,19 +440,22 @@ fun LibraryScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         items(filteredFormulas, key = { it.id }) { formula ->
+                            val handoffs = remember(formula.expression, formula.graphableExpr) {
+                                resolveFormulaCardHandoffs(formula)
+                            }
                             FormulaCard(
                                 formula = formula,
                                 isPt = isPt,
                                 strings = strings,
-                                onOpenInCalculator = {
-                                    HandoffSanitizer.sanitizeCalcPayload(formula.expression)?.let(onOpenInCalculator)
+                                onOpenInCalculator = handoffs.openInCalculator?.let { payload ->
+                                    { onOpenInCalculator(payload) }
                                 },
                                 onCopy = {
                                     copyWithFeedback(formula.latex.ifBlank { formula.expression })
                                 },
-                                onOpenInGraph = formula.graphableExpr
-                                    ?.let { HandoffSanitizer.sanitizeGraphPayload(it) }
-                                    ?.let { payload -> { onOpenInGraph(payload) } }
+                                onOpenInGraph = handoffs.openInGraph?.let { payload ->
+                                    { onOpenInGraph(payload) }
+                                }
                             )
                         }
                     }
@@ -456,6 +465,30 @@ fun LibraryScreen(
         }
     }
 }
+
+internal data class HistoryCardHandoffs(
+    val openInCalculator: CalculatorHandoffPayload?,
+    val useResult: CalculatorHandoffPayload?,
+    val openInGraph: GraphHandoffPayload?
+)
+
+internal data class FormulaCardHandoffs(
+    val openInCalculator: CalculatorHandoffPayload?,
+    val openInGraph: GraphHandoffPayload?
+)
+
+internal fun resolveHistoryCardHandoffs(item: HistoryItem): HistoryCardHandoffs =
+    HistoryCardHandoffs(
+        openInCalculator = HandoffSanitizer.sanitizeCalcPayload(item.expression),
+        useResult = item.result.takeIf { it.isNotBlank() }?.let(HandoffSanitizer::sanitizeCalcPayload),
+        openInGraph = item.graphableExpr?.let(HandoffSanitizer::sanitizeGraphPayload)
+    )
+
+internal fun resolveFormulaCardHandoffs(formula: FormulaItem): FormulaCardHandoffs =
+    FormulaCardHandoffs(
+        openInCalculator = HandoffSanitizer.sanitizeCalcPayload(formula.expression),
+        openInGraph = formula.graphableExpr?.let(HandoffSanitizer::sanitizeGraphPayload)
+    )
 
 private fun historyCopyPayload(item: HistoryItem): String = when {
     item.latex.isNotBlank() && item.resultLatex.isNotBlank() -> "${item.latex} = ${item.resultLatex}"
@@ -505,7 +538,7 @@ private fun HistoryEntryCard(
     strings: UiStrings,
     onToggleFavorite: () -> Unit,
     onDelete: () -> Unit,
-    onOpenInCalculator: () -> Unit,
+    onOpenInCalculator: (() -> Unit)?,
     onUseResult: (() -> Unit)?,
     onCopy: () -> Unit,
     onOpenInGraph: (() -> Unit)?
@@ -599,48 +632,52 @@ private fun HistoryEntryCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = onOpenInCalculator,
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 48.dp),
-                    shape = RoundedCornerShape(12.dp)
+            if (onOpenInCalculator != null || onOpenInGraph != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Calculate,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = strings.openInCalculator,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (onOpenInGraph != null) {
-                    OutlinedButton(
-                        onClick = onOpenInGraph,
-                        modifier = Modifier
-                            .weight(1f)
-                            .defaultMinSize(minHeight = 48.dp),
-                        shape = RoundedCornerShape(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ShowChart,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = strings.openInGraph,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (onOpenInCalculator != null) {
+                        FilledTonalButton(
+                            onClick = onOpenInCalculator,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Calculate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.openInCalculator,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (onOpenInGraph != null) {
+                        OutlinedButton(
+                            onClick = onOpenInGraph,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ShowChart,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.openInGraph,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }
@@ -699,7 +736,7 @@ private fun FormulaCard(
     formula: FormulaItem,
     isPt: Boolean,
     strings: UiStrings,
-    onOpenInCalculator: () -> Unit,
+    onOpenInCalculator: (() -> Unit)?,
     onCopy: () -> Unit,
     onOpenInGraph: (() -> Unit)?
 ) {
@@ -758,30 +795,30 @@ private fun FormulaCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                FilledTonalButton(
-                    onClick = onOpenInCalculator,
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 48.dp),
-                    shape = RoundedCornerShape(12.dp)
+            if (onOpenInCalculator != null && onOpenInGraph != null) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Calculate,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = strings.openInCalculator,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (onOpenInGraph != null) {
+                    FilledTonalButton(
+                        onClick = onOpenInCalculator,
+                        modifier = Modifier
+                            .weight(1f)
+                            .defaultMinSize(minHeight = 48.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Calculate,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = strings.openInCalculator,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                     OutlinedButton(
                         onClick = onOpenInGraph,
                         modifier = Modifier
@@ -801,7 +838,74 @@ private fun FormulaCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                } else {
+                }
+
+                OutlinedButton(
+                    onClick = onCopy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp),
+                    shape = RoundedCornerShape(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.ContentCopy,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = strings.copyLatex,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (onOpenInCalculator != null) {
+                        FilledTonalButton(
+                            onClick = onOpenInCalculator,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Calculate,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.openInCalculator,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    if (onOpenInGraph != null) {
+                        OutlinedButton(
+                            onClick = onOpenInGraph,
+                            modifier = Modifier
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp),
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ShowChart,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = strings.openInGraph,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                     OutlinedButton(
                         onClick = onCopy,
                         modifier = Modifier
@@ -821,28 +925,6 @@ private fun FormulaCard(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-            }
-
-            if (onOpenInGraph != null) {
-                OutlinedButton(
-                    onClick = onCopy,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .defaultMinSize(minHeight = 48.dp),
-                    shape = RoundedCornerShape(12.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ContentCopy,
-                        contentDescription = null,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = strings.copyLatex,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
                 }
             }
         }

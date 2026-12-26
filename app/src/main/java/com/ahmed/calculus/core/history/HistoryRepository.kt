@@ -7,6 +7,7 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.ahmed.calculus.core.text.SearchNormalizer
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
@@ -170,23 +171,27 @@ class HistoryRepository(
     }
 
     fun searchHistory(items: List<HistoryItem>, query: String): List<HistoryItem> {
-        val q = query.trim().lowercase()
-        if (q.isEmpty()) return items
-        return items.filter {
-            it.expression.lowercase().contains(q) || it.result.lowercase().contains(q)
+        val tokens = SearchNormalizer.tokenize(query)
+        if (tokens.isEmpty()) return items
+        return items.filter { item ->
+            SearchNormalizer.matchesAllTokens(tokens, item.expression, item.result)
         }
     }
 
     fun searchFormulas(query: String, category: FormulaCategory? = null): List<FormulaItem> {
-        val q = query.trim().lowercase()
+        val tokens = SearchNormalizer.tokenize(query)
         return builtInFormulas.filter { f ->
             (category == null || f.category == category) &&
-                (q.isEmpty() ||
-                    f.titlePt.lowercase().contains(q) ||
-                    f.titleEn.lowercase().contains(q) ||
-                    f.expression.lowercase().contains(q) ||
-                    f.descriptionPt.lowercase().contains(q) ||
-                    f.descriptionEn.lowercase().contains(q))
+                SearchNormalizer.matchesAllTokens(
+                    tokens,
+                    f.titlePt,
+                    f.titleEn,
+                    f.expression,
+                    f.descriptionPt,
+                    f.descriptionEn,
+                    f.category.labelPt,
+                    f.category.labelEn
+                )
         }
     }
 

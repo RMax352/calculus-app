@@ -68,6 +68,12 @@ data class AppSettings(
     val hapticsEnabled: Boolean = true,
     val keepScreenOn: Boolean = false
 ) {
+    fun isDynamicColorActive(dynamicColorSupported: Boolean): Boolean =
+        useDynamicColor && dynamicColorSupported && themeMode.supportsDynamicColor
+
+    fun isSeedPaletteActive(dynamicColorSupported: Boolean): Boolean =
+        themeMode.supportsSeedPalette && !isDynamicColorActive(dynamicColorSupported)
+
     companion object {
         const val MIN_FONT_SCALE = 0.85f
         const val MAX_FONT_SCALE = 1.30f

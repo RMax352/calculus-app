@@ -21,9 +21,9 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Straighten
 import androidx.compose.material.icons.rounded.Waves
 import androidx.compose.ui.graphics.vector.ImageVector
+import com.ahmed.calculus.core.text.SearchNormalizer
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.Normalizer
 
 data class SympyPayload(
     val kind: String,
@@ -826,25 +826,23 @@ object ToolsCatalog {
     fun descriptor(id: ToolId): ToolDescriptor =
         allTools.first { it.id == id }
 
-    fun normalizeQuery(text: String): String {
-        val decomposed = Normalizer.normalize(text.trim().lowercase(), Normalizer.Form.NFD)
-        return decomposed.replace(Regex("\\p{InCombiningDiacriticalMarks}+"), "")
-    }
+    fun normalizeQuery(text: String): String = SearchNormalizer.normalize(text)
 
     fun search(query: String, isPt: Boolean = true): List<ToolDescriptor> {
-        val q = normalizeQuery(query)
-        if (q.isEmpty()) return allTools
-        val tokens = q.split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val tokens = SearchNormalizer.tokenize(query)
+        if (tokens.isEmpty()) return allTools
         return allTools.filter { tool ->
-            val haystack = buildString {
-                append(normalizeQuery(tool.titlePt)).append(' ')
-                append(normalizeQuery(tool.titleEn)).append(' ')
-                append(normalizeQuery(tool.subtitlePt)).append(' ')
-                append(normalizeQuery(tool.subtitleEn)).append(' ')
-                append(normalizeQuery(tool.category.title(isPt))).append(' ')
-                tool.keywords.forEach { append(normalizeQuery(it)).append(' ') }
-            }
-            tokens.all { tk -> haystack.contains(tk) }
+            SearchNormalizer.matchesAllTokens(
+                tokens = tokens,
+                fields = buildList(5 + tool.keywords.size) {
+                    add(tool.titlePt)
+                    add(tool.titleEn)
+                    add(tool.subtitlePt)
+                    add(tool.subtitleEn)
+                    add(tool.category.title(isPt))
+                    addAll(tool.keywords)
+                }
+            )
         }
     }
 
