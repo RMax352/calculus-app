@@ -4,7 +4,12 @@ import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
+import com.ahmed.calculus.ui.components.CalcDrawerTab
+import com.ahmed.calculus.ui.components.DrawerKeySpec
 import com.ahmed.calculus.ui.components.JLatexMathInitializer
+import com.ahmed.calculus.ui.components.actionUsesLatexViewOnMount
+import com.ahmed.calculus.ui.components.buildCalculusDrawerRows
+import com.ahmed.calculus.ui.components.microHintUsesLatexViewOnMount
 import com.ahmed.calculus.ui.screens.calculator.CalculatorUiState
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
@@ -14,6 +19,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
 class LazyStartupTest {
@@ -81,5 +87,53 @@ class LazyStartupTest {
         val emptyBuffer = ExprBuffer()
         assertTrue(emptyBuffer.isEmpty())
         assertEquals("\\fgcolor{#FFA451}{\\vert}", emptyBuffer.toLatex(true))
+    }
+
+    @Test
+    fun defaultAlgebraDrawer_requiresZeroLatexViewsAndKeepsJLatexMathUnstarted() {
+        val algebraActions = buildCalculusDrawerRows(
+            tab = CalcDrawerTab.ALGEBRA,
+            invActive = false,
+            hypActive = false,
+            onToggleInv = {},
+            onToggleHyp = {}
+        ).flatten().filterIsInstance<DrawerKeySpec.Action>()
+
+        assertTrue(
+            "Default ALGEBRA drawer must mount zero primary LatexViews",
+            algebraActions.none(::actionUsesLatexViewOnMount)
+        )
+        assertTrue(
+            "Default ALGEBRA drawer must mount zero micro-hint LatexViews",
+            algebraActions.none(::microHintUsesLatexViewOnMount)
+        )
+        assertFalse("JLatexMathInitializer must remain unstarted on default ALGEBRA launch", JLatexMathInitializer.isInitStarted)
+        assertFalse("JLatexMathInitializer must remain not ready before idle prewarm", JLatexMathInitializer.isReady.value)
+    }
+
+    @Test
+    fun mainActivity_defersJLatexMathInitToIdlePrewarmOnly() {
+        val candidates = listOf(
+            File("src/main/java/com/ahmed/calculus/MainActivity.kt"),
+            File("app/src/main/java/com/ahmed/calculus/MainActivity.kt")
+        )
+        val mainActivityFile = candidates.firstOrNull { it.isFile }
+        assertNotNull("Expected MainActivity.kt source file", mainActivityFile)
+
+        val source = mainActivityFile!!.readText()
+        val initCalls = Regex("""JLatexMathInitializer\.initAsync\s*\(""").findAll(source).count()
+        assertEquals(
+            "MainActivity should only invoke JLatexMathInitializer.initAsync inside AppRuntime.prewarm()",
+            1,
+            initCalls
+        )
+        assertFalse(
+            "MainActivity must not schedule JLaTeXMath init via post-frame-1 withFrameNanos",
+            source.contains("withFrameNanos")
+        )
+        assertTrue(
+            "MainActivity must still trigger runtime.prewarm() via IdleHandler",
+            source.contains("addIdleHandler") && source.contains("runtime.prewarm()")
+        )
     }
 }

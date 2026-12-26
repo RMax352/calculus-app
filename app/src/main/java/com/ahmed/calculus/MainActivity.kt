@@ -10,7 +10,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.withFrameNanos
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.settings.AppSettings
@@ -71,11 +70,6 @@ class MainActivity : ComponentActivity() {
             val settings by runtime.settingsRepository.settings.collectAsState(
                 initial = AppSettings()
             )
-
-            LaunchedEffect(Unit) {
-                withFrameNanos { }
-                JLatexMathInitializer.initAsync(applicationContext)
-            }
 
             LaunchedEffect(settings.keepScreenOn) {
                 if (settings.keepScreenOn) {
