@@ -21,6 +21,7 @@ import com.ahmed.calculus.ui.screens.tools.ToolsViewModel
 import com.ahmed.calculus.ui.screens.tools.UnitCategory
 import com.ahmed.calculus.ui.screens.tools.Vector3dOp
 import com.ahmed.calculus.ui.screens.tools.VectorCalcOp
+import com.ahmed.calculus.ui.screens.tools.computeToolHubCardHeightDp
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -501,5 +502,56 @@ class ToolsCatalogTest {
         )
         assertNull(vm.uiState.value.practiceError)
         assertEquals("x^2", vm.uiState.value.practiceProblemExpr)
+    }
+
+    @Test
+    fun toolHubCardHeightScalesWithMathAndSystemFontScalesWithoutClipping() {
+        val compact = computeToolHubCardHeightDp(
+            cardPaddingDp = 14f,
+            titleLineHeightSp = 20f * 0.85f,
+            subtitleLineHeightSp = 17f * 0.85f,
+            mathFontScale = 0.85f,
+            systemFontScale = 0.85f
+        )
+        val default = computeToolHubCardHeightDp(
+            cardPaddingDp = 14f,
+            titleLineHeightSp = 20f,
+            subtitleLineHeightSp = 17f,
+            mathFontScale = 1.0f,
+            systemFontScale = 1.0f
+        )
+        val largeMath = computeToolHubCardHeightDp(
+            cardPaddingDp = 14f,
+            titleLineHeightSp = 20f * 1.30f,
+            subtitleLineHeightSp = 17f * 1.30f,
+            mathFontScale = 1.30f,
+            systemFontScale = 1.0f
+        )
+        val largeSystem = computeToolHubCardHeightDp(
+            cardPaddingDp = 14f,
+            titleLineHeightSp = 20f * 1.30f,
+            subtitleLineHeightSp = 17f * 1.30f,
+            mathFontScale = 1.30f,
+            systemFontScale = 1.5f
+        )
+
+        assertTrue("Compact height must respect 126dp floor: $compact", compact >= 126f)
+        assertTrue("Default height ($default) must exceed compact ($compact)", default > compact)
+        assertTrue("Large math height ($largeMath) must exceed default ($default)", largeMath > default)
+        assertTrue("Large system font height ($largeSystem) must exceed large math ($largeMath)", largeSystem > largeMath)
+
+        // Verify non-clipping room: 28dp padding + 38dp icon + 10dp spacer + 2dp gap + 1 title line + 2 subtitle lines
+        val minRequiredDefault = 28f + 38f + 10f + 2f + 20f + 2f * 17f
+        assertTrue("Default height ($default) must fit title + 2-line subtitle ($minRequiredDefault)", default >= minRequiredDefault)
+        val minRequiredLargeSystem = 28f + 38f + 10f + 2f + (20f * 1.30f * 1.5f) + 2f * (17f * 1.30f * 1.5f)
+        assertTrue("Large system height ($largeSystem) must fit scaled content ($minRequiredLargeSystem)", largeSystem >= minRequiredLargeSystem)
+    }
+
+    @Test
+    fun toolsHubGridKeysAreUniqueAcrossHeadersAndTools() {
+        val keys = mutableListOf("search", "empty")
+        ToolCategory.entries.forEach { cat -> keys.add("header_${cat.name}") }
+        ToolsCatalog.allTools.forEach { tool -> keys.add(tool.id.name) }
+        assertEquals("All LazyVerticalGrid item keys must be unique", keys.size, keys.toSet().size)
     }
 }

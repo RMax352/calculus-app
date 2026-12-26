@@ -8,6 +8,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,10 +25,8 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,7 +35,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
@@ -656,6 +654,34 @@ fun MixedLatexText(
     }
 }
 
+internal fun resolveInlineParagraphMaxWidthPx(
+    hasBoundedWidth: Boolean,
+    maxWidthConstraintPx: Int
+): Float = if (hasBoundedWidth && maxWidthConstraintPx > 0) {
+    maxWidthConstraintPx.toFloat()
+} else {
+    Float.POSITIVE_INFINITY
+}
+
+internal suspend fun resolveInlineMathBitmaps(
+    isReady: Boolean,
+    inlineMathEntries: List<Pair<Int, String>>,
+    initialCached: Map<Int, ImageBitmap>,
+    currentValue: Map<Int, ImageBitmap?>,
+    onValueUpdate: (Map<Int, ImageBitmap?>) -> Unit,
+    renderMissing: suspend (List<Pair<Int, String>>) -> Map<Int, ImageBitmap?>
+) {
+    if (currentValue != initialCached) {
+        onValueUpdate(initialCached)
+    }
+    if (!isReady) return
+    val missing = inlineMathEntries.filter { (idx, _) -> !initialCached.containsKey(idx) }
+    if (missing.isEmpty()) return
+    val resolved = initialCached.toMutableMap<Int, ImageBitmap?>()
+    resolved.putAll(renderMissing(missing))
+    onValueUpdate(resolved.toMap())
+}
+
 @Composable
 private fun MixedInlineParagraph(
     segments: List<InlineLatexSegment>,
@@ -743,31 +769,32 @@ private fun MixedInlineParagraph(
         colorArgb,
         safePaddingPx
     ) {
-        val resolved = initialCached.toMutableMap<Int, ImageBitmap?>()
-        value = resolved.toMap()
-        if (!isReady) return@produceState
-        val missing = inlineMathEntries.filter { (idx, _) -> !resolved.containsKey(idx) }
-        if (missing.isEmpty()) return@produceState
-        val newlyRendered = withContext(LatexRenderDispatcher) {
-            buildMap<Int, ImageBitmap?> {
-                for ((idx, tex) in missing) {
-                    ensureActive()
-                    put(
-                        idx,
-                        LatexBitmapCache.renderOrNull(
-                            tex = tex,
-                            textSizePx = mathSizePx,
-                            colorArgb = colorArgb,
-                            displayMode = false,
-                            cacheable = true,
-                            paddingPx = safePaddingPx
+        resolveInlineMathBitmaps(
+            isReady = isReady,
+            inlineMathEntries = inlineMathEntries,
+            initialCached = initialCached,
+            currentValue = value,
+            onValueUpdate = { value = it }
+        ) { missing ->
+            withContext(LatexRenderDispatcher) {
+                buildMap<Int, ImageBitmap?> {
+                    for ((idx, tex) in missing) {
+                        ensureActive()
+                        put(
+                            idx,
+                            LatexBitmapCache.renderOrNull(
+                                tex = tex,
+                                textSizePx = mathSizePx,
+                                colorArgb = colorArgb,
+                                displayMode = false,
+                                cacheable = true,
+                                paddingPx = safePaddingPx
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
-        resolved.putAll(newlyRendered)
-        value = resolved.toMap()
     }
 
     val renderContent: @Composable (Float) -> Unit = { maxWidthPx ->
@@ -869,18 +896,12 @@ private fun MixedInlineParagraph(
             renderContent(Float.POSITIVE_INFINITY)
         }
     } else {
-        var measuredWidthPx by remember { mutableFloatStateOf(Float.POSITIVE_INFINITY) }
-        Box(
-            modifier = modifier.onSizeChanged { size ->
-                if (size.width > 0) {
-                    val nextWidth = size.width.toFloat()
-                    if (nextWidth != measuredWidthPx) {
-                        measuredWidthPx = nextWidth
-                    }
-                }
-            }
-        ) {
-            renderContent(measuredWidthPx)
+        BoxWithConstraints(modifier = modifier) {
+            val maxWidthPx = resolveInlineParagraphMaxWidthPx(
+                hasBoundedWidth = constraints.hasBoundedWidth,
+                maxWidthConstraintPx = constraints.maxWidth
+            )
+            renderContent(maxWidthPx)
         }
     }
 }

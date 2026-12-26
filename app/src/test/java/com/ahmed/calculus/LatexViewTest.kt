@@ -357,4 +357,91 @@ class LatexViewTest {
         assertEquals((14f * 1.20f).sp, unspecifiedStyle.fontSize)
         assertEquals(FontWeight.Medium, unspecifiedStyle.fontWeight)
     }
+
+    @Test
+    fun resolveInlineParagraphMaxWidthPx_usesBoundedWidthAndFallsBackToInfinity() {
+        assertEquals(720f, resolveInlineParagraphMaxWidthPx(hasBoundedWidth = true, maxWidthConstraintPx = 720), 1e-3f)
+        assertEquals(1f, resolveInlineParagraphMaxWidthPx(hasBoundedWidth = true, maxWidthConstraintPx = 1), 1e-3f)
+        assertEquals(
+            Float.POSITIVE_INFINITY,
+            resolveInlineParagraphMaxWidthPx(hasBoundedWidth = false, maxWidthConstraintPx = Int.MAX_VALUE),
+            0f
+        )
+        assertEquals(
+            Float.POSITIVE_INFINITY,
+            resolveInlineParagraphMaxWidthPx(hasBoundedWidth = true, maxWidthConstraintPx = 0),
+            0f
+        )
+    }
+
+    @Test
+    fun resolveInlineMathBitmaps_skipsRedundantStateWriteOnFullCacheHit() = runBlocking {
+        val cachedA = FakeImageBitmap(40, 18)
+        val cachedB = FakeImageBitmap(52, 20)
+        val initialCached: Map<Int, ImageBitmap> = mapOf(1 to cachedA, 3 to cachedB)
+        val writes = mutableListOf<Map<Int, ImageBitmap?>>()
+        var renderCalls = 0
+
+        resolveInlineMathBitmaps(
+            isReady = true,
+            inlineMathEntries = listOf(1 to "x^2", 3 to "\\nabla f"),
+            initialCached = initialCached,
+            currentValue = initialCached,
+            onValueUpdate = { writes.add(it) },
+            renderMissing = {
+                renderCalls++
+                emptyMap()
+            }
+        )
+
+        assertEquals("Full cache hit must perform zero state writes", 0, writes.size)
+        assertEquals("Full cache hit must not invoke renderer", 0, renderCalls)
+    }
+
+    @Test
+    fun resolveInlineMathBitmaps_rendersOnlyMissingEntriesAndResetsStaleKeyState() = runBlocking {
+        val cachedA = FakeImageBitmap(40, 18)
+        val renderedB = FakeImageBitmap(60, 22)
+        val initialCached: Map<Int, ImageBitmap> = mapOf(1 to cachedA)
+        val writes = mutableListOf<Map<Int, ImageBitmap?>>()
+        var requestedMissing: List<Pair<Int, String>> = emptyList()
+
+        // Initial composition with 1 cached and 1 missing -> single write after render
+        resolveInlineMathBitmaps(
+            isReady = true,
+            inlineMathEntries = listOf(1 to "x^2", 3 to "\\int f(x)dx"),
+            initialCached = initialCached,
+            currentValue = initialCached,
+            onValueUpdate = { writes.add(it) },
+            renderMissing = { missing ->
+                requestedMissing = missing
+                mapOf(3 to renderedB)
+            }
+        )
+
+        assertEquals(listOf(3 to "\\int f(x)dx"), requestedMissing)
+        assertEquals(1, writes.size)
+        assertEquals(mapOf<Int, ImageBitmap?>(1 to cachedA, 3 to renderedB), writes[0])
+
+        // Key change where currentValue holds stale map from previous key, all new entries cached -> 1 reset write
+        val staleValue: Map<Int, ImageBitmap?> = mapOf(99 to FakeImageBitmap(10, 10))
+        val keyChangeWrites = mutableListOf<Map<Int, ImageBitmap?>>()
+        var keyChangeRenders = 0
+
+        resolveInlineMathBitmaps(
+            isReady = true,
+            inlineMathEntries = listOf(1 to "x^2"),
+            initialCached = initialCached,
+            currentValue = staleValue,
+            onValueUpdate = { keyChangeWrites.add(it) },
+            renderMissing = {
+                keyChangeRenders++
+                emptyMap()
+            }
+        )
+
+        assertEquals(1, keyChangeWrites.size)
+        assertEquals(initialCached, keyChangeWrites[0])
+        assertEquals(0, keyChangeRenders)
+    }
 }

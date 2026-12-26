@@ -11,19 +11,21 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -75,6 +77,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -118,6 +121,7 @@ import com.ahmed.calculus.ui.screens.graph.GraphExprHelper
 import com.ahmed.calculus.ui.theme.LocalAdaptiveLayout
 import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 import com.ahmed.calculus.ui.theme.LocalIsPortuguese
+import com.ahmed.calculus.ui.theme.LocalMathFontScale
 import com.ahmed.calculus.ui.theme.LocalUiStrings
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -715,8 +719,41 @@ internal fun resolveCalcCandidate(
 }
 
 // =============================================================================
-// Hub Mode: Instant Search + 4 Categorized 2-Column M3E Tonal Card Grids
+// Hub Mode: Instant Search + Virtualized Categorized M3E Tonal Card Grid
 // =============================================================================
+
+private val ToolHubGridSpacing = 10.dp
+private const val ToolHubCardMinHeightDp = 126f
+private const val ToolHubCardIconBadgeDp = 38f
+private const val ToolHubCardIconSpacerDp = 10f
+private const val ToolHubCardTextGapDp = 2f
+private const val ToolHubCardSafetyBufferDp = 4f
+private const val ToolHubCardMathLineHeightFactor = 1.65f
+private const val ToolHubCardSubtitleMathSizeSp = 12.5f
+
+internal fun computeToolHubCardHeightDp(
+    cardPaddingDp: Float,
+    titleLineHeightSp: Float,
+    subtitleLineHeightSp: Float,
+    mathSizeSp: Float = ToolHubCardSubtitleMathSizeSp,
+    mathFontScale: Float = 1f,
+    systemFontScale: Float = 1f
+): Float {
+    val safeSystemScale = systemFontScale.coerceAtLeast(0.5f)
+    val safeMathScale = mathFontScale.coerceAtLeast(0.5f)
+    val chromeDp = cardPaddingDp * 2f +
+        ToolHubCardIconBadgeDp +
+        ToolHubCardIconSpacerDp +
+        ToolHubCardTextGapDp +
+        ToolHubCardSafetyBufferDp
+    val titleHeightDp = titleLineHeightSp * safeSystemScale
+    val subtitleLineSp = maxOf(
+        subtitleLineHeightSp,
+        mathSizeSp * safeMathScale * ToolHubCardMathLineHeightFactor
+    )
+    val subtitleHeightDp = subtitleLineSp * 2f * safeSystemScale
+    return (chromeDp + titleHeightDp + subtitleHeightDp).coerceAtLeast(ToolHubCardMinHeightDp)
+}
 
 @Composable
 private fun ToolsHubView(
@@ -729,83 +766,113 @@ private fun ToolsHubView(
     val grouped = remember(query, isPt) {
         ToolsCatalog.groupedByCategory(query, isPt)
     }
+    val sectionTopExtraSpacing = (layout.categorySectionSpacing - ToolHubGridSpacing).coerceAtLeast(0.dp)
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = layout.screenHorizontalPadding, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(layout.categorySectionSpacing)
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(layout.toolGridColumns),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = layout.screenHorizontalPadding,
+            top = 8.dp,
+            end = layout.screenHorizontalPadding,
+            bottom = 24.dp
+        ),
+        horizontalArrangement = Arrangement.spacedBy(ToolHubGridSpacing),
+        verticalArrangement = Arrangement.spacedBy(ToolHubGridSpacing)
     ) {
         // Instant M3E Search Bar
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = if (isPt) "Limpar" else "Clear")
-                    }
-                }
-            },
-            placeholder = {
-                Text(
-                    text = if (isPt) "Buscar entre 15 ferramentas (vigas, Laplace, vetores...)"
-                    else "Search 15 tools (beams, Laplace, vectors...)",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
-        )
-
-        if (grouped.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+        item(
+            key = "search",
+            span = { GridItemSpan(maxLineSpan) },
+            contentType = "search"
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(32.dp)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = if (isPt) "Limpar" else "Clear")
+                        }
+                    }
+                },
+                placeholder = {
                     Text(
-                        text = if (isPt) "Nenhuma ferramenta encontrada para \"$query\""
-                        else "No tools matched \"$query\"",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = if (isPt) "Buscar entre 15 ferramentas (vigas, Laplace, vetores...)"
+                        else "Search 15 tools (beams, Laplace, vectors...)",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+            )
+        }
+
+        if (grouped.isEmpty()) {
+            item(
+                key = "empty",
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = "empty"
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = sectionTopExtraSpacing)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(
+                            text = if (isPt) "Nenhuma ferramenta encontrada para \"$query\""
+                            else "No tools matched \"$query\"",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         } else {
             grouped.forEach { (category, tools) ->
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item(
+                    key = "header_${category.name}",
+                    span = { GridItemSpan(maxLineSpan) },
+                    contentType = "header"
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 4.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 4.dp,
+                                end = 4.dp,
+                                top = sectionTopExtraSpacing
+                            )
                     ) {
                         Icon(
                             imageVector = category.icon,
@@ -820,36 +887,23 @@ private fun ToolsHubView(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
+                }
 
-                    // Adaptive M3E tonal card grid (2 columns < 600dp, 3 columns >= 600dp)
-                    val columns = layout.toolGridColumns
-                    tools.chunked(columns).forEach { rowItems ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Max),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            rowItems.forEach { tool ->
-                                ToolHubCard(
-                                    tool = tool,
-                                    isPt = isPt,
-                                    onClick = { onSelectTool(tool.id) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                )
-                            }
-                            repeat(columns - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
+                // Adaptive M3E tonal card grid (2 columns < 600dp, 3 columns >= 600dp)
+                items(
+                    items = tools,
+                    key = { tool -> tool.id.name },
+                    contentType = { "tool_card" }
+                ) { tool ->
+                    ToolHubCard(
+                        tool = tool,
+                        isPt = isPt,
+                        onClick = { onSelectTool(tool.id) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
-
-        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -861,9 +915,40 @@ private fun ToolHubCard(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalCalculusDesignTokens.current
+    val density = LocalDensity.current
+    val mathFontScale = LocalMathFontScale.current
+    val titleStyle = MaterialTheme.typography.titleSmall
+    val subtitleStyle = MaterialTheme.typography.bodySmall
+    val titleLineHeightSp = if (titleStyle.lineHeight.isSp) {
+        titleStyle.lineHeight.value
+    } else {
+        20f * mathFontScale
+    }
+    val subtitleLineHeightSp = if (subtitleStyle.lineHeight.isSp) {
+        subtitleStyle.lineHeight.value
+    } else {
+        17f * mathFontScale
+    }
+    val cardHeight = remember(
+        tokens.toolCardPadding,
+        titleLineHeightSp,
+        subtitleLineHeightSp,
+        mathFontScale,
+        density.fontScale
+    ) {
+        computeToolHubCardHeightDp(
+            cardPaddingDp = tokens.toolCardPadding.value,
+            titleLineHeightSp = titleLineHeightSp,
+            subtitleLineHeightSp = subtitleLineHeightSp,
+            mathSizeSp = ToolHubCardSubtitleMathSizeSp,
+            mathFontScale = mathFontScale,
+            systemFontScale = density.fontScale
+        ).dp
+    }
+
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 126.dp),
+        modifier = modifier.height(cardHeight),
         shape = RoundedCornerShape(tokens.toolCardCornerRadius),
         color = tokens.toolCardContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -892,7 +977,7 @@ private fun ToolHubCard(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = tool.title(isPt),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = titleStyle,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
@@ -900,10 +985,10 @@ private fun ToolHubCard(
                 )
                 MixedLatexText(
                     text = tool.subtitleDisplay(isPt),
-                    textStyle = MaterialTheme.typography.bodySmall,
+                    textStyle = subtitleStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textSizeSp = 12f,
-                    mathSizeSp = 12.5f,
+                    mathSizeSp = ToolHubCardSubtitleMathSizeSp,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     paddingPx = 1
