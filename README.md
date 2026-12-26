@@ -22,12 +22,12 @@
 
 <p align="center">
   <a href="https://github.com/RMax352/calculus-app/releases/latest">
-    <img alt="Baixar APK (ARM64)" src="https://img.shields.io/badge/BAIXAR%20APK-Android%20ARM64%20(20.44%20MB)-003320?style=for-the-badge" height="48">
+    <img alt="Baixar APK (ARM64)" src="https://img.shields.io/badge/BAIXAR%20APK-Android%20ARM64%20(20.53%20MB)-003320?style=for-the-badge" height="48">
   </a>
 </p>
 
 <p align="center">
-  <sub>Versão atual: <code>v2.3.0-compose-m3e</code> (<code>versionCode 330</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
+  <sub>Versão atual: <code>v2.4.0-compose-m3e</code> (<code>versionCode 340</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
 </p>
 
 ---
@@ -52,7 +52,7 @@ Todas as imagens abaixo são capturas diretas da versão `2.3.0-compose-m3e` exe
 
 ## O que Mudou em Relação ao `d/dx` Original
 
-| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.3.0) |
+| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.4.0) |
 | :--- | :--- | :--- |
 | **Interface (UI)** | WebView único (`index.html` + JS) | 100% nativo em **Kotlin + Jetpack Compose Material 3 Expressive** (semente `#003320`, Light, Dark, True OLED e Dynamic Color) |
 | **Renderização LaTeX** | KaTeX + MathLive em WebView | **JLaTeXMath-Android** nativo offline com inicialização assíncrona e cache LRU de bitmaps |
@@ -60,7 +60,7 @@ Todas as imagens abaixo são capturas diretas da versão `2.3.0-compose-m3e` exe
 | **Cálculo Numérico e Gráficos** | JavaScript / Python | **Rust nativo (`libcalc_core.so` via JNI)**: avaliador escalar (`DEG/RAD/GRAD`, `!`, `%`), plotagem 2D adaptativa com detecção de descontinuidades, polar, paramétrica, **Marching Squares implícito**, 3D e Controle (Bode, Nyquist, Plano de Fase RK4) |
 | **Passo a Passo** | Saída compacta focada em síntese | Nova camada **`pedagogy.py`** integrada ao `api.py`: gera `problemLatex`, `formulaLatex`, `substitutionLatex`, `verificationLatex` e explicação didática (`Didático` / `Resumido`) sem vazamento de árabe em `pt-BR`/`en` |
 | **Organização de Ferramentas** | Abas separadas | **Hub de Engenharia** categorizado com busca instantânea e 15 ferramentas verificadas |
-| **Tamanho e Privacidade** | APK ~30 MB, sem `INTERNET` | **20.44 MB** com R8 (`minifyEnabled` + `shrinkResources`) + Baseline Profile, **0** permissões `INTERNET`, **0** instâncias de `WebView` |
+| **Tamanho e Privacidade** | APK ~30 MB, sem `INTERNET` | **20.53 MB** com R8 (`minifyEnabled` + `shrinkResources`) + Baseline Profile, **0** permissões `INTERNET`, **0** instâncias de `WebView` |
 
 ---
 
@@ -100,10 +100,10 @@ Todas as 15 ferramentas (80 payloads de teste) foram validadas contra o motor Py
 
 ## Instalação no Android (APK Pronto)
 
-1. Acesse a [página de Releases](https://github.com/RMax352/calculus-app/releases/latest) e baixe `calculus-m3e-v2.3.0-arm64.apk` (`20.44 MB`).
+1. Acesse a [página de Releases](https://github.com/RMax352/calculus-app/releases/latest) e baixe `calculus-m3e-v2.4.0-arm64.apk` (`20.53 MB`).
 2. *(Opcional)* Verifique a integridade comparando com `SHA256SUMS.txt`:
    ```text
-   572c06d3e72efa4c5d8eeddc093bd0d7e0759bf534b03ff9e336e08cb34d2a91  calculus-m3e-v2.3.0-arm64.apk
+   cd3f3542218f1a519e5ed2a880c031dc4541103fa93f865b24fe3d02b1226509  calculus-m3e-v2.4.0-arm64.apk
    ```
 3. Abra o arquivo no gerenciador de arquivos do Android, permita a instalação de fontes desconhecidas se solicitado e instale.
 
@@ -135,7 +135,7 @@ O APK gerado fica em `app/build/outputs/apk/release/app-release.apk`.
 
 ### Executando os Testes
 ```bash
-# Testes unitários do núcleo Rust (57 testes)
+# Testes unitários do núcleo Rust (68 testes)
 cd rust && cargo test --release
 
 # Validação sintática estrita para Python 3.10 (versão embutida no Chaquopy)
@@ -149,7 +149,7 @@ PYTHONPATH=. python3 ../../../../tests/step_suite.py
 PYTHONPATH=. python3 ../../../../tests/ode_suite.py
 PYTHONPATH=. python3 ../../../../tests/laplace_suite.py
 
-# Testes unitários JVM Kotlin (225 testes)
+# Testes unitários JVM Kotlin (329 testes)
 cd ../../../..
 ./gradlew :app:testDebugUnitTest
 ```
@@ -159,13 +159,13 @@ cd ../../../..
 ## Cobertura de Testes e Limitações Conhecidas (Relato Honesto)
 
 ### O que está verificado
-- **Rust (`calc-core`):** `57/57` testes passando (`cargo test --release`, CI `51226507360`).
-- **Kotlin JVM:** `225/225` testes passando (`0` falhas/erros no Colab e na CI).
-- **Python / SymPy (AST 3.10):** `21/21` suítes de *fast-tier* aprovadas na CI (incluindo `pedagogy_suite.py`, `valid_suite.py`, `step_suite.py`, `ode_suite.py`, `ode_steps_suite.py`, `laplace_suite.py`, `la_suite.py`, `ctrl_suite.py`, `lazy_import_suite.py` e `cross_layer_contract_suite.py`).
-- **Auditoria no APK e em dispositivo real (`v2.3.0-compose-m3e`):** `aapt2 dump permissions` confirma 0 permissões `INTERNET`, `0` referências a `WebView`, `libcalc_core.so` e `assets/dexopt/baseline.prof`/`baseline.profm` presentes, `0` erros no `logcat` sob R8 e verificação visual das 4 telas principais mais Configurações em smartphone físico.
+- **Rust (`calc-core`):** `68/68` testes passando (`cargo test --release`, CI `52013826447`).
+- **Kotlin JVM:** suíte `:app:testDebugUnitTest` + `:app:lintDebug` + compilação de `:baselineprofile` verdes na CI `52013826447` (`329` métodos `@Test`).
+- **Python / SymPy (AST 3.10):** `23/23` suítes de *fast-tier* aprovadas na CI `52013826447` (`0` falhas, `0` timeouts).
+- **Auditoria no APK (`v2.4.0-compose-m3e`):** compilação `arm64-v8a` via Colab CLI com `aapt2 dump permissions` confirmando 0 permissões `INTERNET`/`ACCESS_NETWORK_STATE`/`CHANGE_NETWORK_STATE`/`ACCESS_WIFI_STATE`, `0` referências a `WebView`, `libcalc_core.so` (`704,768` B) e `assets/dexopt/baseline.prof` (`6,419` B) / `baseline.profm` (`611` B) presentes.
 
-### Limitações conhecidas na v2.3.0
-- **Tempo de inicialização a frio (*cold start*):** As 3 medições reais da `v2.3.0-compose-m3e` via `am start -W` no dispositivo registraram `774 ms`, `550 ms` e `523 ms` (média de `616 ms`, redução frente aos `812 ms` médios da `v2.1.0`), ainda acima da meta interna de `< 450 ms`.
+### Limitações conhecidas na v2.4.0
+- **Tempo de inicialização a frio (*cold start*):** As medições anteriores na `v2.3.0-compose-m3e` via `am start -W` em dispositivo físico registraram média de `616 ms` (`774 ms`, `550 ms`, `523 ms`); a `v2.4.0` inclui otimizações de inicialização (`#79`, `#80`, `#82`), mas ainda não foi re-medida em dispositivo físico.
 - **ABI publicada:** Apenas `arm64-v8a` está disponível pré-compilado na Release; outras arquiteturas exigem build local.
 - **Idiomas na interface Compose:** A interface nativa e a camada pedagógica cobrem `pt-BR` e `en` (os demais idiomas do `d/dx` original ainda não foram portados para o app Compose).
 
