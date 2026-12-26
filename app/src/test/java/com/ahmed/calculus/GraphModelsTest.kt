@@ -1,5 +1,7 @@
 package com.ahmed.calculus.ui.screens.graph
 
+import com.ahmed.calculus.core.expr.MathFunctionRegistry
+import com.ahmed.calculus.core.handoff.HandoffSanitizer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -124,9 +126,26 @@ class GraphModelsTest {
         assertEquals("a*x + pi", GraphExprHelper.normalizeForRust("ax + π"))
         assertEquals("sin(theta) - 2*x", GraphExprHelper.normalizeForRust("sin(θ) − 2×x"))
         assertTrue(GraphExprHelper.containsVarY("x^2 + y^2 = 9"))
+        assertTrue(GraphExprHelper.containsVarY("xy"))
         assertFalse(GraphExprHelper.containsVarY("sin(x) + 1"))
         assertEquals("(x^2 + y^2)-(9)", GraphExprHelper.normalizeImplicitForRust("x^2 + y^2 = 9"))
         assertNull(GraphExprHelper.normalizeImplicitForRust("   "))
+    }
+
+    @Test
+    fun normalizeForRust_matchesHandoffUnicodeDashesAndPreservesAllRegistryFunctions() {
+        val enDashExpr = "x^2 \u2013 2*x + 1"
+        val emDashExpr = "sin(theta) \u2014 cos(x)"
+        assertEquals(HandoffSanitizer.normalizeUnicodeMath(enDashExpr), GraphExprHelper.normalizeForRust(enDashExpr))
+        assertEquals("x^2 - 2*x + 1", GraphExprHelper.normalizeForRust(enDashExpr))
+        assertEquals(HandoffSanitizer.normalizeUnicodeMath(emDashExpr), GraphExprHelper.normalizeForRust(emDashExpr))
+        assertEquals("sin(theta) - cos(x)", GraphExprHelper.normalizeForRust(emDashExpr))
+
+        assertEquals(38, MathFunctionRegistry.KNOWN_FUNCS.size)
+        for (fn in MathFunctionRegistry.KNOWN_FUNCS) {
+            val expr = if (fn in setOf("atan2", "min", "max", "mod")) "$fn(x, 2)" else "$fn(x)"
+            assertEquals(expr, GraphExprHelper.normalizeForRust(expr))
+        }
     }
 
     @Test

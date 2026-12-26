@@ -1,6 +1,7 @@
 package com.ahmed.calculus.ui.screens.graph
 
 import com.ahmed.calculus.core.expr.ExprBuffer
+import com.ahmed.calculus.core.expr.MathExprSyntax
 import com.ahmed.calculus.core.expr.MathFunctionRegistry
 import com.ahmed.calculus.core.rust.ControlResult
 import com.ahmed.calculus.core.rust.CurveSpec
@@ -349,14 +350,7 @@ object GraphExprHelper {
     private val VAR_Y_REGEX = Regex("(?<![A-Za-z_])y(?![A-Za-z0-9_])")
 
     fun normalizeForRust(raw: String): String {
-        val base = raw.trim()
-            .replace('×', '*')
-            .replace('·', '*')
-            .replace('−', '-')
-            .replace('÷', '/')
-            .replace("π", "pi")
-            .replace("τ", "tau")
-            .replace("θ", "theta")
+        val base = MathExprSyntax.normalizeUnicodeMath(raw)
         if (base.isEmpty()) return ""
         return IDENT_REGEX.replace(base) { match ->
             val word = match.value

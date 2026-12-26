@@ -2,6 +2,8 @@ package com.ahmed.calculus.core.handoff
 
 import androidx.compose.runtime.saveable.SaverScope
 import com.ahmed.calculus.core.expr.ExprBuffer
+import com.ahmed.calculus.core.expr.MathExprSyntax
+import com.ahmed.calculus.core.expr.MathFunctionRegistry
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.screens.graph.GraphExprHelper
@@ -112,6 +114,109 @@ class HandoffSanitizerTest {
         val buf = ExprBuffer()
         buf.setExpression(accepted.expression)
         assertEquals("sin(x)+((pi)/(2))", buf.toSympyCmd())
+    }
+
+    @Test
+    fun sanitizeCalcAndGraphPayload_acceptEveryMathFunctionRegistryEntryAndRoundTripExprBuffer() {
+        assertEquals(38, MathFunctionRegistry.KNOWN_FUNCS.size)
+
+        val binaryFuncs = setOf("atan2", "min", "max", "mod")
+        for (fn in MathFunctionRegistry.KNOWN_FUNCS) {
+            val expr = when (fn) {
+                "atan2" -> "atan2(y, x)"
+                in binaryFuncs -> "$fn(x, 2)"
+                else -> "$fn(x)"
+            }
+
+            val calcPayload = HandoffSanitizer.sanitizeCalcPayload(expr)
+            assertNotNull("Expected sanitizeCalcPayload to accept '$expr'", calcPayload)
+            assertEquals(expr, calcPayload!!.expression)
+
+            val graphPayload = HandoffSanitizer.sanitizeGraphPayload(expr)
+            assertNotNull("Expected sanitizeGraphPayload to accept '$expr'", graphPayload)
+
+            val buf = ExprBuffer()
+            buf.setExpression(calcPayload.expression)
+            val expectedSympy = expr.replace(" ", "")
+            assertEquals(
+                "Expected ExprBuffer round-trip SymPy output for '$expr'",
+                expectedSympy,
+                buf.toSympyCmd()
+            )
+            assertTrue("Expected non-empty LaTeX for '$expr'", buf.toLatex().isNotEmpty())
+        }
+
+        // Digit-containing registry functions pass while non-function digit/underscore identifiers stay rejected
+        assertEquals("atan2(y, x)", HandoffSanitizer.sanitizeCalcPayload("atan2(y, x)")?.expression)
+        assertEquals("log10(x)", HandoffSanitizer.sanitizeCalcPayload("log10(x)")?.expression)
+        assertEquals("log2(x)", HandoffSanitizer.sanitizeCalcPayload("log2(x)")?.expression)
+
+        assertNull(HandoffSanitizer.sanitizeCalcPayload("C1"))
+        assertNull(HandoffSanitizer.sanitizeCalcPayload("C1*exp(-2*x)"))
+        assertNull(HandoffSanitizer.sanitizeCalcPayload("R_A"))
+        assertNull(HandoffSanitizer.sanitizeCalcPayload("M_max"))
+        assertNull(HandoffSanitizer.sanitizeCalcPayload("log10"))
+        assertNull(HandoffSanitizer.sanitizeCalcPayload("log2"))
+        assertNull(HandoffSanitizer.sanitizeCalcPayload("atan2"))
+        assertNull(HandoffSanitizer.sanitizeCalcPayload("C1(x)"))
+        assertNull(HandoffSanitizer.sanitizeCalcPayload("R_A(x)"))
+    }
+
+    @Test
+    fun sharedCalculusCommandRegexes_parseConsistentlyAcrossHandoffAndExprBuffer() {
+        val deriv = HandoffSanitizer.inferCalculatorGraphPayload("d/dx (log10(x) + x^2)", null)
+        assertNotNull(deriv)
+        assertEquals(GraphHandoffMode.TWO_D, deriv!!.mode)
+        assertEquals("log10(x) + x^2", deriv.primaryExpression)
+
+        val derivBare = HandoffSanitizer.sanitizeGraphPayload("d/dx sin(x)")
+        assertNotNull(derivBare)
+        assertEquals("sin(x)", derivBare!!.primaryExpression)
+
+        val calcDeriv = HandoffSanitizer.sanitizeCalcPayload("d/dx (log2(x))")
+        assertNotNull(calcDeriv)
+        val buf = ExprBuffer()
+        buf.setExpression(calcDeriv!!.expression)
+        assertEquals("d/dx (log2(x))", buf.toSympyCmd())
+
+        val calcDefInt = HandoffSanitizer.sanitizeCalcPayload("integral from 0 to pi of sin(x) dx")
+        assertNotNull(calcDefInt)
+        buf.setExpression(calcDefInt!!.expression)
+        assertEquals("integral from 0 to pi of sin(x) dx", buf.toSympyCmd())
+
+        val calcIndefInt = HandoffSanitizer.sanitizeCalcPayload("integral cos(x) dx")
+        assertNotNull(calcIndefInt)
+        buf.setExpression(calcIndefInt!!.expression)
+        assertEquals("integral cos(x) dx", buf.toSympyCmd())
+
+        val calcLim = HandoffSanitizer.sanitizeCalcPayload("lim x -> 0 sin(x)/x")
+        assertNotNull(calcLim)
+        buf.setExpression(calcLim!!.expression)
+        assertEquals("lim x->0 ((sin(x))/(x))", buf.toSympyCmd())
+
+        val calcSum = HandoffSanitizer.sanitizeCalcPayload("sum n from 1 to 10 of 1/n^2")
+        assertNotNull(calcSum)
+        buf.setExpression(calcSum!!.expression)
+        assertEquals("sum n from 1 to 10 of ((1)/(n^2))", buf.toSympyCmd())
+    }
+
+    @Test
+    fun unicodeDashNormalization_matchesBetweenHandoffSanitizerAndGraphExprHelper() {
+        val samples = listOf(
+            "x^2 \u2013 2*x + 1",
+            "sin(\u03B8) \u2014 cos(\u03C0*x)",
+            "log10(x) \u2212 log2(x) \u00D7 \u03C4 \u00F7 2",
+            "x \u2013 y \u2014 1"
+        )
+        for (sample in samples) {
+            val expected = MathExprSyntax.normalizeUnicodeMath(sample)
+            assertEquals(expected, HandoffSanitizer.normalizeUnicodeMath(sample))
+            assertEquals(expected, GraphExprHelper.normalizeForRust(sample))
+        }
+
+        val graphWithDashes = HandoffSanitizer.sanitizeGraphPayload("x^2 \u2013 3*x \u2014 1")
+        assertNotNull(graphWithDashes)
+        assertEquals("x^2 - 3*x - 1", graphWithDashes!!.primaryExpression)
     }
 
     @Test
