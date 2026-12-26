@@ -407,6 +407,132 @@ ck('doit-cancel-prompt', doit_dt < 1.5, 'dt=%.3fs' % doit_dt)
 ck('doit-cancel-returns-original', doit_out.get('val') is slow_doit_expr)
 
 
+# 9) Token-scoped cancel_all(max_token=N) interrupts tokens <= N (including nested _run_capped and _doit_budget)
+#    and leaves solves with token > N untouched
+reset_state()
+orig_internal_run = api._run
+tok1_started = threading.Event()
+tok2_started = threading.Event()
+tok2_release = threading.Event()
+tok_results = {}
+
+
+def token_scoped_stub_run(kind, a, b, c, d, include_curves=True):
+    if a == 'tok1_nested':
+        class _SlowDoit:
+            def doit(self):
+                tok1_started.set()
+                for _ in range(2000):
+                    time.sleep(0.01)
+                return sp.Integer(99)
+        res_v = api._doit_budget(_SlowDoit(), secs=10)
+        return dict(ok=True, title='', steps=[], result=str(res_v))
+    if a == 'tok2_nested':
+        def inner2():
+            tok2_started.set()
+            tok2_release.wait(5.0)
+            return 'tok2_ok'
+        val, err = E._run_capped(inner2, 10)
+        return dict(ok=(err is None), title='', steps=[], result=str(val))
+    return dict(ok=True, title='', steps=[], result='0')
+
+
+api._run = token_scoped_stub_run
+try:
+    def run_tok1():
+        tok_results['tok1'] = json.loads(
+            api.run_limited('smart', 'tok1_nested', '', '', '', 15, request_token=10)
+        )
+
+    def run_tok2():
+        tok_results['tok2'] = json.loads(
+            api.run_limited('smart', 'tok2_nested', '', '', '', 15, request_token=11)
+        )
+
+    t1 = threading.Thread(target=run_tok1, daemon=True)
+    t2 = threading.Thread(target=run_tok2, daemon=True)
+    t1.start()
+    t2.start()
+    ck('token-scope-tok1-started', tok1_started.wait(2.0))
+    ck('token-scope-tok2-started', tok2_started.wait(2.0))
+    time.sleep(0.05)
+
+    # Cancel up to token 10: must interrupt tok1 (token=10) and leave tok2 (token=11) untouched
+    killed_tok = api.cancel_all(max_token=10)
+    t1.join(2.0)
+    ck('token-scope-tok1-stopped', not t1.is_alive())
+    ck('token-scope-tok2-still-running', t2.is_alive())
+    ck('token-scope-killed-positive', killed_tok >= 1, 'killed=%s' % killed_tok)
+
+    tok2_release.set()
+    t2.join(2.0)
+    ck('token-scope-tok2-finished', not t2.is_alive())
+finally:
+    tok2_release.set()
+    api._run = orig_internal_run
+
+ck(
+    'token-scope-tok1-returned-stopped',
+    tok_results.get('tok1', {}).get('ok') is False and tok_results.get('tok1', {}).get('result') == '■',
+    str(tok_results.get('tok1')),
+)
+ck(
+    'token-scope-tok2-succeeded',
+    tok_results.get('tok2', {}).get('ok') is True and tok_results.get('tok2', {}).get('result') == 'tok2_ok',
+    str(tok_results.get('tok2')),
+)
+
+
+# 10) Repeated cache-miss calls reuse bounded worker threads across api.run_limited, E._run_capped, E._run_limited,
+#     keep _CAPPED under _CAPPED_LOCK, and preserve zero thread starts on cache hits
+reset_state()
+orig_internal_run = api._run
+top_tids = set()
+capped_tids = set()
+limited_tids = set()
+
+
+def pool_reuse_stub(kind, a, b, c, d, include_curves=True):
+    top_tids.add(threading.get_ident())
+    val1, err1 = E._run_capped(lambda: threading.get_ident(), 2.0)
+    if err1 is None:
+        capped_tids.add(val1)
+    val2 = E._run_limited(lambda: threading.get_ident(), 2.0)
+    limited_tids.add(val2)
+    return dict(ok=True, title='', steps=[], result=a)
+
+
+api._run = pool_reuse_stub
+try:
+    for idx in range(25):
+        raw = api.run_limited('smart', 'pool_probe_%d' % idx, '', '', '', 5, request_token=100 + idx)
+        obj = json.loads(raw)
+        if not obj.get('ok'):
+            FAIL.append('pool-reuse-ok-%d' % idx)
+finally:
+    api._run = orig_internal_run
+
+ck('pool-top-bounded-reuse', 1 <= len(top_tids) <= api._TOP_POOL.max_workers, 'tids=%d' % len(top_tids))
+ck('pool-capped-bounded-reuse', 1 <= len(capped_tids) <= E._CAPPED_POOL.max_workers, 'tids=%d' % len(capped_tids))
+ck('pool-limited-reuses-capped-pool', 1 <= len(limited_tids) <= E._CAPPED_POOL.max_workers, 'tids=%d' % len(limited_tids))
+ck('pool-top-and-capped-disjoint', top_tids.isdisjoint(capped_tids), 'overlap=%s' % (top_tids & capped_tids))
+
+# Verify cache hit after pool warm-up starts zero threads
+thread_started.clear()
+threading.Thread.start = forbid_start
+try:
+    cached_probe = json.loads(api.run_limited('smart', 'pool_probe_0', '', '', '', 5, request_token=200))
+finally:
+    threading.Thread.start = orig_start
+ck('pool-cache-hit-ok', cached_probe.get('ok') is True and cached_probe.get('result') == 'pool_probe_0')
+ck('pool-cache-hit-zero-thread-starts', len(thread_started) == 0)
+
+with E._CAPPED_LOCK:
+    ck('pool-capped-list-drained', len(E._CAPPED) == 0, 'capped=%d' % len(E._CAPPED))
+with api._LOCK:
+    ck('pool-active-list-drained', len(api._ACTIVE) == 0, 'active=%d' % len(api._ACTIVE))
+
+
 print('---')
 if FAIL:
     print('bridge_fastpath_cancel_suite FAILED: %d (%s)' % (len(FAIL), ', '.join(FAIL)))

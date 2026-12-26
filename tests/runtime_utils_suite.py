@@ -472,6 +472,101 @@ class TestCappedRunnerAndThreadLocalState(unittest.TestCase):
         self.assertEqual(results["B"], ("y", y, True, 3 * y + 2, "y"))
 
 
+class TestBoundedWorkerPool(unittest.TestCase):
+    def test_pool_reuses_workers_and_clears_tls_after_deadline(self):
+        import threading
+        import time
+
+        class _TestDeadline(BaseException):
+            pass
+
+        pool = runtime_utils.BoundedWorkerPool("unit", max_workers=2, deadline_exc=_TestDeadline)
+        seen_tids = set()
+        seen_tokens = []
+
+        # 1) Normal tasks reuse bounded threads and observe their request token
+        for i in range(6):
+            res, err, timed_out = pool.run(
+                lambda: (threading.get_ident(), runtime_utils.get_request_token()),
+                timeout=2.0,
+                request_token=100 + i,
+            )
+            self.assertFalse(timed_out)
+            self.assertIsNone(err)
+            seen_tids.add(res[0])
+            seen_tokens.append(res[1])
+        self.assertLessEqual(len(seen_tids), 2)
+        self.assertEqual(seen_tokens, [100 + i for i in range(6)])
+
+        # 2) Timed-out task that unwinds on _TestDeadline returns worker to pool with cleared TLS
+        def slow_interruptible():
+            for _ in range(500):
+                time.sleep(0.01)
+            return "never"
+
+        res, err, timed_out = pool.run(
+            slow_interruptible,
+            timeout=0.05,
+            deadline_exc=_TestDeadline,
+            grace_rounds=2,
+            grace_timeout=0.3,
+            request_token=999,
+        )
+        self.assertTrue(timed_out)
+        self.assertIsNone(res)
+        self.assertLessEqual(pool.worker_count(), 2)
+
+        # Next task without token must NOT see stale token 999
+        res2, err2, timed_out2 = pool.run(
+            lambda: runtime_utils.get_request_token(),
+            timeout=2.0,
+            request_token=None,
+        )
+        self.assertFalse(timed_out2)
+        self.assertIsNone(err2)
+        self.assertIsNone(res2)
+
+    def test_pool_retires_stuck_worker_and_replaces_lazily(self):
+        import threading
+
+        release_stuck = threading.Event()
+
+        class _TestDeadline(BaseException):
+            pass
+
+        pool = runtime_utils.BoundedWorkerPool("retire", max_workers=1, deadline_exc=_TestDeadline)
+
+        def stuck_task():
+            # Simulate a C-extension or uninterruptible wait that ignores _TestDeadline until released
+            while not release_stuck.is_set():
+                try:
+                    release_stuck.wait(0.05)
+                except _TestDeadline:
+                    pass
+            return "done"
+
+        try:
+            res, err, timed_out = pool.run(
+                stuck_task,
+                timeout=0.03,
+                deadline_exc=_TestDeadline,
+                grace_rounds=1,
+                grace_timeout=0.05,
+                request_token=1,
+            )
+            self.assertTrue(timed_out)
+            self.assertEqual(pool.worker_count(), 0)
+
+            # Pool lazily spawns a replacement worker up to max_workers=1
+            res2, err2, timed_out2 = pool.run(lambda: 123, timeout=2.0, request_token=2)
+            self.assertFalse(timed_out2)
+            self.assertIsNone(err2)
+            self.assertEqual(res2, 123)
+            self.assertEqual(pool.worker_count(), 1)
+        finally:
+            release_stuck.set()
+
+
 if __name__ == "__main__":
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     result = unittest.TextTestRunner(verbosity=2).run(suite)

@@ -3,7 +3,14 @@
 import functools, json, math, re
 import sympy as sp
 import sys as _sys0
-from runtime_utils import get_logger, inject_async_exc, log_suppressed
+from runtime_utils import (
+    BoundedWorkerPool,
+    get_logger,
+    get_request_token,
+    inject_async_exc,
+    log_suppressed,
+    token_matches,
+)
 
 _LOG = get_logger("engine")
 try: _sys0.set_int_max_str_digits(30000)
@@ -1481,61 +1488,104 @@ def _integral_sym(expr, a=None, b=None):
 
 
 _CAPPED = []  # كل خيوط الحساب الحية (ومنها أحفاد _run_capped) عشان الإلغاء يوصلها كلها
+_CAPPED_HANDLES = []  # مقابض المهام النشطة داخل حوض الخيوط المتداخلة
 import threading as _threading
 _CAPPED_LOCK = _threading.Lock()
 _TLS = _threading.local()  # مهلة الغطاء الحالي (وقت مطلق) — الأغطية المتداخلة ترثها
-def _kill_compute():
+
+
+def _clear_capped_tls():
+    _TLS.__dict__.clear()
+    _TL.__dict__.clear()
+
+
+_CAPPED_POOL = BoundedWorkerPool(
+    "capped",
+    max_workers=8,
+    deadline_exc=_Deadline,
+    cleanup=_clear_capped_tls,
+)
+
+
+def _kill_compute(max_token=None, exclude_tokens=None):
     # يقتل كل خيط حساب لسه شغال: _Deadline BaseException فسيمبي مش بيمسكه.
-    # حقنة ممكن تتبلع من except فاضية جوه سيمبي، فبنكرر الحقن مع join محدود لحد ما يموت فعلاً.
+    # حقنة ممكن تتبلع من except فاضية جوه سيمبي، فبنكرر الحقن مع wait محدود لحد ما يموت فعلاً.
     n = 0
     for _round in range(3):
         with _CAPPED_LOCK:
-            alive = [th for th in _CAPPED if th.is_alive()]
-        if not alive: break
-        for th in alive:
-            if inject_async_exc(th, _Deadline) == 1:
+            targets = [
+                h for h in _CAPPED_HANDLES
+                if h.is_active()
+                and token_matches(h.request_token, max_token)
+                and (not exclude_tokens or h.request_token not in exclude_tokens)
+            ]
+        if not targets:
+            break
+        for h in targets:
+            if h.interrupt(_Deadline) == 1:
                 n += 1
-        for th in alive: th.join(0.3)
+        for h in targets:
+            h.wait(0.3)
     with _CAPPED_LOCK:
-        _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
+        _CAPPED_HANDLES[:] = [h for h in _CAPPED_HANDLES if h.is_active()]
+        active_threads = {h.thread for h in _CAPPED_HANDLES}
+        _CAPPED[:] = [t for t in _CAPPED if t in active_threads and t.is_alive()]
     return n
+
+
 def _run_capped(fn, secs):
-    import threading, time as _t
+    import time as _t
     # الغطاء الداخلي ميعمرش أكتر من الغلاف بتاعه: لو احنا جوه غطاء، المهلة الفعلية أقلها الباقي من الغلاف
     parent_end = getattr(_TLS, 'end', None)
     parent_forcevar = get_forcevar()
     if parent_end is not None:
         secs = max(0.05, min(secs, parent_end - _t.time()))
-    box = {}
+    parent_token = get_request_token()
     my_end = _t.time() + secs
+
     def w():
-        prev = getattr(_TLS, 'end', None); _TLS.end = my_end
-        prev_fv = get_forcevar(); set_forcevar(parent_forcevar)
+        prev = getattr(_TLS, 'end', None)
+        _TLS.end = my_end
+        prev_fv = get_forcevar()
+        set_forcevar(parent_forcevar)
         try:
-            cur = threading.current_thread()
-            with _CAPPED_LOCK:
-                _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
-                _CAPPED.append(cur)
-            box['r'] = fn()
-        except BaseException as ex: box['e'] = ex
+            return fn()
         finally:
-            if prev is None: _TLS.__dict__.pop('end', None)
-            else: _TLS.end = prev
+            if prev is None:
+                _TLS.__dict__.pop('end', None)
+            else:
+                _TLS.end = prev
             set_forcevar(prev_fv)
-    th = threading.Thread(target=w, daemon=True)
-    th.start()
-    th.join(secs)
-    # عند انتهاء الوقت: احقن وانتظر موت الخيط بحدود، وكرر لو الحقنة اتبلعت — مفيش خيط يتيم يفضل ياكل المعالج
-    for _round in range(3):
-        if not th.is_alive(): break
-        inject_async_exc(th, _Deadline)
-        th.join(0.3)
-    if th.is_alive(): return None, 'timeout'
-    if 'e' in box:
-        if isinstance(box['e'], _Deadline): return None, 'timeout'
-        return None, box['e']
-    if 'r' not in box: return None, 'timeout'
-    return box['r'], None
+
+    def _on_start(handle):
+        with _CAPPED_LOCK:
+            _CAPPED_HANDLES.append(handle)
+            _CAPPED.append(handle.thread)
+
+    def _on_finish(handle):
+        with _CAPPED_LOCK:
+            if handle in _CAPPED_HANDLES:
+                _CAPPED_HANDLES.remove(handle)
+            if handle.thread in _CAPPED:
+                _CAPPED.remove(handle.thread)
+
+    res, err, timed_out = _CAPPED_POOL.run(
+        w,
+        timeout=secs,
+        deadline_exc=_Deadline,
+        grace_rounds=3,
+        grace_timeout=0.3,
+        request_token=parent_token,
+        on_start=_on_start,
+        on_finish=_on_finish,
+    )
+    if timed_out:
+        return None, 'timeout'
+    if err is not None:
+        if isinstance(err, _Deadline):
+            return None, 'timeout'
+        return None, err
+    return res, None
 
 def _numeric_definite(f, x, A, B):
     import mpmath as _mp
@@ -2040,7 +2090,7 @@ def _multi_numeric(f, spec):
     return go(n - 1, [0.0] * len(allv))
 
 def _run_limited(fn, secs):
-    """شغّل fn في thread ووقّفه لو عدّى الوقت (نرجع للحساب العددي)."""
+    """شغّل fn في حوض الخيوط المتداخلة ووقّفه لو عدّى الوقت (نرجع للحساب العددي)."""
     res, err = _run_capped(fn, secs)
     if err == 'timeout':
         raise TimeoutError('slow')

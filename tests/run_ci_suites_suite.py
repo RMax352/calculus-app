@@ -291,8 +291,8 @@ class TestManifestAudits(unittest.TestCase):
     def test_repo_manifests_are_complete_and_drift_free(self):
         counts, errors = run_ci_suites.audit_suite_manifests()
         self.assertEqual(errors, [])
-        self.assertEqual(counts['fast'], 22)
-        self.assertEqual(counts['full'], 57)
+        self.assertEqual(counts['fast'], 23)
+        self.assertEqual(counts['full'], 58)
         self.assertEqual(counts['legacy_excluded'], 14)
 
         full_paths = {run_ci_suites._parse_suite_spec(s)[0] for s in run_ci_suites.FULL_SUITES}
@@ -472,7 +472,7 @@ class TestRunSuiteExecution(unittest.TestCase):
                 run_ci_suites.main(['--tier', 'full', '--timeout', '600'])
 
         self.assertEqual(ctx.exception.code, 0)
-        self.assertEqual(mock_run.call_count, 57)
+        self.assertEqual(mock_run.call_count, 58)
         called_specs = [call.args[0] for call in mock_run.call_args_list]
         self.assertEqual(called_specs, run_ci_suites.FULL_SUITES)
         for call in mock_run.call_args_list:

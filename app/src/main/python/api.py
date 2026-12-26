@@ -4,7 +4,16 @@ import json, math, re, sys, threading, time
 import sympy as sp
 import engine as E
 from engine import x, y, z, t, P, PR, S, InputError, SESSION, DEFS
-from runtime_utils import _powfn, fixtex, get_logger, inject_async_exc, log_suppressed, split_top_level
+from runtime_utils import (
+    BoundedWorkerPool,
+    _powfn,
+    fixtex,
+    get_logger,
+    inject_async_exc,
+    log_suppressed,
+    split_top_level,
+    token_matches,
+)
 
 _LOG = get_logger("api")
 _STRICT_PEDAGOGY = False
@@ -1680,10 +1689,24 @@ def _commit_ans(res):
     try: SESSION['ans'] = _ans_value(str(res))
     except Exception: pass
 
-def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True):
+def _clear_top_tls():
+    _TL.__dict__.clear()
+    E._TLS.__dict__.clear()
+    E._TL.__dict__.clear()
+
+
+_TOP_POOL = BoundedWorkerPool(
+    "top",
+    max_workers=4,
+    deadline_exc=E._Deadline,
+    cleanup=_clear_top_tls,
+)
+
+
+def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True, request_token=None):
     if kind == 'commit':
         _commit_ans(a); return json.dumps(dict(ok=True, title='', steps=[], result='', check=''))
-    """يشغّل run في خيط ويوقفه فعلاً (استثناء داخل الخيط) لو عدّى الوقت، عشان ما يفضلش يستهلك المعالج.
+    """يشغّل run في خيط من حوض الخيوط ويوقفه فعلاً (استثناء داخل الخيط) لو عدّى الوقت، عشان ما يفضلش يستهلك المعالج.
     kind='live' = حساب تلقائي أثناء الكتابة: بيتلغي لو اتضغط = ، وأي فشل بيرجع صامت."""
     live = (kind == 'live')
     inner = 'smart' if live else kind
@@ -1694,56 +1717,86 @@ def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True):
         if inner != 'smart' and inner not in ('live', 'overview', 'ovsec'): E.set_forcevar(None)
         return cached
     if not live:
-        precompute_clean()
-    box = {}
+        clean_max = (request_token - 1) if (request_token is not None and request_token > 0) else None
+        precompute_clean(max_token=clean_max)
+
     def w():
         _TL.live = live
-        try: box['r'] = run(inner, a, b, c, d, include_curves=include_curves)
-        except BaseException as ex: box['e'] = ex
+        try:
+            return run(inner, a, b, c, d, include_curves=include_curves)
+        finally:
+            _TL.__dict__.pop('live', None)
+
     lst = _LIVE if live else _ACTIVE
-    th = threading.Thread(target=w, daemon=True)
-    with _LOCK:
-        lst.append(th)
-    try:
-        th.start()
-        th.join(secs)
-    finally:
+    hlst = _LIVE_HANDLES if live else _ACTIVE_HANDLES
+
+    def _on_start(handle):
         with _LOCK:
-            if th in lst:
-                lst.remove(th)
+            lst.append(handle.thread)
+            hlst.append(handle)
+
+    def _on_finish(handle):
+        with _LOCK:
+            if handle.thread in lst:
+                lst.remove(handle.thread)
+            if handle in hlst:
+                hlst.remove(handle)
+
+    res, err, timed_out = _TOP_POOL.run(
+        w,
+        timeout=secs,
+        deadline_exc=E._Deadline,
+        grace_rounds=1,
+        grace_timeout=2.0,
+        request_token=request_token,
+        on_start=_on_start,
+        on_finish=_on_finish,
+    )
     silent = json.dumps(dict(ok=False, live_skip=True, title='', steps=[], result='', check=''), ensure_ascii=False)
-    if th.is_alive():
-        inject_async_exc(th, E._Deadline)
-        th.join(2)
+    if timed_out:
         if live: return silent
         return json.dumps(dict(ok=False, title="المسألة أخدت وقت طويل", steps=[], result="⏱ وقت طويل", check="", error=True), ensure_ascii=False)
-    if 'e' in box and isinstance(box['e'], E._Deadline):
+    if err is not None and isinstance(err, E._Deadline):
         if live: return silent
         return json.dumps(dict(ok=False, title="اتوقفت", steps=[], result="■", check="", error=True), ensure_ascii=False)
-    if 'e' in box:
+    if err is not None:
         if live: return silent
         return json.dumps(dict(ok=False, title="مقدرتش أحل المسألة دي", steps=[], result="⚠ تعذّر الحساب", check="", error=True), ensure_ascii=False)
-    return box['r']
+    return res
 
 
 _LIVE = []
 _ACTIVE = []
-def precompute_clean():
+_LIVE_HANDLES = []
+_ACTIVE_HANDLES = []
+
+
+def precompute_clean(max_token=None):
     # قبل أي حساب عادي (مش live): يقتل خيوط live القديمة وأي خيط حساب يتيم،
     # زي ما بيحصل على الموبايل مع أول ضغطة بعد توقف الحساب المباشر.
     with _LOCK:
-        live_threads = list(_LIVE)
-    for t_ in live_threads:
-        inject_async_exc(t_, E._Deadline)
-    E._kill_compute()
+        live_handles = [
+            h for h in _LIVE_HANDLES
+            if h.is_active() and token_matches(h.request_token, max_token)
+        ]
+        active_tokens = {
+            h.request_token for h in _ACTIVE_HANDLES
+            if h.is_active() and h.request_token is not None
+        }
+    for h_ in live_handles:
+        h_.interrupt(E._Deadline)
+    E._kill_compute(max_token=max_token, exclude_tokens=active_tokens)
 
-def cancel_all():
-    """زرار الإيقاف: يوقف كل الحسابات الشغالة فعلاً (استثناء داخل الخيوط)."""
+
+def cancel_all(max_token=None):
+    """زرار الإيقاف: يوقف كل الحسابات الشغالة فعلاً ضمن الرمز المطلوب (استثناء داخل الخيوط)."""
     n = 0
     with _LOCK:
-        active_threads = list(_ACTIVE)
-    for th in active_threads:
-        if th.is_alive():
-            if inject_async_exc(th, E._Deadline) == 1:
-                n += 1
-    return n + E._kill_compute()
+        active_handles = [
+            h for h in _ACTIVE_HANDLES
+            if h.is_active() and token_matches(h.request_token, max_token)
+        ]
+    for h in active_handles:
+        if h.interrupt(E._Deadline) == 1:
+            n += 1
+    return n + E._kill_compute(max_token=max_token)

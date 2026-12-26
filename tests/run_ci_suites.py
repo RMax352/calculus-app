@@ -44,10 +44,11 @@ CORE_SUITES = [
     'tests/laplace_suite.py',
 ]
 
-# 22 fast-tier PR suites executed in .github/workflows/ci.yml.
+# 23 fast-tier PR suites executed in .github/workflows/ci.yml.
 FAST_SUITES = [
     'tests/run_ci_suites_suite.py',
     'tests/runtime_utils_suite.py',
+    'tests/finalize_context_suite.py',
     'tests/pedagogy_suite.py',
     'tests/words_suite.py',
     'tests/why_typeset_suite.py',
@@ -70,7 +71,7 @@ FAST_SUITES = [
     'tests/bridge_fastpath_cancel_suite.py',
 ]
 
-# All 57 active SymPy suites executed in .github/workflows/nightly-sympy.yml.
+# All 58 active SymPy suites executed in .github/workflows/nightly-sympy.yml.
 FULL_SUITES = [
     'tests/analyze_suite.py',
     'tests/auto_curves_cache_suite.py',
@@ -81,6 +82,7 @@ FULL_SUITES = [
     'tests/diffform_suite.py',
     'tests/equiv_suite.py',
     'tests/failcache_suite.py',
+    'tests/finalize_context_suite.py',
     'tests/frac_suite.py',
     'tests/gen_suite.py',
     'tests/ineq_suite.py',
