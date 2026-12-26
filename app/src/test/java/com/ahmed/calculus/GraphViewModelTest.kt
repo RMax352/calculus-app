@@ -3,10 +3,12 @@ package com.ahmed.calculus.ui.screens.graph
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.handoff.GraphCurvePayload
 import com.ahmed.calculus.core.handoff.GraphHandoffMode
 import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.handoff.GraphIntegralBounds
+import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.rust.BodeData
 import com.ahmed.calculus.core.rust.ControlRequest
 import com.ahmed.calculus.core.rust.ControlResult
@@ -412,6 +414,86 @@ class GraphViewModelTest {
             assertEquals("x^2 + y^2 = 16", vm.uiState.value.curves.first().exprRaw)
             assertEquals("implicit", fake.eval2dRequests.last().exprs.first().mode)
             assertTrue(vm.uiState.value.params.isEmpty())
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun manualUpdateParamAndPauseParamAnimation_stopPlaybackWhileStepTicksKeepPlaying() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val fake = FakeGraphEvaluator()
+
+        try {
+            val vm = createViewModel(store, fake, dispatcher)
+            advanceUntilIdle()
+
+            vm.consumeInitialExpression("a*sin(x)")
+            advanceUntilIdle()
+
+            vm.togglePlayParam("a")
+            assertEquals("a", vm.uiState.value.playingParam)
+
+            // Animation ticks advance value without pausing playback
+            val beforeAnim = vm.uiState.value.params["a"]!!
+            vm.stepParamAnimation(1_000_000_000L)
+            vm.stepParamAnimation(1_032_000_000L)
+            assertEquals("a", vm.uiState.value.playingParam)
+            assertTrue(vm.uiState.value.params["a"]!! > beforeAnim)
+
+            // Manual slider drag immediately pauses playback and applies scrubbed value
+            vm.updateParam("a", 2.5)
+            assertEquals(null, vm.uiState.value.playingParam)
+            assertEquals(2.5, vm.uiState.value.params["a"]!!, 1e-9)
+
+            // Opening bounds dialog pauses active playback
+            vm.togglePlayParam("a")
+            assertEquals("a", vm.uiState.value.playingParam)
+            vm.pauseParamAnimation()
+            assertEquals(null, vm.uiState.value.playingParam)
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun invalid3dDomain_emitsSentinelAndResolvesLocalizedPtBrAndEnErrors() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val fake = FakeGraphEvaluator()
+
+        try {
+            val vm = createViewModel(store, fake, dispatcher)
+            advanceUntilIdle()
+
+            vm.setMode(GraphMode.THREE_D)
+            advanceUntilIdle()
+
+            // Set xMin = 5 while xMax = 3 (inverted domain)
+            vm.startEditing(null, GraphEditField.DOMAIN_3D_X_MIN)
+            vm.onClearEditor()
+            vm.onInsertToken(MathKeyToken.Digit('5'))
+            advanceUntilIdle()
+
+            val res = vm.uiState.value.eval3dResult
+            assertNotNull(res)
+            assertFalse(res!!.ok)
+            assertEquals(GraphViewModel.ERROR_INVALID_3D_DOMAIN, res.error)
+            assertEquals(
+                AppStrings.PtBr.graph3dInvalidDomainError,
+                resolveGraph3dError(res.error, AppStrings.PtBr)
+            )
+            assertEquals(
+                AppStrings.En.graph3dInvalidDomainError,
+                resolveGraph3dError(res.error, AppStrings.En)
+            )
+            assertEquals(
+                "Custom Rust error",
+                resolveGraph3dError("Custom Rust error", AppStrings.PtBr)
+            )
         } finally {
             store.clear()
         }

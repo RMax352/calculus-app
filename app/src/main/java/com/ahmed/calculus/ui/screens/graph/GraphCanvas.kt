@@ -58,6 +58,7 @@ import androidx.compose.ui.text.TextMeasurer
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.font.FontWeight
+import com.ahmed.calculus.ui.theme.withTabularNumerals
 import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -593,7 +594,7 @@ fun GraphCanvas(
                         }
                         Text(
                             text = "(${fmtCompact(inspected.x)}, ${fmtCompact(inspected.y)})",
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.withTabularNumerals(),
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
