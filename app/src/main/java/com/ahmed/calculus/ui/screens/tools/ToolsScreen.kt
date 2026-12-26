@@ -530,7 +530,12 @@ fun ToolsScreen(
                                             exportingPdf = true
                                             pdfExportError = false
                                             try {
-                                                val exported = SolutionExporter.shareSolutionPdf(context, cleanRes, isPt)
+                                                val exported = SolutionExporter.shareSolutionPdf(
+                                                    context = context,
+                                                    result = cleanRes,
+                                                    isPt = isPt,
+                                                    settings = settings
+                                                )
                                                 if (!exported) {
                                                     pdfExportError = true
                                                     snackbarHostState.showSnackbar(strings.pdfExportError)

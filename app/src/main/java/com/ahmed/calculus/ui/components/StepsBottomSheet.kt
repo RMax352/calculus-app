@@ -396,7 +396,12 @@ fun StepsBottomSheet(
                                 exportingPdf = true
                                 pdfExportError = false
                                 try {
-                                    val exported = SolutionExporter.shareSolutionPdf(context, result, isPt)
+                                    val exported = SolutionExporter.shareSolutionPdf(
+                                        context = context,
+                                        result = result,
+                                        isPt = isPt,
+                                        settings = settings
+                                    )
                                     if (!exported) {
                                         pdfExportError = true
                                     }

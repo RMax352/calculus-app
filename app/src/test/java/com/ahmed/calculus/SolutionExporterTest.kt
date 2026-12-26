@@ -1,5 +1,6 @@
 package com.ahmed.calculus.core.export
 
+import com.ahmed.calculus.core.sympy.StepSegment
 import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.core.sympy.SympySection
 import com.ahmed.calculus.core.sympy.SympyStep
@@ -369,5 +370,94 @@ class SolutionExporterTest {
         assertEquals("Limite", resolveStepHeaderTitle("limite sin(x)/x", "\\lim_{x\\to 0}\\frac{\\sin x}{x}"))
         assertEquals("derivada exp(x)", resolveStepHeaderTitle("derivada exp(x)", ""))
         assertEquals("Equação Quadrática", resolveStepHeaderTitle("Equação Quadrática", "x^2-4=0"))
+    }
+
+    @Test
+    fun resolveAnswerLatex_prioritizesRootsTexThenLatexThenResult() {
+        val multiRoot = SympyResult(
+            ok = true,
+            rootsTex = "x_1 = -2 \\\\ x_2 = 2",
+            latex = "\\{-2, 2\\}",
+            result = "[-2, 2]"
+        )
+        assertEquals("x_1 = -2 \\\\ x_2 = 2", resolveAnswerLatex(multiRoot))
+
+        val latexOnly = SympyResult(
+            ok = true,
+            rootsTex = "   ",
+            latex = "  \\frac{x^2}{2}  ",
+            result = "x**2/2"
+        )
+        assertEquals("\\frac{x^2}{2}", resolveAnswerLatex(latexOnly))
+
+        val resultOnly = SympyResult(
+            ok = true,
+            rootsTex = "",
+            latex = "   ",
+            result = "42"
+        )
+        assertEquals("42", resolveAnswerLatex(resultOnly))
+
+        val allBlank = SympyResult(ok = true, rootsTex = " ", latex = "", result = "  ")
+        assertEquals("", resolveAnswerLatex(allBlank))
+    }
+
+    @Test
+    fun resolveStepFallbackMixedText_serializesSegsAndStripsOuterDollars() {
+        val step = SympyStep(
+            t = "Texto em portugues ignorado quando segs existe",
+            ar = "نص عربي لا يظهر",
+            en = "English fallback ignored when segs exists",
+            segs = listOf(
+                StepSegment(k = "t", v = "  Substitua "),
+                StepSegment(k = "m", v = " \$u = x^2\$ "),
+                StepSegment(k = "t", v = "na integral"),
+                StepSegment(k = "m", v = "\$\$\\int u\\,du\$\$"),
+                StepSegment(k = "m", v = " \$\$  \$\$ "),
+                StepSegment(k = "t", v = "   ")
+            )
+        )
+
+        val serialized = resolveStepFallbackMixedText(step, isPt = false)
+        assertEquals("Substitua \$u = x^2\$ na integral \$\\int u\\,du\$", serialized)
+        assertEquals(
+            listOf(
+                InlineLatexSegment.Text("Substitua "),
+                InlineLatexSegment.InlineMath("u = x^2"),
+                InlineLatexSegment.Text(" na integral "),
+                InlineLatexSegment.InlineMath("\\int u\\,du")
+            ),
+            splitInlineLatex(serialized)
+        )
+    }
+
+    @Test
+    fun resolveStepFallbackMixedText_usesLocalizedFallbackWithoutArabicOrPortugueseLeakage() {
+        val bilingualStep = SympyStep(
+            t = "  Fatore o polinômio \$x^2 - 4\$  ",
+            ar = "حلل كثير الحدود",
+            en = "  Factor the polynomial \$x^2 - 4\$  "
+        )
+        assertEquals("Fatore o polinômio \$x^2 - 4\$", resolveStepFallbackMixedText(bilingualStep, isPt = true))
+        val enOutput = resolveStepFallbackMixedText(bilingualStep, isPt = false)
+        assertEquals("Factor the polynomial \$x^2 - 4\$", enOutput)
+        assertFalse(enOutput.contains("Fatore"))
+        assertFalse(enOutput.any { it in '\u0600'..'\u06FF' })
+
+        val ptOnlyStep = SympyStep(
+            t = "Simplifique a expressão",
+            ar = "بسّط التعبير",
+            en = "   "
+        )
+        assertEquals("Simplifique a expressão", resolveStepFallbackMixedText(ptOnlyStep, isPt = false))
+
+        val blankSegsStep = SympyStep(
+            t = "Passo PT",
+            ar = "خطوة",
+            en = "Step EN",
+            segs = listOf(StepSegment(k = "m", v = " \$\$ "), StepSegment(k = "t", v = "  "))
+        )
+        assertEquals("Step EN", resolveStepFallbackMixedText(blankSegsStep, isPt = false))
+        assertEquals("Passo PT", resolveStepFallbackMixedText(blankSegsStep, isPt = true))
     }
 }
