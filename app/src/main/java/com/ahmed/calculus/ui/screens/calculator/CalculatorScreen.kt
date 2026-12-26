@@ -12,10 +12,12 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -31,6 +33,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.AutoAwesome
@@ -63,6 +66,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ahmed.calculus.core.format.NumberFormatter
@@ -70,15 +74,47 @@ import com.ahmed.calculus.core.handoff.CalculatorHandoffPayload
 import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.history.HistoryItem
 import com.ahmed.calculus.core.i18n.AppStrings
+import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.LiveLatexEditorViewport
 import com.ahmed.calculus.ui.components.MathKeypad
 import com.ahmed.calculus.ui.components.MixedLatexText
 import com.ahmed.calculus.ui.components.StepsBottomSheet
+import com.ahmed.calculus.ui.theme.AdaptiveLayoutState
+import com.ahmed.calculus.ui.theme.LocalAdaptiveLayout
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
 import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
+import com.ahmed.calculus.ui.theme.shouldUseCompactTopBar
 import kotlinx.coroutines.flow.StateFlow
+
+internal enum class CalculatorLayoutMode {
+    TWO_PANE,
+    SINGLE_COLUMN_NORMAL,
+    SINGLE_COLUMN_COMPACT_HEIGHT
+}
+
+internal val MIN_COMPACT_DISPLAY_CARD_HEIGHT: Dp = 96.dp
+internal val INLINE_HISTORY_MIN_HEIGHT: Dp = 72.dp
+internal val INLINE_HISTORY_MAX_HEIGHT: Dp = 165.dp
+private val INLINE_HISTORY_UNBOUNDED_HEIGHT: Dp = 120.dp
+private val DISPLAY_EXPRESSION_RESERVED_HEIGHT: Dp = 108.dp
+
+internal fun calculatorLayoutModeFor(layout: AdaptiveLayoutState): CalculatorLayoutMode = when {
+    layout.isTwoPane -> CalculatorLayoutMode.TWO_PANE
+    layout.isCompactHeight -> CalculatorLayoutMode.SINGLE_COLUMN_COMPACT_HEIGHT
+    else -> CalculatorLayoutMode.SINGLE_COLUMN_NORMAL
+}
+
+internal fun computeInlineHistoryMaxHeight(availableCardHeight: Dp): Dp {
+    if (availableCardHeight == Dp.Infinity) {
+        return INLINE_HISTORY_UNBOUNDED_HEIGHT
+    }
+    val remainingForHistory = availableCardHeight - DISPLAY_EXPRESSION_RESERVED_HEIGHT
+    val proportionalCap = availableCardHeight * 0.45f
+    val bounded = minOf(remainingForHistory, proportionalCap, INLINE_HISTORY_MAX_HEIGHT)
+    return bounded.coerceAtLeast(INLINE_HISTORY_MIN_HEIGHT)
+}
 
 @Composable
 fun CalculatorScreen(
@@ -94,8 +130,8 @@ fun CalculatorScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val strings = AppStrings.forLanguage(settings.language.code)
-    val calcColors = LocalCalculusColors.current
-    val tokens = LocalCalculusDesignTokens.current
+    val layout = LocalAdaptiveLayout.current
+    val layoutMode = calculatorLayoutModeFor(layout)
 
     LaunchedEffect(settings) {
         viewModel.onSettingsUpdated(settings)
@@ -113,15 +149,210 @@ fun CalculatorScreen(
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-        // Top Bar: Drawer, Angle Mode Chip, SymPy Readiness Dot, Settings
+        when (layoutMode) {
+            CalculatorLayoutMode.TWO_PANE -> {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CalculatorTopBar(
+                            strings = strings,
+                            settings = settings,
+                            isSympyReadyFlow = viewModel.isSympyReady,
+                            showInlineHistory = uiState.showInlineHistory,
+                            onOpenDrawer = onOpenDrawer,
+                            onCycleAngleMode = viewModel::cycleAngleMode,
+                            onOpenGraph = onOpenGraph,
+                            onOpenTools = onOpenTools,
+                            onToggleInlineHistory = { viewModel.toggleInlineHistory() },
+                            onOpenSettings = onOpenSettings
+                        )
+
+                        CalculatorDisplayCard(
+                            viewModel = viewModel,
+                            uiState = uiState,
+                            strings = strings,
+                            settings = settings,
+                            onPlotInGraph = onPlotInGraph,
+                            isOuterScrollable = false,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                        )
+                    }
+
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        contentAlignment = Alignment.BottomCenter
+                    ) {
+                        MathKeypad(
+                            strings = strings,
+                            keyShapeStyle = settings.keyShapeStyle,
+                            hapticsEnabled = settings.hapticsEnabled,
+                            showGraphKeys = false,
+                            showCalculusStrip = true,
+                            decimalSeparator = settings.decimalSeparator,
+                            isSolving = uiState.isSolving,
+                            allowInternalVerticalScroll = true,
+                            onInsertToken = viewModel::onInsertToken,
+                            onBackspace = viewModel::onBackspace,
+                            onClear = viewModel::onClear,
+                            onSubmit = viewModel::onSubmit
+                        )
+                    }
+                }
+            }
+
+            CalculatorLayoutMode.SINGLE_COLUMN_COMPACT_HEIGHT -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CalculatorTopBar(
+                        strings = strings,
+                        settings = settings,
+                        isSympyReadyFlow = viewModel.isSympyReady,
+                        showInlineHistory = uiState.showInlineHistory,
+                        onOpenDrawer = onOpenDrawer,
+                        onCycleAngleMode = viewModel::cycleAngleMode,
+                        onOpenGraph = onOpenGraph,
+                        onOpenTools = onOpenTools,
+                        onToggleInlineHistory = { viewModel.toggleInlineHistory() },
+                        onOpenSettings = onOpenSettings
+                    )
+
+                    CalculatorDisplayCard(
+                        viewModel = viewModel,
+                        uiState = uiState,
+                        strings = strings,
+                        settings = settings,
+                        onPlotInGraph = onPlotInGraph,
+                        isOuterScrollable = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = MIN_COMPACT_DISPLAY_CARD_HEIGHT)
+                    )
+
+                    MathKeypad(
+                        strings = strings,
+                        keyShapeStyle = settings.keyShapeStyle,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        showGraphKeys = false,
+                        showCalculusStrip = true,
+                        decimalSeparator = settings.decimalSeparator,
+                        isSolving = uiState.isSolving,
+                        allowInternalVerticalScroll = false,
+                        onInsertToken = viewModel::onInsertToken,
+                        onBackspace = viewModel::onBackspace,
+                        onClear = viewModel::onClear,
+                        onSubmit = viewModel::onSubmit
+                    )
+                }
+            }
+
+            CalculatorLayoutMode.SINGLE_COLUMN_NORMAL -> {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    CalculatorTopBar(
+                        strings = strings,
+                        settings = settings,
+                        isSympyReadyFlow = viewModel.isSympyReady,
+                        showInlineHistory = uiState.showInlineHistory,
+                        onOpenDrawer = onOpenDrawer,
+                        onCycleAngleMode = viewModel::cycleAngleMode,
+                        onOpenGraph = onOpenGraph,
+                        onOpenTools = onOpenTools,
+                        onToggleInlineHistory = { viewModel.toggleInlineHistory() },
+                        onOpenSettings = onOpenSettings
+                    )
+
+                    CalculatorDisplayCard(
+                        viewModel = viewModel,
+                        uiState = uiState,
+                        strings = strings,
+                        settings = settings,
+                        onPlotInGraph = onPlotInGraph,
+                        isOuterScrollable = false,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                    )
+
+                    // Geometric M3E Keypad
+                    MathKeypad(
+                        strings = strings,
+                        keyShapeStyle = settings.keyShapeStyle,
+                        hapticsEnabled = settings.hapticsEnabled,
+                        showGraphKeys = false,
+                        showCalculusStrip = true,
+                        decimalSeparator = settings.decimalSeparator,
+                        isSolving = uiState.isSolving,
+                        allowInternalVerticalScroll = false,
+                        onInsertToken = viewModel::onInsertToken,
+                        onBackspace = viewModel::onBackspace,
+                        onClear = viewModel::onClear,
+                        onSubmit = viewModel::onSubmit
+                    )
+                }
+            }
+        }
+    }
+
+    val activeResult = uiState.sympyResult
+    if (uiState.showStepsSheet && activeResult != null) {
+        StepsBottomSheet(
+            result = activeResult,
+            strings = strings,
+            settings = settings,
+            graphHandoff = uiState.graphHandoff,
+            onDismiss = { viewModel.setShowStepsSheet(false) },
+            onPlotInGraph = onPlotInGraph
+        )
+    }
+}
+
+@Composable
+private fun CalculatorTopBar(
+    strings: UiStrings,
+    settings: AppSettings,
+    isSympyReadyFlow: StateFlow<Boolean>,
+    showInlineHistory: Boolean,
+    onOpenDrawer: () -> Unit,
+    onCycleAngleMode: () -> Unit,
+    onOpenGraph: () -> Unit,
+    onOpenTools: () -> Unit,
+    onToggleInlineHistory: () -> Unit,
+    onOpenSettings: () -> Unit
+) {
+    // Top Bar: Drawer, Angle Mode Chip, SymPy Readiness Dot, Graph, Tools, History, Settings
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val compactMode = shouldUseCompactTopBar(maxWidth)
+        val leftSpacing = if (compactMode) 2.dp else 6.dp
+        val angleChipHorizontalPadding = if (compactMode) 8.dp else 12.dp
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -129,7 +360,7 @@ fun CalculatorScreen(
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                horizontalArrangement = Arrangement.spacedBy(leftSpacing)
             ) {
                 IconButton(
                     onClick = onOpenDrawer,
@@ -142,7 +373,7 @@ fun CalculatorScreen(
                 }
 
                 Surface(
-                    onClick = { viewModel.cycleAngleMode() },
+                    onClick = onCycleAngleMode,
                     modifier = Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp),
                     shape = RoundedCornerShape(14.dp),
                     color = MaterialTheme.colorScheme.secondaryContainer,
@@ -150,7 +381,10 @@ fun CalculatorScreen(
                 ) {
                     Box(
                         contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(
+                            horizontal = angleChipHorizontalPadding,
+                            vertical = 6.dp
+                        )
                     ) {
                         Text(
                             text = settings.angleMode.label,
@@ -162,9 +396,10 @@ fun CalculatorScreen(
 
                 // Subtle SymPy readiness indicator dot (never blocks input)
                 SympyReadinessBadge(
-                    isSympyReadyFlow = viewModel.isSympyReady,
+                    isSympyReadyFlow = isSympyReadyFlow,
                     readyContentDescription = strings.sympyReady,
-                    loadingContentDescription = strings.sympyLoading
+                    loadingContentDescription = strings.sympyLoading,
+                    compact = compactMode
                 )
             }
 
@@ -190,13 +425,13 @@ fun CalculatorScreen(
                     )
                 }
                 IconButton(
-                    onClick = { viewModel.toggleInlineHistory() },
+                    onClick = onToggleInlineHistory,
                     modifier = Modifier.size(48.dp)
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.History,
                         contentDescription = strings.pullForHistory,
-                        tint = if (uiState.showInlineHistory) {
+                        tint = if (showInlineHistory) {
                             MaterialTheme.colorScheme.primary
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
@@ -214,34 +449,68 @@ fun CalculatorScreen(
                 }
             }
         }
+    }
+}
 
-        // Display Card with Pull-Down History + LaTeX Expression + Live Scalar / SymPy Result
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth()
-                .weight(1f)
-                .pointerInput(Unit) {
-                    var totalDrag = 0f
-                    detectVerticalDragGestures(
-                        onDragStart = { totalDrag = 0f },
-                        onVerticalDrag = { _, dragAmount ->
-                            totalDrag += dragAmount
-                            if (totalDrag > 48f && !uiState.showInlineHistory) {
-                                viewModel.toggleInlineHistory(true)
-                            } else if (totalDrag < -48f && uiState.showInlineHistory) {
-                                viewModel.toggleInlineHistory(false)
-                            }
+@Composable
+private fun CalculatorDisplayCard(
+    viewModel: CalculatorViewModel,
+    uiState: CalculatorUiState,
+    strings: UiStrings,
+    settings: AppSettings,
+    onPlotInGraph: (GraphHandoffPayload) -> Unit,
+    isOuterScrollable: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalCalculusDesignTokens.current
+
+    // Display Card with Pull-Down History + LaTeX Expression + Live Scalar / SymPy Result
+    Surface(
+        modifier = modifier
+            .pointerInput(Unit) {
+                var totalDrag = 0f
+                detectVerticalDragGestures(
+                    onDragStart = { totalDrag = 0f },
+                    onVerticalDrag = { _, dragAmount ->
+                        totalDrag += dragAmount
+                        if (totalDrag > 48f && !uiState.showInlineHistory) {
+                            viewModel.toggleInlineHistory(true)
+                        } else if (totalDrag < -48f && uiState.showInlineHistory) {
+                            viewModel.toggleInlineHistory(false)
                         }
-                    )
-                },
-            shape = RoundedCornerShape(26.dp),
-            color = tokens.displayWellContainer,
-            border = BorderStroke(1.dp, tokens.subtleBorder)
-        ) {
-            Column(
-                modifier = Modifier
+                    }
+                )
+            },
+        shape = RoundedCornerShape(26.dp),
+        color = tokens.displayWellContainer,
+        border = BorderStroke(1.dp, tokens.subtleBorder)
+    ) {
+        BoxWithConstraints(
+            modifier = if (isOuterScrollable) {
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            } else {
+                Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            }
+        ) {
+            val availableHeight = if (constraints.hasBoundedHeight) maxHeight else Dp.Infinity
+            val historyMaxHeight = computeInlineHistoryMaxHeight(availableHeight)
+            val bodyModifier = if (isOuterScrollable || !constraints.hasBoundedHeight) {
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = MIN_COMPACT_DISPLAY_CARD_HEIGHT)
+            } else {
+                Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .heightIn(min = maxHeight)
+            }
+
+            Column(
+                modifier = bodyModifier,
                 verticalArrangement = Arrangement.SpaceBetween
             ) {
                 // Pull-down handle / inline history toggle pill
@@ -282,6 +551,7 @@ fun CalculatorScreen(
                         InlineHistoryPanel(
                             items = history.take(12),
                             emptyText = strings.historyEmpty,
+                            maxHeight = historyMaxHeight,
                             onSelect = { viewModel.insertHistoryItem(it) }
                         )
                     }
@@ -489,34 +759,6 @@ fun CalculatorScreen(
                 }
             }
         }
-
-        // Geometric M3E Keypad
-        MathKeypad(
-            strings = strings,
-            keyShapeStyle = settings.keyShapeStyle,
-            hapticsEnabled = settings.hapticsEnabled,
-            showGraphKeys = false,
-            showCalculusStrip = true,
-            decimalSeparator = settings.decimalSeparator,
-            isSolving = uiState.isSolving,
-            onInsertToken = viewModel::onInsertToken,
-            onBackspace = viewModel::onBackspace,
-            onClear = viewModel::onClear,
-            onSubmit = viewModel::onSubmit
-        )
-        }
-    }
-
-    val activeResult = uiState.sympyResult
-    if (uiState.showStepsSheet && activeResult != null) {
-        StepsBottomSheet(
-            result = activeResult,
-            strings = strings,
-            settings = settings,
-            graphHandoff = uiState.graphHandoff,
-            onDismiss = { viewModel.setShowStepsSheet(false) },
-            onPlotInGraph = onPlotInGraph
-        )
     }
 }
 
@@ -524,15 +766,16 @@ fun CalculatorScreen(
 private fun SympyReadinessBadge(
     isSympyReadyFlow: StateFlow<Boolean>,
     readyContentDescription: String,
-    loadingContentDescription: String
+    loadingContentDescription: String,
+    compact: Boolean = false
 ) {
     val sympyReady by isSympyReadyFlow.collectAsState()
     val calcColors = LocalCalculusColors.current
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 0.dp else 6.dp),
         modifier = Modifier
-            .padding(start = 4.dp)
+            .padding(start = if (compact) 2.dp else 4.dp)
             .semantics {
                 contentDescription = if (sympyReady) readyContentDescription else loadingContentDescription
             }
@@ -543,7 +786,7 @@ private fun SympyReadinessBadge(
                 .clip(CircleShape)
                 .background(if (sympyReady) calcColors.sympyReady else calcColors.sympyLoading)
         )
-        if (!sympyReady) {
+        if (!sympyReady && !compact) {
             Text(
                 text = "SymPy",
                 style = MaterialTheme.typography.labelSmall,
@@ -557,13 +800,14 @@ private fun SympyReadinessBadge(
 private fun InlineHistoryPanel(
     items: List<HistoryItem>,
     emptyText: String,
+    maxHeight: Dp = INLINE_HISTORY_MAX_HEIGHT,
     onSelect: (HistoryItem) -> Unit
 ) {
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(top = 6.dp)
-            .heightIn(max = 165.dp),
+            .heightIn(max = maxHeight),
         shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surfaceContainerHigh
     ) {
