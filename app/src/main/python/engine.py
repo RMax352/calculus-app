@@ -1203,9 +1203,18 @@ def _rule_ar(r, st, lvl=0):
     except Exception:
         pass
 
-FORCEVAR = None
+def get_forcevar():
+    return getattr(_TLS, 'forcevar', None)
+
+def set_forcevar(val):
+    if val is None:
+        _TLS.__dict__.pop('forcevar', None)
+    else:
+        _TLS.forcevar = val
+
 def autovar(f):
-    if FORCEVAR: return sp.Symbol(FORCEVAR)
+    fv = get_forcevar()
+    if fv: return sp.Symbol(fv)
     fs = sorted(f.free_symbols, key=lambda q: q.name)
     if not fs or sp.Symbol('x') in fs: return sp.Symbol('x')
     for n in 'tyzu':
@@ -1241,8 +1250,6 @@ def _hasden(f, x):
     d = sp.together(f).as_numer_denom()[1]
     return d.has(x) and not d.is_Symbol
 
-_LASTH = None
-
 def fixtex_l(t):
     return t.replace('\\log', '\\ln')
 
@@ -1267,6 +1274,7 @@ def compact_tex(H, g, w):
 
 def try_usub(f, v):
     """تعويض u = g(x) بالتجربة: يرجّع (u_expr, F) أو None"""
+    _TLS.last_h = None
     w = sp.Symbol('w_')
     cands = []
     for node in sp.preorder_traversal(f):
@@ -1290,10 +1298,9 @@ def try_usub(f, v):
                 H = sp.integrate(h, w)
                 if H.has(sp.Integral): continue
                 F = sp.expand(H).subs(w, g)
-                global _LASTH
-                _LASTH = (H, g, w)
                 d = sp.diff(F, v)
                 if same(d, f):
+                    _TLS.last_h = (H, g, w)
                     return g, F
         except Exception:
             continue
@@ -1466,8 +1473,9 @@ def _integral_sym(expr, a=None, b=None):
         chk_txt = ""
     out = dict(ok=True, title="تكامل" + ("" if str(x)=='x' else f" (بالنسبة لـ {x})"), steps=st, result=res,
                 check=chk_txt, _sympy_ctx=_sympy_ctx)
-    if _us and a in (None, '') and _LASTH is not None and len(res) > 90:
-        ct = compact_tex(*_LASTH)
+    last_h = getattr(_TLS, 'last_h', None)
+    if _us and a in (None, '') and last_h is not None and len(res) > 90:
+        ct = compact_tex(*last_h)
         if ct: out['latex'] = fixtex_l(ct)
     return out
 
@@ -1495,21 +1503,26 @@ def _run_capped(fn, secs):
     import threading, time as _t
     # الغطاء الداخلي ميعمرش أكتر من الغلاف بتاعه: لو احنا جوه غطاء، المهلة الفعلية أقلها الباقي من الغلاف
     parent_end = getattr(_TLS, 'end', None)
+    parent_forcevar = get_forcevar()
     if parent_end is not None:
         secs = max(0.05, min(secs, parent_end - _t.time()))
     box = {}
     my_end = _t.time() + secs
     def w():
         prev = getattr(_TLS, 'end', None); _TLS.end = my_end
-        try: box['r'] = fn()
+        prev_fv = get_forcevar(); set_forcevar(parent_forcevar)
+        try:
+            cur = threading.current_thread()
+            with _CAPPED_LOCK:
+                _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
+                _CAPPED.append(cur)
+            box['r'] = fn()
         except BaseException as ex: box['e'] = ex
         finally:
             if prev is None: _TLS.__dict__.pop('end', None)
             else: _TLS.end = prev
+            set_forcevar(prev_fv)
     th = threading.Thread(target=w, daemon=True)
-    with _CAPPED_LOCK:
-        _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
-        _CAPPED.append(th)
     th.start()
     th.join(secs)
     # عند انتهاء الوقت: احقن وانتظر موت الخيط بحدود، وكرر لو الحقنة اتبلعت — مفيش خيط يتيم يفضل ياكل المعالج
@@ -1521,6 +1534,7 @@ def _run_capped(fn, secs):
     if 'e' in box:
         if isinstance(box['e'], _Deadline): return None, 'timeout'
         return None, box['e']
+    if 'r' not in box: return None, 'timeout'
     return box['r'], None
 
 def _numeric_definite(f, x, A, B):
@@ -1604,18 +1618,17 @@ def _tricks_try(f, x, A, B):
 def _eval_inner_integrals(f):
     """استدعاء دالة معرّفة جوه تكامل (زي integral L(t^2) dt): التعويض بيدي تكامل محدد غير مقيّم
     كجزء من المقدار — قيّمه بنفس المسار العادي (مع افتراض موجبية الثوابت) قبل التكامل الخارجي."""
-    global FORCEVAR
     steps = []
     if not (isinstance(f, sp.Basic) and f.has(sp.Integral)): return f, steps
     for it in list(f.atoms(sp.Integral)):
         if not (len(it.limits) == 1 and len(it.limits[0]) == 3): continue
         try:
-            _fv0 = FORCEVAR
-            FORCEVAR = str(it.variables[0])
+            _fv0 = get_forcevar()
+            set_forcevar(str(it.variables[0]))
             try:
                 ri, rei = _run_capped(lambda q=it: integral(str(q.function), str(q.limits[0][1]), str(q.limits[0][2])), 10)
             finally:
-                FORCEVAR = _fv0
+                set_forcevar(_fv0)
             if rei is None and ri and ri.get('ok'):
                 rs = str(ri.get('result', '')).split('≈')[0].strip()
                 if rs and 'Integral' not in rs:
@@ -2028,30 +2041,12 @@ def _multi_numeric(f, spec):
 
 def _run_limited(fn, secs):
     """شغّل fn في thread ووقّفه لو عدّى الوقت (نرجع للحساب العددي)."""
-    import threading, time as _t
-    parent_end = getattr(_TLS, 'end', None)
-    if parent_end is not None:
-        secs = max(0.05, min(secs, parent_end - _t.time()))
-    box = {}
-    my_end = _t.time() + secs
-    def w():
-        prev = getattr(_TLS, 'end', None); _TLS.end = my_end
-        try: box['r'] = fn()
-        except BaseException as e: box['e'] = e
-        finally:
-            if prev is None: _TLS.__dict__.pop('end', None)
-            else: _TLS.end = prev
-    _CAPPED[:] = [q for q in _CAPPED if q.is_alive()]
-    t = threading.Thread(target=w, daemon=True); _CAPPED.append(t); t.start(); t.join(secs)
-    for _round in range(3):
-        if not t.is_alive(): break
-        inject_async_exc(t, _Deadline)
-        t.join(0.3)
-    if t.is_alive(): raise TimeoutError('slow')
-    if 'e' in box:
-        if isinstance(box['e'], _Deadline): raise TimeoutError('slow')
-        raise box['e']
-    return box['r']
+    res, err = _run_capped(fn, secs)
+    if err == 'timeout':
+        raise TimeoutError('slow')
+    if err is not None:
+        raise err
+    return res
 
 def multi_integral(expr, spec):
     """spec: قائمة [[var, lo, hi], ...] من الداخل للخارج."""

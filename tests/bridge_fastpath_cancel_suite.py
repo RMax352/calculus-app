@@ -336,6 +336,77 @@ with E._CAPPED_LOCK:
     ck('concurrent-capped-pruned-clean', all(th.is_alive() for th in E._CAPPED))
 
 
+# 8) Concurrent E._run_limited under E._kill_compute and cancel_all interrupting api._doit_budget
+lim_errors = []
+
+
+def lim_worker(idx):
+    try:
+        for j in range(10):
+            try:
+                E._run_limited(lambda: (time.sleep(0.005), idx + j)[1], 1.0)
+            except TimeoutError:
+                pass
+    except BaseException as exc:
+        lim_errors.append('lim_worker: %r' % (exc,))
+
+
+def lim_killer():
+    try:
+        for _ in range(15):
+            E._kill_compute()
+            time.sleep(0.005)
+    except BaseException as exc:
+        lim_errors.append('lim_killer: %r' % (exc,))
+
+
+lim_threads = [threading.Thread(target=lim_worker, args=(i,), daemon=True) for i in range(4)]
+lim_threads.append(threading.Thread(target=lim_killer, daemon=True))
+for th in lim_threads:
+    th.start()
+for th in lim_threads:
+    th.join(10.0)
+lim_alive = [th for th in lim_threads if th.is_alive()]
+E._kill_compute()
+
+ck('concurrent-run-limited-no-errors', len(lim_errors) == 0, str(lim_errors[:5]))
+ck('concurrent-run-limited-no-deadlock', len(lim_alive) == 0, 'alive=%d' % len(lim_alive))
+with E._CAPPED_LOCK:
+    ck('concurrent-run-limited-pruned-clean', all(th.is_alive() for th in E._CAPPED))
+
+doit_started = threading.Event()
+doit_out = {}
+
+
+class _SlowDoit:
+    def doit(self):
+        doit_started.set()
+        t0_ = time.time()
+        while time.time() - t0_ < 5.0:
+            time.sleep(0.02)
+        return 'finished'
+
+
+slow_doit_expr = _SlowDoit()
+
+
+def doit_runner():
+    doit_out['val'] = api._doit_budget(slow_doit_expr, secs=5.0)
+
+
+doit_th = threading.Thread(target=doit_runner, daemon=True)
+doit_th.start()
+ck('doit-cancel-started', doit_started.wait(2.0))
+t_doit0 = time.time()
+doit_killed = api.cancel_all()
+doit_th.join(2.0)
+doit_dt = time.time() - t_doit0
+ck('doit-cancel-finished', not doit_th.is_alive())
+ck('doit-cancel-killed-positive', doit_killed >= 1, 'killed=%d' % doit_killed)
+ck('doit-cancel-prompt', doit_dt < 1.5, 'dt=%.3fs' % doit_dt)
+ck('doit-cancel-returns-original', doit_out.get('val') is slow_doit_expr)
+
+
 print('---')
 if FAIL:
     print('bridge_fastpath_cancel_suite FAILED: %d (%s)' % (len(FAIL), ', '.join(FAIL)))

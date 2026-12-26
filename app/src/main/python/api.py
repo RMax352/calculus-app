@@ -905,7 +905,7 @@ def smart(text, opts=None):
         s = arabic_to_math(s)
     # نص عربي: تنظيف كلمات الربط
     s = re.sub(r'(?<![A-Za-z])(الدالة|دالة|معادلة|المعادلة|التعبير|المقدار|بالنسبة|لـ)(?![A-Za-z])', ' ', s).strip()
-    E.FORCEVAR = _fv
+    E.set_forcevar(_fv)
     _nnum, _rule = None, None
     if kind == 'int':
         _nreq = False
@@ -920,7 +920,7 @@ def smart(text, opts=None):
             _rule = 'num'; s = re.sub(r'(?i)\bnumerical?\b|عددي', ' ', s)
         _dv = re.findall(r'(?<![A-Za-z_])d([a-zA-Z])(?![A-Za-z_(])', s)
         if _dv:
-            E.FORCEVAR = _dv[-1]
+            E.set_forcevar(_dv[-1])
             s = re.sub(r'(?<![A-Za-z_])d[a-zA-Z](?![A-Za-z_(])', '', s)
     if kind == 'diff':
         order = 1
@@ -1064,20 +1064,15 @@ def _assign(st, commit=True):
 
 def _doit_budget(v, secs=6):
     """تقييم رمزي (doit) بسقف وقت: تكاملات/مجاميع صعبة ممكن تعلّق — عند السقف نسيب الصيغة زي ما هي والناتج الرقمي بيتجاب بـ N."""
-    box = {}
-    def w():
-        try:
-            box['r'] = v.doit()
-        except E._Deadline:
-            box['cancelled'] = True
-        except Exception as exc:
-            log_suppressed(_LOG, "_doit_budget", exc)
-    th = threading.Thread(target=w, daemon=True)
-    th.start(); th.join(secs)
-    if th.is_alive():
-        inject_async_exc(th, E._Deadline)
+    res, err = E._run_capped(v.doit, secs)
+    if err == 'timeout':
         return v
-    return box.get('r', v)
+    if err is not None:
+        if isinstance(err, Exception):
+            log_suppressed(_LOG, "_doit_budget", err)
+            return v
+        raise err
+    return res
 
 def calc(text):
     v = P(text)
@@ -1129,12 +1124,12 @@ def overview(text, quick=False, only=None):
             if not (len(_it.limits) == 1 and len(_it.limits[0]) == 3):
                 continue
             try:
-                _fv0 = E.FORCEVAR
-                E.FORCEVAR = str(_it.variables[0])
+                _fv0 = E.get_forcevar()
+                E.set_forcevar(str(_it.variables[0]))
                 try:
                     _ri, _rei = E._run_capped(lambda q=_it: E.integral(str(q.function), str(q.limits[0][1]), str(q.limits[0][2])), 10)
                 finally:
-                    E.FORCEVAR = _fv0
+                    E.set_forcevar(_fv0)
                 if _rei is None and _ri and _ri.get('ok'):
                     _rs = str(_ri.get('result', '')).split('≈')[0].strip()
                     if 'Integral' not in _rs and _rs:
@@ -1532,7 +1527,7 @@ def _cache_lookup(key, kind, live=False):
     return None
 
 def run(kind, a="", b="", c="", d="", include_curves=True):
-    if kind != 'smart' and kind not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
+    if kind != 'smart' and kind not in ('live', 'overview', 'ovsec'): E.set_forcevar(None)
     key = _cache_key(kind, a, b, c, d, include_curves)
     cached = _cache_lookup(key, kind, getattr(_TL, 'live', False))
     if cached is not None:
@@ -1696,7 +1691,7 @@ def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True):
     key = _cache_key(inner, a, b, c, d, include_curves)
     cached = _cache_lookup(key, inner, live)
     if cached is not None:
-        if inner != 'smart' and inner not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
+        if inner != 'smart' and inner not in ('live', 'overview', 'ovsec'): E.set_forcevar(None)
         return cached
     if not live:
         precompute_clean()
