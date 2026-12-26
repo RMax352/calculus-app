@@ -14,6 +14,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -1184,6 +1185,11 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
     )
 }
 
+internal fun shouldUseStackedLayerControlBar(
+    maxWidth: Dp,
+    fontScale: Float
+): Boolean = maxWidth <= 380.dp || fontScale > 1.15f
+
 @Composable
 private fun LayerControlBar(
     tabs: List<Pair<String, String>>,
@@ -1198,94 +1204,171 @@ private fun LayerControlBar(
     onMoveDown: () -> Unit,
     onToggleDrawer: () -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
-    val border = LocalCalculusColors.current.subtleBorder
-    val strings = LocalUiStrings.current
+    val fontScale = LocalDensity.current.fontScale
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(metrics.layerControlBarHeight),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Segmented M3E tabs on left
-        Surface(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            shape = RoundedCornerShape(18.dp),
-            color = colors.surfaceContainer,
-            border = BorderStroke(1.dp, border)
-        ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val stacked = shouldUseStackedLayerControlBar(maxWidth = maxWidth, fontScale = fontScale)
+        if (stacked) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                SegmentedLayerTabs(
+                    tabs = tabs,
+                    selectedIndex = selectedIndex,
+                    drawerExpanded = drawerExpanded,
+                    metrics = metrics,
+                    onSelectTab = onSelectTab,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(metrics.layerControlBarHeight)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LayerControlIconPills(
+                        drawerExpanded = drawerExpanded,
+                        strings = strings,
+                        metrics = metrics,
+                        onMoveLeft = onMoveLeft,
+                        onMoveUp = onMoveUp,
+                        onMoveRight = onMoveRight,
+                        onMoveDown = onMoveDown,
+                        onToggleDrawer = onToggleDrawer
+                    )
+                }
+            }
+        } else {
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    .fillMaxWidth()
+                    .height(metrics.layerControlBarHeight),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                tabs.forEachIndexed { index, (label, tag) ->
-                    val selected = index == selectedIndex && drawerExpanded
-                    val bg = if (selected) colors.primaryContainer else Color.Transparent
-                    val fg = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
-                    Surface(
-                        onClick = { onSelectTab(index) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(metrics.tabButtonHeight)
-                            .testTag(tag),
-                        shape = RoundedCornerShape(16.dp),
-                        color = bg,
-                        contentColor = fg
+                SegmentedLayerTabs(
+                    tabs = tabs,
+                    selectedIndex = selectedIndex,
+                    drawerExpanded = drawerExpanded,
+                    metrics = metrics,
+                    onSelectTab = onSelectTab,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+                LayerControlIconPills(
+                    drawerExpanded = drawerExpanded,
+                    strings = strings,
+                    metrics = metrics,
+                    onMoveLeft = onMoveLeft,
+                    onMoveUp = onMoveUp,
+                    onMoveRight = onMoveRight,
+                    onMoveDown = onMoveDown,
+                    onToggleDrawer = onToggleDrawer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SegmentedLayerTabs(
+    tabs: List<Pair<String, String>>,
+    selectedIndex: Int,
+    drawerExpanded: Boolean,
+    metrics: KeypadLayoutMetrics,
+    onSelectTab: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val border = LocalCalculusColors.current.subtleBorder
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = colors.surfaceContainer,
+        border = BorderStroke(1.dp, border)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEachIndexed { index, (label, tag) ->
+                val selected = index == selectedIndex && drawerExpanded
+                val bg = if (selected) colors.primaryContainer else Color.Transparent
+                val fg = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
+                Surface(
+                    onClick = { onSelectTab(index) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(metrics.tabButtonHeight)
+                        .testTag(tag),
+                    shape = RoundedCornerShape(16.dp),
+                    color = bg,
+                    contentColor = fg
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 2.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                style = layerTabTextStyle(selected, MaterialTheme.typography),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = label,
+                            style = layerTabTextStyle(selected, MaterialTheme.typography),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
         }
-
-        // Cursor ◀ ▶ + drawer collapse toggle ▾/▴ on right
-        ControlIconPill(
-            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-            contentDescription = strings.keypadCursorLeftDesc,
-            onLongClickLabel = strings.keypadCursorUpDesc,
-            microHint = CURSOR_UP_MICRO_HINT,
-            width = metrics.controlIconPillWidth,
-            height = metrics.controlIconPillHeight,
-            onClick = onMoveLeft,
-            onLongClick = onMoveUp
-        )
-        ControlIconPill(
-            icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = strings.keypadCursorRightDesc,
-            onLongClickLabel = strings.keypadCursorDownDesc,
-            microHint = CURSOR_DOWN_MICRO_HINT,
-            width = metrics.controlIconPillWidth,
-            height = metrics.controlIconPillHeight,
-            onClick = onMoveRight,
-            onLongClick = onMoveDown
-        )
-        ControlIconPill(
-            icon = if (drawerExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-            contentDescription = if (drawerExpanded) strings.keypadCollapseDrawerDesc else strings.keypadExpandDrawerDesc,
-            width = metrics.controlIconPillWidth,
-            height = metrics.controlIconPillHeight,
-            selected = !drawerExpanded,
-            onClick = onToggleDrawer
-        )
     }
+}
+
+@Composable
+private fun LayerControlIconPills(
+    drawerExpanded: Boolean,
+    strings: UiStrings,
+    metrics: KeypadLayoutMetrics,
+    onMoveLeft: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveRight: () -> Unit,
+    onMoveDown: () -> Unit,
+    onToggleDrawer: () -> Unit
+) {
+    ControlIconPill(
+        icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+        contentDescription = strings.keypadCursorLeftDesc,
+        onLongClickLabel = strings.keypadCursorUpDesc,
+        microHint = CURSOR_UP_MICRO_HINT,
+        width = metrics.controlIconPillWidth,
+        height = metrics.controlIconPillHeight,
+        onClick = onMoveLeft,
+        onLongClick = onMoveUp
+    )
+    ControlIconPill(
+        icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+        contentDescription = strings.keypadCursorRightDesc,
+        onLongClickLabel = strings.keypadCursorDownDesc,
+        microHint = CURSOR_DOWN_MICRO_HINT,
+        width = metrics.controlIconPillWidth,
+        height = metrics.controlIconPillHeight,
+        onClick = onMoveRight,
+        onLongClick = onMoveDown
+    )
+    ControlIconPill(
+        icon = if (drawerExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+        contentDescription = if (drawerExpanded) strings.keypadCollapseDrawerDesc else strings.keypadExpandDrawerDesc,
+        width = metrics.controlIconPillWidth,
+        height = metrics.controlIconPillHeight,
+        selected = !drawerExpanded,
+        onClick = onToggleDrawer
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)

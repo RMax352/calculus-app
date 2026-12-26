@@ -41,6 +41,31 @@ sealed interface ActiveEditorField {
     data object PracticeAnswer : ActiveEditorField
 }
 
+sealed interface MatrixCellCoord {
+    data class Grid(val row: Int, val col: Int) : MatrixCellCoord
+    data class Rhs(val row: Int) : MatrixCellCoord
+}
+
+internal fun findInvalidMatrixCells(state: ToolsUiState): Set<MatrixCellCoord> {
+    val invalid = linkedSetOf<MatrixCellCoord>()
+    for (r in 0 until state.matrixRows) {
+        val row = state.matrixGrid.getOrNull(r)
+        for (c in 0 until state.matrixCols) {
+            if (row?.getOrNull(c).isNullOrBlank()) {
+                invalid.add(MatrixCellCoord.Grid(r, c))
+            }
+        }
+    }
+    if (state.selectedMatrixOp == "solve") {
+        for (r in 0 until state.matrixRows) {
+            if (state.matrixRhs.getOrNull(r).isNullOrBlank()) {
+                invalid.add(MatrixCellCoord.Rhs(r))
+            }
+        }
+    }
+    return invalid
+}
+
 data class ToolsUiState(
     val selectedTool: ToolId? = null,
     val searchQuery: String = "",
@@ -102,6 +127,7 @@ data class ToolsUiState(
     ),
     val matrixRhs: List<String> = listOf("5", "7"),
     val selectedMatrixOp: String = "det",
+    val invalidMatrixCells: Set<MatrixCellCoord> = emptySet(),
 
     // 8. BEAM
     val beamSpanL: String = ToolsCatalog.beamPresets[2].spanL,
@@ -312,13 +338,43 @@ class ToolsViewModel : ViewModel() {
                             row.mapIndexed { ci, cell -> if (ci == field.col) text else cell }
                         } else row
                     }
-                    s.copy(matrixGrid = updated, activeEditorLatex = tex)
+                    val coord = MatrixCellCoord.Grid(field.row, field.col)
+                    val remainingInvalid = if (text.isNotBlank()) s.invalidMatrixCells - coord else s.invalidMatrixCells
+                    val clearValidationBanner = s.invalidMatrixCells.isNotEmpty() &&
+                        remainingInvalid.isEmpty() &&
+                        s.selectedTool == ToolId.MATRIX &&
+                        s.result?.error == true
+                    if (clearValidationBanner) {
+                        toolResults.remove(ToolId.MATRIX)
+                    }
+                    s.copy(
+                        matrixGrid = updated,
+                        activeEditorLatex = tex,
+                        invalidMatrixCells = remainingInvalid,
+                        result = if (clearValidationBanner) null else s.result,
+                        resultLang = if (clearValidationBanner) null else s.resultLang
+                    )
                 }
                 is ActiveEditorField.MatrixRhsCell -> {
                     val updated = s.matrixRhs.mapIndexed { ri, v ->
                         if (ri == field.row) text else v
                     }
-                    s.copy(matrixRhs = updated, activeEditorLatex = tex)
+                    val coord = MatrixCellCoord.Rhs(field.row)
+                    val remainingInvalid = if (text.isNotBlank()) s.invalidMatrixCells - coord else s.invalidMatrixCells
+                    val clearValidationBanner = s.invalidMatrixCells.isNotEmpty() &&
+                        remainingInvalid.isEmpty() &&
+                        s.selectedTool == ToolId.MATRIX &&
+                        s.result?.error == true
+                    if (clearValidationBanner) {
+                        toolResults.remove(ToolId.MATRIX)
+                    }
+                    s.copy(
+                        matrixRhs = updated,
+                        activeEditorLatex = tex,
+                        invalidMatrixCells = remainingInvalid,
+                        result = if (clearValidationBanner) null else s.result,
+                        resultLang = if (clearValidationBanner) null else s.resultLang
+                    )
                 }
                 ActiveEditorField.BeamSpan -> s.copy(beamSpanL = text, activeEditorLatex = tex)
                 is ActiveEditorField.BeamLoadField -> {
@@ -476,10 +532,7 @@ class ToolsViewModel : ViewModel() {
                 } else null
             }
             ToolId.MATRIX -> {
-                val gridMissing = state.matrixGrid.isEmpty() || state.matrixGrid.any { row -> row.any { it.isBlank() } }
-                val rhsMissing = state.selectedMatrixOp == "solve" &&
-                    (0 until state.matrixRows).any { r -> state.matrixRhs.getOrNull(r).isNullOrBlank() }
-                if (gridMissing || rhsMissing) {
+                if (findInvalidMatrixCells(state).isNotEmpty()) {
                     err("Preencha todas as células da matriz.", "Fill in all matrix cells.")
                 } else null
             }
@@ -585,9 +638,20 @@ class ToolsViewModel : ViewModel() {
 
         val validationError = validateToolInputs(state, tool, lang)
         if (validationError != null) {
+            val invalidMatrix = if (tool == ToolId.MATRIX) findInvalidMatrixCells(state) else state.invalidMatrixCells
             toolResults[tool] = CachedToolResult(validationError, lang)
-            _uiState.update { it.copy(isLoading = false, result = validationError, resultLang = lang) }
+            _uiState.update {
+                it.copy(
+                    isLoading = false,
+                    result = validationError,
+                    resultLang = lang,
+                    invalidMatrixCells = invalidMatrix
+                )
+            }
             return
+        }
+        if (tool == ToolId.MATRIX && state.invalidMatrixCells.isNotEmpty()) {
+            _uiState.update { it.copy(invalidMatrixCells = emptySet()) }
         }
 
         if (tool == ToolId.UNITS &&
@@ -1054,6 +1118,7 @@ class ToolsViewModel : ViewModel() {
                 matrixCols = newC,
                 matrixGrid = newGrid,
                 matrixRhs = newRhs,
+                invalidMatrixCells = emptySet(),
                 keypadVisible = false,
                 activeField = null
             )
@@ -1062,7 +1127,14 @@ class ToolsViewModel : ViewModel() {
 
     fun selectMatrixOp(op: String) {
         clearActiveToolResult(ToolId.MATRIX)
-        _uiState.update { it.copy(selectedMatrixOp = op, keypadVisible = false, activeField = null) }
+        _uiState.update {
+            it.copy(
+                selectedMatrixOp = op,
+                invalidMatrixCells = emptySet(),
+                keypadVisible = false,
+                activeField = null
+            )
+        }
     }
 
     fun applyMatrixPreset(
@@ -1082,6 +1154,7 @@ class ToolsViewModel : ViewModel() {
                 matrixGrid = grid,
                 matrixRhs = cleanRhs,
                 selectedMatrixOp = op,
+                invalidMatrixCells = emptySet(),
                 keypadVisible = false,
                 activeField = null
             )

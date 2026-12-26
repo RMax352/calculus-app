@@ -83,6 +83,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import com.ahmed.calculus.ui.UiTestTags
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -364,11 +365,11 @@ fun ToolsScreen(
                             isPt = isPt,
                             onResize = vm::resizeMatrix,
                             onEditCell = { r, c ->
-                                val v = state.matrixGrid.getOrNull(r)?.getOrNull(c) ?: "0"
+                                val v = state.matrixGrid.getOrNull(r)?.getOrNull(c).orEmpty()
                                 vm.openFieldEditor(ActiveEditorField.MatrixCell(r, c), v)
                             },
                             onEditRhs = { r ->
-                                val v = state.matrixRhs.getOrNull(r) ?: "0"
+                                val v = state.matrixRhs.getOrNull(r).orEmpty()
                                 vm.openFieldEditor(ActiveEditorField.MatrixRhsCell(r), v)
                             },
                             onSelectOp = vm::selectMatrixOp,
@@ -1785,11 +1786,24 @@ private fun MatrixSection(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             for (c in 0 until state.matrixCols) {
-                                val valText = state.matrixGrid.getOrNull(r)?.getOrNull(c) ?: "0"
+                                val valText = state.matrixGrid.getOrNull(r)?.getOrNull(c).orEmpty()
                                 val isEditing = state.keypadVisible && state.activeField == ActiveEditorField.MatrixCell(r, c)
+                                val isError = MatrixCellCoord.Grid(r, c) in state.invalidMatrixCells
+                                val cellDescription = remember(r, c, valText, isError, isPt) {
+                                    matrixCellAccessibilityDescription(
+                                        row = r,
+                                        col = c,
+                                        value = valText,
+                                        isError = isError,
+                                        isPt = isPt
+                                    )
+                                }
                                 MatrixCellBox(
                                     text = valText,
                                     isEditing = isEditing,
+                                    isError = isError,
+                                    cellDescription = cellDescription,
+                                    isPt = isPt,
                                     onClick = { onEditCell(r, c) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -1809,11 +1823,24 @@ private fun MatrixSection(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         for (r in 0 until state.matrixRows) {
-                            val bVal = state.matrixRhs.getOrNull(r) ?: "0"
+                            val bVal = state.matrixRhs.getOrNull(r).orEmpty()
                             val isEditing = state.keypadVisible && state.activeField == ActiveEditorField.MatrixRhsCell(r)
+                            val isError = MatrixCellCoord.Rhs(r) in state.invalidMatrixCells
+                            val cellDescription = remember(r, bVal, isError, isPt) {
+                                matrixCellAccessibilityDescription(
+                                    row = r,
+                                    col = null,
+                                    value = bVal,
+                                    isError = isError,
+                                    isPt = isPt
+                                )
+                            }
                             MatrixCellBox(
                                 text = bVal,
                                 isEditing = isEditing,
+                                isError = isError,
+                                cellDescription = cellDescription,
+                                isPt = isPt,
                                 onClick = { onEditRhs(r) },
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -1858,53 +1885,125 @@ private fun MatrixSection(
     }
 }
 
+internal fun matrixCellAccessibilityDescription(
+    row: Int,
+    col: Int?,
+    value: String,
+    isError: Boolean,
+    isPt: Boolean
+): String {
+    val coordLabel = if (col != null) {
+        if (isPt) {
+            "Célula linha ${row + 1}, coluna ${col + 1}"
+        } else {
+            "Cell row ${row + 1}, column ${col + 1}"
+        }
+    } else {
+        if (isPt) {
+            "Vetor b, linha ${row + 1}"
+        } else {
+            "Vector b, row ${row + 1}"
+        }
+    }
+    val trimmed = value.trim()
+    val valueLabel = if (trimmed.isEmpty()) {
+        if (isPt) {
+            if (isError) "vazia, obrigatória" else "vazia"
+        } else {
+            if (isError) "empty, required" else "empty"
+        }
+    } else if (trimmed.matches(Regex("^-?\\d+(\\.\\d+)?$"))) {
+        trimmed
+    } else {
+        MathSpeechFormatter.fromLatex(ExprBuffer.toLatexDisplay(trimmed), isPt)
+    }
+    return "$coordLabel: $valueLabel"
+}
+
 @Composable
 private fun MatrixCellBox(
     text: String,
     isEditing: Boolean,
+    isError: Boolean,
+    cellDescription: String,
+    isPt: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val borderColor = when {
+        isError -> MaterialTheme.colorScheme.error
+        isEditing -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    val containerColor = when {
+        isError -> MaterialTheme.colorScheme.errorContainer
+        isEditing -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val contentColor = if (isError) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
     Surface(
         onClick = onClick,
         modifier = modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = cellDescription
+                if (isError) {
+                    error(if (isPt) "Célula vazia obrigatória" else "Required cell is empty")
+                }
+            }
             .border(
-                width = if (isEditing) 1.5.dp else 1.dp,
-                color = if (isEditing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                width = if (isError || isEditing) 1.5.dp else 1.dp,
+                color = borderColor,
                 shape = RoundedCornerShape(10.dp)
             ),
         shape = RoundedCornerShape(10.dp),
-        color = if (isEditing) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        }
+        color = containerColor,
+        contentColor = contentColor
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-            val cellText = text.ifBlank { "0" }
-            val isPlainNumber = remember(cellText) {
-                cellText.matches(Regex("^-?\\d+(\\.\\d+)?$"))
-            }
-            if (isPlainNumber) {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) {
                 Text(
-                    text = cellText,
-                    style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
-                    fontWeight = FontWeight.Medium,
+                    text = "—",
+                    modifier = Modifier.clearAndSetSemantics {},
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isError) {
+                        MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    },
                     textAlign = TextAlign.Center,
                     maxLines = 1
                 )
             } else {
-                val cellTex = remember(cellText) { ExprBuffer.toLatexDisplay(cellText) }
-                LatexView(
-                    tex = cellTex,
-                    textSizeSp = 14f,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    displayMode = false,
-                    paddingPx = 1,
-                    fallbackText = cellText,
-                    scaleWithMathFont = false
-                )
+                val isPlainNumber = remember(trimmed) {
+                    trimmed.matches(Regex("^-?\\d+(\\.\\d+)?$"))
+                }
+                if (isPlainNumber) {
+                    Text(
+                        text = trimmed,
+                        modifier = Modifier.clearAndSetSemantics {},
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                } else {
+                    val cellTex = remember(trimmed) { ExprBuffer.toLatexDisplay(trimmed) }
+                    LatexView(
+                        tex = cellTex,
+                        modifier = Modifier.clearAndSetSemantics {},
+                        textSizeSp = 14f,
+                        displayMode = false,
+                        paddingPx = 1,
+                        fallbackText = trimmed,
+                        scaleWithMathFont = false
+                    )
+                }
             }
         }
     }
@@ -2137,7 +2236,6 @@ private fun BeamSection(
             ) {
                 MixedLatexText(
                     text = if (isPt) "Calcular Reações e \$M_{\\mathrm{max}}\$" else "Compute Reactions & \$M_{\\mathrm{max}}\$",
-                    color = MaterialTheme.colorScheme.onPrimary,
                     textStyle = MaterialTheme.typography.labelLarge,
                     textSizeSp = 14f,
                     mathSizeSp = 14f,
@@ -2461,6 +2559,28 @@ private fun KinematicsSection(
 // 11. ODE_TRANSFORMS
 // =============================================================================
 
+internal data class OdeTransformOpSpec(
+    val id: String,
+    val visualLabel: String,
+    val spokenLabelPt: String,
+    val spokenLabelEn: String
+) {
+    fun spokenLabel(isPt: Boolean): String = if (isPt) spokenLabelPt else spokenLabelEn
+}
+
+internal fun odeTransformOpSpecs(isPt: Boolean): List<OdeTransformOpSpec> = listOf(
+    OdeTransformOpSpec("ode", if (isPt) "EDO" else "ODE", "Equação diferencial ordinária", "Ordinary differential equation"),
+    OdeTransformOpSpec("laplace", "Laplace", "Transformada de Laplace", "Laplace transform"),
+    OdeTransformOpSpec("ilaplace", "\$\\mathcal{L}^{-1}\$", "Transformada inversa de Laplace", "Inverse Laplace transform"),
+    OdeTransformOpSpec("ftrans", "Fourier", "Transformada de Fourier", "Fourier transform"),
+    OdeTransformOpSpec("iftrans", "\$\\mathcal{F}^{-1}\$", "Transformada inversa de Fourier", "Inverse Fourier transform"),
+    OdeTransformOpSpec("ztrans", "\$Z\$", "Transformada Z", "Z transform"),
+    OdeTransformOpSpec("iztrans", "\$Z^{-1}\$", "Transformada Z inversa", "Inverse Z transform")
+)
+
+internal fun odeTransformSpokenLabel(op: String, isPt: Boolean): String =
+    odeTransformOpSpecs(isPt).firstOrNull { it.id == op }?.spokenLabel(isPt).orEmpty()
+
 @Composable
 private fun OdeTransformSection(
     state: ToolsUiState,
@@ -2476,24 +2596,19 @@ private fun OdeTransformSection(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val ops = listOf(
-                "ode" to if (isPt) "EDO" else "ODE",
-                "laplace" to "Laplace",
-                "ilaplace" to "\$\\mathcal{L}^{-1}\$",
-                "ftrans" to "Fourier",
-                "iftrans" to "\$\\mathcal{F}^{-1}\$",
-                "ztrans" to "\$Z\$",
-                "iztrans" to "\$Z^{-1}\$"
-            )
+            val ops = remember(isPt) { odeTransformOpSpecs(isPt) }
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ops.forEach { (op, label) ->
+                ops.forEach { spec ->
                     FilterChip(
-                        selected = state.odeOp == op,
-                        onClick = { onSelectOp(op) },
-                        label = { MathChipLabel(label) }
+                        selected = state.odeOp == spec.id,
+                        onClick = { onSelectOp(spec.id) },
+                        modifier = Modifier.semantics {
+                            contentDescription = spec.spokenLabel(isPt)
+                        },
+                        label = { MathChipLabel(spec.visualLabel) }
                     )
                 }
             }
@@ -2546,7 +2661,6 @@ private fun OdeTransformSection(
                                 LatexView(
                                     tex = presetTex,
                                     textSizeSp = 13f,
-                                    color = MaterialTheme.colorScheme.onSurface,
                                     displayMode = false,
                                     spokenDescription = presetRaw,
                                     paddingPx = 1,
@@ -2564,7 +2678,7 @@ private fun OdeTransformSection(
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.OdeExpr,
                 activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditExpr,
-                fieldLabel = ops.firstOrNull { it.first == state.odeOp }?.second.orEmpty()
+                fieldLabel = odeTransformSpokenLabel(state.odeOp, isPt)
             )
 
             Button(
@@ -2815,16 +2929,23 @@ private fun UnitsSection(
                             style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.SemiBold
                         )
-                        val fromTex = state.unitFrom.replace("*", "\\cdot ")
-                        val toTex = state.unitTo.replace("*", "\\cdot ")
+                        val previewTex = remember(state.unitFrom, state.unitTo) {
+                            formatUnitConversionPreviewTex(state.unitFrom, state.unitTo)
+                        }
+                        val previewSpoken = remember(state.unitFrom, state.unitTo, isPt) {
+                            formatUnitConversionPreviewSpoken(state.unitFrom, state.unitTo, isPt)
+                        }
+                        val previewFallback = remember(state.unitFrom, state.unitTo) {
+                            "${formatUnitDisplay(state.unitFrom).fallbackText} → ${formatUnitDisplay(state.unitTo).fallbackText}"
+                        }
                         LatexView(
-                            tex = "\\mathrm{$fromTex} \\to \\mathrm{$toTex}",
+                            tex = previewTex,
                             textSizeSp = 16f,
                             color = MaterialTheme.colorScheme.primary,
                             displayMode = false,
-                            spokenDescription = "${state.unitFrom} → ${state.unitTo}",
+                            spokenDescription = previewSpoken,
                             paddingPx = 1,
-                            fallbackText = "${state.unitFrom} → ${state.unitTo}",
+                            fallbackText = previewFallback,
                             scaleWithMathFont = false
                         )
                     }
@@ -2837,27 +2958,7 @@ private fun UnitsSection(
                     FilterChip(
                         selected = state.unitCustomExpr.isBlank() && state.unitFrom == u,
                         onClick = { onSelectFrom(u) },
-                        label = {
-                            if (u == "N*m" || u == "C" || u == "F") {
-                                val uTex = when (u) {
-                                    "N*m" -> "\\mathrm{N\\cdot m}"
-                                    "C" -> "{}^{\\circ}\\mathrm{C}"
-                                    "F" -> "{}^{\\circ}\\mathrm{F}"
-                                    else -> u
-                                }
-                                LatexView(
-                                    tex = uTex,
-                                    textSizeSp = 13f,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    displayMode = false,
-                                    paddingPx = 1,
-                                    fallbackText = u.replace("*", "·"),
-                                    scaleWithMathFont = false
-                                )
-                            } else {
-                                Text(u)
-                            }
-                        }
+                        label = { UnitChipLabel(unit = u, isPt = isPt) }
                     )
                 }
             }
@@ -2877,27 +2978,7 @@ private fun UnitsSection(
                     FilterChip(
                         selected = state.unitCustomExpr.isBlank() && state.unitTo == u,
                         onClick = { onSelectTo(u) },
-                        label = {
-                            if (u == "N*m" || u == "C" || u == "F") {
-                                val uTex = when (u) {
-                                    "N*m" -> "\\mathrm{N\\cdot m}"
-                                    "C" -> "{}^{\\circ}\\mathrm{C}"
-                                    "F" -> "{}^{\\circ}\\mathrm{F}"
-                                    else -> u
-                                }
-                                LatexView(
-                                    tex = uTex,
-                                    textSizeSp = 13f,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    displayMode = false,
-                                    paddingPx = 1,
-                                    fallbackText = u.replace("*", "·"),
-                                    scaleWithMathFont = false
-                                )
-                            } else {
-                                Text(u)
-                            }
-                        }
+                        label = { UnitChipLabel(unit = u, isPt = isPt) }
                     )
                 }
             }
@@ -2910,6 +2991,95 @@ private fun UnitsSection(
                 onAction = onCompute
             )
         }
+    }
+}
+
+internal data class FormattedUnit(
+    val tex: String,
+    val fallbackText: String,
+    val spokenPt: String,
+    val spokenEn: String,
+    val usesLatexChip: Boolean
+) {
+    fun spoken(isPt: Boolean): String = if (isPt) spokenPt else spokenEn
+}
+
+internal fun formatUnitDisplay(unit: String): FormattedUnit = when (unit) {
+    "C" -> FormattedUnit(
+        tex = "{}^{\\circ}\\mathrm{C}",
+        fallbackText = "°C",
+        spokenPt = "graus Celsius",
+        spokenEn = "degrees Celsius",
+        usesLatexChip = true
+    )
+    "F" -> FormattedUnit(
+        tex = "{}^{\\circ}\\mathrm{F}",
+        fallbackText = "°F",
+        spokenPt = "graus Fahrenheit",
+        spokenEn = "degrees Fahrenheit",
+        usesLatexChip = true
+    )
+    "N*m" -> FormattedUnit(
+        tex = "\\mathrm{N\\cdot m}",
+        fallbackText = "N·m",
+        spokenPt = "newton-metro",
+        spokenEn = "newton-meter",
+        usesLatexChip = true
+    )
+    "K" -> FormattedUnit(
+        tex = "\\mathrm{K}",
+        fallbackText = "K",
+        spokenPt = "Kelvin",
+        spokenEn = "Kelvin",
+        usesLatexChip = false
+    )
+    else -> {
+        val texBody = unit.replace("*", "\\cdot ")
+        val fallback = unit.replace("*", "·")
+        FormattedUnit(
+            tex = "\\mathrm{$texBody}",
+            fallbackText = fallback,
+            spokenPt = fallback,
+            spokenEn = fallback,
+            usesLatexChip = unit.contains("*")
+        )
+    }
+}
+
+internal fun formatUnitConversionPreviewTex(fromUnit: String, toUnit: String): String {
+    val fromFmt = formatUnitDisplay(fromUnit)
+    val toFmt = formatUnitDisplay(toUnit)
+    return "${fromFmt.tex} \\to ${toFmt.tex}"
+}
+
+internal fun formatUnitConversionPreviewSpoken(
+    fromUnit: String,
+    toUnit: String,
+    isPt: Boolean
+): String {
+    val fromSpoken = formatUnitDisplay(fromUnit).spoken(isPt)
+    val toSpoken = formatUnitDisplay(toUnit).spoken(isPt)
+    return if (isPt) "$fromSpoken para $toSpoken" else "$fromSpoken to $toSpoken"
+}
+
+@Composable
+private fun UnitChipLabel(
+    unit: String,
+    isPt: Boolean
+) {
+    val formatted = remember(unit) { formatUnitDisplay(unit) }
+    if (formatted.usesLatexChip) {
+        LatexView(
+            tex = formatted.tex,
+            textSizeSp = 13f,
+            displayMode = false,
+            spokenDescription = formatted.spoken(isPt),
+            paddingPx = 1,
+            fallbackText = formatted.fallbackText,
+            scaleWithMathFont = false
+        )
+    } else {
+        Text(formatted.fallbackText)
     }
 }
 

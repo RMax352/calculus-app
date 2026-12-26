@@ -43,4 +43,13 @@ class AppStringsAndKeypadTokensTest {
     fun buildConfigVersionNameMatchesGradleVersion() {
         assertEquals("2.3.0-compose-m3e", BuildConfig.VERSION_NAME)
     }
+
+    @Test
+    fun nthRootKeyHasLocalizedSpokenDescriptionsInPtAndEn() {
+        val pt = AppStrings.forLanguage("pt-BR")
+        val en = AppStrings.forLanguage("en")
+
+        assertEquals("Raiz enésima", pt.keyLabelSpoken("ⁿ√"))
+        assertEquals("Nth root", en.keyLabelSpoken("ⁿ√"))
+    }
 }
