@@ -144,6 +144,8 @@ data class Trace2dResult(
     val y: Double = 0.0,
     val dy: Double? = null,
     val snapped: CriticalPoint? = null,
+    val param: Double? = null,
+    val r: Double? = null,
     val error: String? = null
 )
 
@@ -418,6 +420,8 @@ object RustBridge {
             return Trace2dResult(ok = false, error = obj.optString("error", "trace2d failed"))
         }
         val dy = if (obj.has("dy") && !obj.isNull("dy")) obj.optDouble("dy") else null
+        val param = if (obj.has("param") && !obj.isNull("param")) obj.optDouble("param") else null
+        val r = if (obj.has("r") && !obj.isNull("r")) obj.optDouble("r") else null
         val snapObj = obj.optJSONObject("snapped")
         val snapped = snapObj?.let {
             CriticalPoint(
@@ -430,8 +434,10 @@ object RustBridge {
             ok = true,
             x = obj.optDouble("x", 0.0),
             y = obj.optDouble("y", 0.0),
-            dy = dy?.takeIf { !it.isNaN() },
-            snapped = snapped
+            dy = dy?.takeIf { it.isFinite() },
+            snapped = snapped,
+            param = param?.takeIf { it.isFinite() },
+            r = r?.takeIf { it.isFinite() }
         )
     }
 
