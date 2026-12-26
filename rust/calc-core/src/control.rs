@@ -25,6 +25,8 @@ pub struct EvalControlInput {
     pub y_max: f64,
     #[serde(default)]
     pub params: HashMap<String, f64>,
+    #[serde(default)]
+    pub interactive: bool,
 }
 
 fn default_min() -> f64 { -5.0 }
@@ -166,6 +168,7 @@ pub fn eval_nyquist(num: &[f64], den: &[f64]) -> Result<NyquistData, String> {
     })
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn eval_phase(
     dx_str: &str,
     dy_str: &str,
@@ -174,9 +177,10 @@ pub fn eval_phase(
     x_max: f64,
     y_min: f64,
     y_max: f64,
+    interactive: bool,
 ) -> Result<PhaseData, String> {
-    let fx = CompiledExpr::compile(dx_str)?;
-    let fy = CompiledExpr::compile(dy_str)?;
+    let fx = CompiledExpr::compile_cached(dx_str)?;
+    let fy = CompiledExpr::compile_cached(dy_str)?;
     let mut env_x = fx.prepare_env(params);
     let mut env_y = fy.prepare_env(params);
     let sx_x = fx.slot("x");
@@ -192,8 +196,8 @@ pub fn eval_phase(
         (fx.eval_f64(&env_x), fy.eval_f64(&env_y))
     };
 
-    // Vector field grid (12x12)
-    let v_grid = 12usize;
+    // Vector field grid (8x8 interactive LOD, 12x12 settled)
+    let v_grid = if interactive { 8usize } else { 12usize };
     let mut vectors = Vec::with_capacity(v_grid * v_grid);
     for j in 0..v_grid {
         let y = y_min + ((j as f64 + 0.5) / (v_grid as f64)) * (y_max - y_min);
@@ -206,10 +210,10 @@ pub fn eval_phase(
         }
     }
 
-    // RK4 trajectories from 6x6 seed grid
-    let s_grid = 6usize;
+    // RK4 trajectories (4x4 x 32 interactive LOD, 6x6 x 80 settled)
+    let s_grid = if interactive { 4usize } else { 6usize };
     let dt = 0.04;
-    let max_steps = 80usize;
+    let max_steps = if interactive { 32usize } else { 80usize };
     let x_margin = (x_max - x_min).abs() * 0.2;
     let y_margin = (y_max - y_min).abs() * 0.2;
     let mut trajectories = Vec::with_capacity(s_grid * s_grid);
@@ -287,6 +291,7 @@ pub fn eval_control(input: EvalControlInput) -> Result<EvalControlOutput, String
                 input.x_max,
                 input.y_min,
                 input.y_max,
+                input.interactive,
             )?;
             Ok(EvalControlOutput {
                 ok: true,
@@ -348,7 +353,7 @@ mod tests {
 
     #[test]
     fn test_rk4_phase_portrait_harmonic_oscillator() {
-        let phase = eval_phase("-y", "x", &HashMap::new(), -2.0, 2.0, -2.0, 2.0).unwrap();
+        let phase = eval_phase("-y", "x", &HashMap::new(), -2.0, 2.0, -2.0, 2.0, false).unwrap();
         assert_eq!(phase.vectors.len(), 144);
         assert_eq!(phase.trajectories.len(), 36);
 
@@ -359,7 +364,83 @@ mod tests {
             assert!((r_end - r0).abs() < 1e-3, "RK4 radius drifted: {} -> {}", r0, r_end);
         }
 
-        assert!(eval_phase("invalid(", "x", &HashMap::new(), -1.0, 1.0, -1.0, 1.0).is_err());
+        assert!(eval_phase("invalid(", "x", &HashMap::new(), -1.0, 1.0, -1.0, 1.0, false).is_err());
+    }
+
+    #[test]
+    fn test_eval_control_input_interactive_defaults_false() {
+        let omitted: EvalControlInput = serde_json::from_str(
+            r#"{"kind":"phase","dx":"-y","dy":"x","xMin":-2.0,"xMax":2.0,"yMin":-2.0,"yMax":2.0}"#,
+        )
+        .unwrap();
+        assert!(!omitted.interactive);
+
+        let interactive_true: EvalControlInput = serde_json::from_str(
+            r#"{"kind":"phase","dx":"-y","dy":"x","interactive":true}"#,
+        )
+        .unwrap();
+        assert!(interactive_true.interactive);
+    }
+
+    #[test]
+    fn test_eval_phase_interactive_lod_vs_settled() {
+        let interactive_out = eval_control(EvalControlInput {
+            kind: "phase".to_string(),
+            num: vec![],
+            den: vec![],
+            dx: "-y".to_string(),
+            dy: "x".to_string(),
+            x_min: -2.0,
+            x_max: 2.0,
+            y_min: -2.0,
+            y_max: 2.0,
+            params: HashMap::new(),
+            interactive: true,
+        })
+        .unwrap();
+        let interactive_phase = interactive_out.phase.unwrap();
+        assert_eq!(interactive_phase.vectors.len(), 64);
+        assert_eq!(interactive_phase.trajectories.len(), 16);
+        assert!(interactive_phase.trajectories.iter().all(|t| t.len() <= 33));
+
+        let settled_out = eval_control(EvalControlInput {
+            kind: "phase".to_string(),
+            num: vec![],
+            den: vec![],
+            dx: "-y".to_string(),
+            dy: "x".to_string(),
+            x_min: -2.0,
+            x_max: 2.0,
+            y_min: -2.0,
+            y_max: 2.0,
+            params: HashMap::new(),
+            interactive: false,
+        })
+        .unwrap();
+        let settled_phase = settled_out.phase.unwrap();
+        assert_eq!(settled_phase.vectors.len(), 144);
+        assert_eq!(settled_phase.trajectories.len(), 36);
+        assert!(settled_phase.trajectories.iter().any(|t| t.len() > 33));
+        assert!(settled_phase.trajectories.iter().all(|t| t.len() <= 81));
+    }
+
+    #[test]
+    fn test_eval_phase_repeated_cached_expressions_with_params() {
+        let mut p1 = HashMap::new();
+        p1.insert("k".to_string(), 1.0);
+        let phase1 = eval_phase("-k*y", "x", &p1, -2.0, 2.0, -2.0, 2.0, true).unwrap();
+
+        let mut p2 = HashMap::new();
+        p2.insert("k".to_string(), 2.0);
+        let phase2 = eval_phase("-k*y", "x", &p2, -2.0, 2.0, -2.0, 2.0, true).unwrap();
+
+        assert_eq!(phase1.vectors.len(), 64);
+        assert_eq!(phase2.vectors.len(), 64);
+        // Same grid point (x, y) should have doubled vx when k doubles from 1 to 2.
+        let v1 = phase1.vectors[0];
+        let v2 = phase2.vectors[0];
+        assert!((v2[2] - 2.0 * v1[2]).abs() < 1e-12);
+        assert!((v2[3] - v1[3]).abs() < 1e-12);
     }
 
     #[test]
@@ -375,6 +456,7 @@ mod tests {
             y_min: -5.0,
             y_max: 5.0,
             params: HashMap::new(),
+            interactive: false,
         });
         assert!(err.is_err());
     }

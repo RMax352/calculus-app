@@ -195,4 +195,76 @@ class Graph3dProjectionTest {
         sortQuadOrderByDepth(equalOrder, equalDepths, equalOrder.size)
         assertArrayEquals(IntArray(100) { it }, equalOrder)
     }
+
+    @Test
+    fun project3dGrid_cachesBoundsPerResultAndInvalidatesOnNewResult() {
+        val res1 = Eval3dResult(
+            ok = true,
+            nx = 2,
+            ny = 2,
+            zMin = 0.0,
+            zMax = 1.0,
+            points = listOf(
+                listOf(Point3D(-5.0, -2.0, 0.0), Point3D(5.0, -2.0, 0.5)),
+                listOf(Point3D(-5.0, 4.0, 0.5), Point3D(5.0, 4.0, 1.0))
+            )
+        )
+        val buffers = Graph3dScratchBuffers()
+
+        project3dGridIntoBuffers(res1, 400f, 300f, 200f, 0.5f, 0.4f, buffers)
+        assertSame(res1, buffers.cachedBoundsResult)
+        assertEquals(-5.0, buffers.cachedXMin, 1e-12)
+        assertEquals(5.0, buffers.cachedXMax, 1e-12)
+        assertEquals(-2.0, buffers.cachedYMin, 1e-12)
+        assertEquals(4.0, buffers.cachedYMax, 1e-12)
+
+        // Mutating cached bounds directly proves a second call with the same Eval3dResult reference skips rescanning.
+        buffers.cachedXMin = -9.0
+        buffers.cachedXMax = 9.0
+        project3dGridIntoBuffers(res1, 400f, 300f, 200f, 0.8f, 0.3f, buffers)
+        assertSame(res1, buffers.cachedBoundsResult)
+        assertEquals(-9.0, buffers.cachedXMin, 1e-12)
+        assertEquals(9.0, buffers.cachedXMax, 1e-12)
+
+        // Passing a new Eval3dResult instance invalidates the cache and recomputes bounds.
+        val res2 = Eval3dResult(
+            ok = true,
+            nx = 2,
+            ny = 2,
+            zMin = 0.0,
+            zMax = 2.0,
+            points = listOf(
+                listOf(Point3D(-1.0, 10.0, 0.0), Point3D(7.0, 10.0, 1.0)),
+                listOf(Point3D(-1.0, 20.0, 1.0), Point3D(7.0, 20.0, 2.0))
+            )
+        )
+        project3dGridIntoBuffers(res2, 400f, 300f, 200f, 0.8f, 0.3f, buffers)
+        assertSame(res2, buffers.cachedBoundsResult)
+        assertEquals(-1.0, buffers.cachedXMin, 1e-12)
+        assertEquals(7.0, buffers.cachedXMax, 1e-12)
+        assertEquals(10.0, buffers.cachedYMin, 1e-12)
+        assertEquals(20.0, buffers.cachedYMax, 1e-12)
+    }
+
+    @Test
+    fun project3dGrid_fallsBackToDefaultBoundsWhenCoordinatesNonFiniteOrDegenerate() {
+        val degenerate = Eval3dResult(
+            ok = true,
+            nx = 2,
+            ny = 2,
+            zMin = 0.0,
+            zMax = 1.0,
+            points = listOf(
+                listOf(Point3D(Double.NaN, 2.0, 0.0), Point3D(Double.POSITIVE_INFINITY, 2.0, 0.5)),
+                listOf(Point3D(Double.NEGATIVE_INFINITY, 2.0, 0.5), Point3D(Double.NaN, 2.0, 1.0))
+            )
+        )
+        val buffers = Graph3dScratchBuffers()
+        project3dGridIntoBuffers(degenerate, 400f, 300f, 200f, 0.5f, 0.4f, buffers)
+        assertSame(degenerate, buffers.cachedBoundsResult)
+        assertEquals(-3.0, buffers.cachedXMin, 1e-12)
+        assertEquals(3.0, buffers.cachedXMax, 1e-12)
+        assertEquals(-3.0, buffers.cachedYMin, 1e-12)
+        assertEquals(3.0, buffers.cachedYMax, 1e-12)
+    }
 }

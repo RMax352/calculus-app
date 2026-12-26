@@ -155,11 +155,43 @@ fun GraphCanvas(
         }
     }
     val polarRingStroke = remember { Stroke(width = 1.1f) }
+    val inspectedRingStroke = remember(density) {
+        with(density) { Stroke(width = 2.2.dp.toPx()) }
+    }
+    val bodeFrameStroke = remember { Stroke(width = 1.4f) }
+    val bodeCurveStroke = remember(density) {
+        with(density) { Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round) }
+    }
     val colorById = remember(state.curves) { state.curves.associate { it.id to Color(it.colorArgb) } }
     val gridLabelStyle = remember(labelColor, tokens.graphAxisLabelStyle) {
         tokens.graphAxisLabelStyle.copy(color = labelColor)
     }
-    val tickLabelCache = remember(textMeasurer) { BoundedTickLabelCache(128) }
+    val tickLabelCache = remember(textMeasurer, gridLabelStyle, density) { BoundedTickLabelCache(128) }
+    val axis3dLabelStyle = remember(labelColor, tokens.graph3dAxisLabelStyle) {
+        tokens.graph3dAxisLabelStyle.copy(color = labelColor)
+    }
+    val axis3dLabels = remember(textMeasurer, axis3dLabelStyle, density) {
+        Graph3dAxisLabels(
+            x = textMeasurer.measure("X", axis3dLabelStyle),
+            y = textMeasurer.measure("Y", axis3dLabelStyle),
+            z = textMeasurer.measure("Z", axis3dLabelStyle)
+        )
+    }
+    val bodeStaticLabels = remember(textMeasurer, gridLabelStyle, density, isPortuguese) {
+        BodeStaticLabels(
+            magTitle = textMeasurer.measure("Mag (dB)", gridLabelStyle),
+            phaseTitle = textMeasurer.measure(if (isPortuguese) "Fase (°)" else "Phase (°)", gridLabelStyle),
+            decadeLabels = Array(BODE_MAX_DECADE - BODE_MIN_DECADE + 1) { idx ->
+                textMeasurer.measure("10^${BODE_MIN_DECADE + idx}", gridLabelStyle)
+            }
+        )
+    }
+    val nyquistCriticalLabelStyle = remember(errorColor, tokens.graphAxisLabelStyle) {
+        tokens.graphAxisLabelStyle.copy(color = errorColor)
+    }
+    val nyquistCriticalLabel = remember(textMeasurer, nyquistCriticalLabelStyle, density) {
+        textMeasurer.measure("(-1,0)", nyquistCriticalLabelStyle)
+    }
 
     val canvasSizeHolder = remember { object { var size = IntSize.Zero } }
     var canvasSize by remember { mutableStateOf(IntSize.Zero) }
@@ -390,6 +422,7 @@ fun GraphCanvas(
                         derivCurveStroke = derivCurveStroke,
                         crosshairDash = crosshairDashEffect,
                         polarRingStroke = polarRingStroke,
+                        inspectedRingStroke = inspectedRingStroke,
                         gridMajor = gridMajorColor,
                         gridMinor = gridMinorColor,
                         axisColor = axisColor,
@@ -403,10 +436,8 @@ fun GraphCanvas(
                 GraphMode.THREE_D -> {
                     draw3dScene(
                         state = state,
-                        textMeasurer = textMeasurer,
                         axisColor = axisColor,
-                        labelColor = labelColor,
-                        axisLabelStyle = tokens.graph3dAxisLabelStyle,
+                        axisLabels = axis3dLabels,
                         lowColor = tokens.graph3dLow,
                         midColor = tokens.graph3dMid,
                         highColor = tokens.graph3dHigh,
@@ -417,12 +448,16 @@ fun GraphCanvas(
                     when (state.controlSubMode) {
                         ControlSubMode.BODE -> drawBodeScene(
                             bode = state.controlResult?.bode,
-                            isPortuguese = isPortuguese,
                             textMeasurer = textMeasurer,
+                            tickLabelCache = tickLabelCache,
+                            gridLabelStyle = gridLabelStyle,
+                            staticLabels = bodeStaticLabels,
+                            reusablePath = reusablePath,
+                            frameStroke = bodeFrameStroke,
+                            curveStroke = bodeCurveStroke,
                             gridColor = gridMajorColor,
                             axisColor = axisColor,
                             labelColor = labelColor,
-                            axisLabelStyle = tokens.graphAxisLabelStyle,
                             magColor = primaryColor,
                             phaseColor = secondaryColor
                         )
@@ -431,6 +466,7 @@ fun GraphCanvas(
                             textMeasurer = textMeasurer,
                             tickLabelCache = tickLabelCache,
                             gridLabelStyle = gridLabelStyle,
+                            criticalLabel = nyquistCriticalLabel,
                             reusablePath = reusablePath,
                             mainCurveStroke = mainCurveStroke,
                             conjCurveStroke = nyquistConjStroke,
@@ -629,6 +665,27 @@ private fun fmtCompact(v: Double): String {
     }
 }
 
+private val POLAR_ANGLE_DEGREES = intArrayOf(30, 45, 60, 120, 135, 150)
+private const val BODE_MIN_DECADE = -2
+private const val BODE_MAX_DECADE = 3
+
+private class Graph3dAxisLabels(
+    val x: TextLayoutResult,
+    val y: TextLayoutResult,
+    val z: TextLayoutResult
+)
+
+private class BodeStaticLabels(
+    val magTitle: TextLayoutResult,
+    val phaseTitle: TextLayoutResult,
+    val decadeLabels: Array<TextLayoutResult>
+) {
+    fun decadeOrNull(decade: Int): TextLayoutResult? {
+        val idx = decade - BODE_MIN_DECADE
+        return if (idx in decadeLabels.indices) decadeLabels[idx] else null
+    }
+}
+
 private data class TickLabelKey(val text: String, val colorValue: ULong)
 
 private class BoundedTickLabelCache(private val maxEntries: Int = 128) {
@@ -770,7 +827,7 @@ private fun DrawScope.drawCartesianGrid(
             )
             r += xStep
         }
-        for (deg in listOf(30, 45, 60, 120, 135, 150)) {
+        for (deg in POLAR_ANGLE_DEGREES) {
             val rad = deg * PI / 180.0
             val p1 = GraphHitTest.worldToScreen(-maxR * cos(rad), -maxR * sin(rad), size, vp)
             val p2 = GraphHitTest.worldToScreen(maxR * cos(rad), maxR * sin(rad), size, vp)
@@ -797,6 +854,7 @@ private fun DrawScope.draw2dScene(
     derivCurveStroke: Stroke,
     crosshairDash: PathEffect,
     polarRingStroke: Stroke,
+    inspectedRingStroke: Stroke,
     gridMajor: Color,
     gridMinor: Color,
     axisColor: Color,
@@ -883,7 +941,7 @@ private fun DrawScope.draw2dScene(
                 color = ringColor,
                 radius = 9.dp.toPx(),
                 center = p,
-                style = Stroke(width = 2.2.dp.toPx())
+                style = inspectedRingStroke
             )
             drawCircle(color = Color.White, radius = 5.dp.toPx(), center = p)
             drawCircle(color = ringColor, radius = 3.5.dp.toPx(), center = p)
@@ -920,7 +978,8 @@ private fun DrawScope.drawPolyline(
     vp: GraphViewport,
     color: Color,
     path: Path,
-    stroke: Stroke
+    stroke: Stroke,
+    negateY: Boolean = false
 ) {
     if (pts.size < 2) return
     path.rewind()
@@ -930,7 +989,8 @@ private fun DrawScope.drawPolyline(
             started = false
             continue
         }
-        val sp = GraphHitTest.worldToScreen(pt.x, pt.y, size, vp)
+        val py = if (negateY) -pt.y else pt.y
+        val sp = GraphHitTest.worldToScreen(pt.x, py, size, vp)
         if (!started) {
             path.moveTo(sp.x, sp.y)
             started = true
@@ -958,6 +1018,12 @@ internal class Graph3dScratchBuffers {
     var quadZNorm: FloatArray = FloatArray(0)
     var quadOrder: IntArray = IntArray(0)
     var quadCount: Int = 0
+
+    var cachedBoundsResult: Eval3dResult? = null
+    var cachedXMin: Double = -3.0
+    var cachedXMax: Double = 3.0
+    var cachedYMin: Double = -3.0
+    var cachedYMax: Double = 3.0
 
     val quadPath: Path by lazy(LazyThreadSafetyMode.NONE) { Path() }
     val wireStroke: Stroke = Stroke(width = 1f)
@@ -1014,28 +1080,35 @@ internal fun project3dGridIntoBuffers(
     val projDepth = buffers.projDepth
     val valid = buffers.valid
 
-    var xMin = Double.POSITIVE_INFINITY
-    var xMax = Double.NEGATIVE_INFINITY
-    var yMin = Double.POSITIVE_INFINITY
-    var yMax = Double.NEGATIVE_INFINITY
-    for (j in 0 until ny) {
-        val row = res.points[j]
-        for (i in 0 until row.size) {
-            val pt = row[i]
-            if (pt.x.isFinite()) {
-                if (pt.x < xMin) xMin = pt.x
-                if (pt.x > xMax) xMax = pt.x
-            }
-            if (pt.y.isFinite()) {
-                if (pt.y < yMin) yMin = pt.y
-                if (pt.y > yMax) yMax = pt.y
+    if (buffers.cachedBoundsResult !== res) {
+        var xMin = Double.POSITIVE_INFINITY
+        var xMax = Double.NEGATIVE_INFINITY
+        var yMin = Double.POSITIVE_INFINITY
+        var yMax = Double.NEGATIVE_INFINITY
+        for (j in 0 until ny) {
+            val row = res.points[j]
+            for (i in 0 until row.size) {
+                val pt = row[i]
+                if (pt.x.isFinite()) {
+                    if (pt.x < xMin) xMin = pt.x
+                    if (pt.x > xMax) xMax = pt.x
+                }
+                if (pt.y.isFinite()) {
+                    if (pt.y < yMin) yMin = pt.y
+                    if (pt.y > yMax) yMax = pt.y
+                }
             }
         }
+        buffers.cachedXMin = if (xMin.isFinite() && xMax.isFinite() && xMax > xMin) xMin else -3.0
+        buffers.cachedXMax = if (xMin.isFinite() && xMax.isFinite() && xMax > xMin) xMax else 3.0
+        buffers.cachedYMin = if (yMin.isFinite() && yMax.isFinite() && yMax > yMin) yMin else -3.0
+        buffers.cachedYMax = if (yMin.isFinite() && yMax.isFinite() && yMax > yMin) yMax else 3.0
+        buffers.cachedBoundsResult = res
     }
-    val resolvedXMin = if (xMin.isFinite() && xMax.isFinite() && xMax > xMin) xMin else -3.0
-    val resolvedXMax = if (xMin.isFinite() && xMax.isFinite() && xMax > xMin) xMax else 3.0
-    val resolvedYMin = if (yMin.isFinite() && yMax.isFinite() && yMax > yMin) yMin else -3.0
-    val resolvedYMax = if (yMin.isFinite() && yMax.isFinite() && yMax > yMin) yMax else 3.0
+    val resolvedXMin = buffers.cachedXMin
+    val resolvedXMax = buffers.cachedXMax
+    val resolvedYMin = buffers.cachedYMin
+    val resolvedYMax = buffers.cachedYMax
 
     // Single pass over ny * nx vertices
     for (j in 0 until ny) {
@@ -1171,10 +1244,8 @@ private fun lerpColor(a: Color, b: Color, t: Float): Color {
 
 private fun DrawScope.draw3dScene(
     state: GraphUiState,
-    textMeasurer: TextMeasurer,
     axisColor: Color,
-    labelColor: Color,
-    axisLabelStyle: TextStyle,
+    axisLabels: Graph3dAxisLabels,
     lowColor: Color,
     midColor: Color,
     highColor: Color,
@@ -1204,14 +1275,14 @@ private fun DrawScope.draw3dScene(
     val xEnd = projectAxis(1.2f, 0f, 0f)
     val yEnd = projectAxis(0f, 1.2f, 0f)
     val zEnd = projectAxis(0f, 0f, 1.2f)
-    val labelStyle = axisLabelStyle.copy(color = labelColor)
+    val refAxisColor = axisColor.copy(alpha = 0.55f)
 
-    drawLine(axisColor.copy(alpha = 0.55f), origin, xEnd, 2f)
-    drawLine(axisColor.copy(alpha = 0.55f), origin, yEnd, 2f)
-    drawLine(axisColor.copy(alpha = 0.55f), origin, zEnd, 2f)
-    drawText(textMeasurer.measure("X", labelStyle), topLeft = xEnd)
-    drawText(textMeasurer.measure("Y", labelStyle), topLeft = yEnd)
-    drawText(textMeasurer.measure("Z", labelStyle), topLeft = zEnd)
+    drawLine(refAxisColor, origin, xEnd, 2f)
+    drawLine(refAxisColor, origin, yEnd, 2f)
+    drawLine(refAxisColor, origin, zEnd, 2f)
+    drawText(axisLabels.x, topLeft = xEnd)
+    drawText(axisLabels.y, topLeft = yEnd)
+    drawText(axisLabels.z, topLeft = zEnd)
 
     if (res == null || !res.ok || res.points.size < 2 || res.points[0].size < 2) return
 
@@ -1230,6 +1301,9 @@ private fun DrawScope.draw3dScene(
     val path = buffers.quadPath
     val wireStroke = buffers.wireStroke
     val wireColor = Color.Black.copy(alpha = 0.26f)
+    val lowFill = lowColor.copy(alpha = 0.88f)
+    val midFill = midColor.copy(alpha = 0.88f)
+    val highFill = highColor.copy(alpha = 0.88f)
     val projX = buffers.projX
     val projY = buffers.projY
     val quadTopLeft = buffers.quadTopLeft
@@ -1252,23 +1326,27 @@ private fun DrawScope.draw3dScene(
 
         val zNorm = quadZNorm[q]
         val fill = if (zNorm < 0.5f) {
-            lerpColor(lowColor, midColor, zNorm * 2f)
+            lerpColor(lowFill, midFill, zNorm * 2f)
         } else {
-            lerpColor(midColor, highColor, (zNorm - 0.5f) * 2f)
+            lerpColor(midFill, highFill, (zNorm - 0.5f) * 2f)
         }
-        drawPath(path, color = fill.copy(alpha = 0.88f))
+        drawPath(path, color = fill)
         drawPath(path, color = wireColor, style = wireStroke)
     }
 }
 
 private fun DrawScope.drawBodeScene(
     bode: BodeData?,
-    isPortuguese: Boolean,
     textMeasurer: TextMeasurer,
+    tickLabelCache: BoundedTickLabelCache,
+    gridLabelStyle: TextStyle,
+    staticLabels: BodeStaticLabels,
+    reusablePath: Path,
+    frameStroke: Stroke,
+    curveStroke: Stroke,
     gridColor: Color,
     axisColor: Color,
     labelColor: Color,
-    axisLabelStyle: TextStyle,
     magColor: Color,
     phaseColor: Color
 ) {
@@ -1285,24 +1363,44 @@ private fun DrawScope.drawBodeScene(
     val phTop = padT + magH + gap
     val phH = totalH * 0.5f
 
-    val labelStyle = axisLabelStyle.copy(color = labelColor)
-
     // Log frequency bounds 10^-2 to 10^3
     val freqs = bode?.freq.orEmpty()
     val logMin = if (freqs.isNotEmpty() && freqs.first() > 0.0) log10(freqs.first()) else -2.0
     val logMax = if (freqs.isNotEmpty() && freqs.last() > 0.0) log10(freqs.last()) else 3.0
     val logSpan = (logMax - logMin).coerceAtLeast(1.0)
 
-    // Magnitude range
-    val mags = bode?.magDb?.filter { it.isFinite() }.orEmpty()
-    val magMin = (mags.minOrNull() ?: -60.0).coerceAtMost(-20.0) - 5.0
-    val magMax = (mags.maxOrNull() ?: 20.0).coerceAtLeast(10.0) + 5.0
+    // Magnitude range (single finite-value pass without filtered list allocation)
+    var rawMagMin = Double.POSITIVE_INFINITY
+    var rawMagMax = Double.NEGATIVE_INFINITY
+    val magList = bode?.magDb
+    if (magList != null) {
+        for (i in magList.indices) {
+            val v = magList[i]
+            if (v.isFinite()) {
+                if (v < rawMagMin) rawMagMin = v
+                if (v > rawMagMax) rawMagMax = v
+            }
+        }
+    }
+    val magMin = (if (rawMagMin.isFinite()) rawMagMin else -60.0).coerceAtMost(-20.0) - 5.0
+    val magMax = (if (rawMagMax.isFinite()) rawMagMax else 20.0).coerceAtLeast(10.0) + 5.0
     val magSpan = (magMax - magMin).coerceAtLeast(10.0)
 
-    // Phase range
-    val phases = bode?.phaseDeg?.filter { it.isFinite() }.orEmpty()
-    val phMin = (phases.minOrNull() ?: -180.0).coerceAtMost(-180.0) - 10.0
-    val phMax = (phases.maxOrNull() ?: 0.0).coerceAtLeast(0.0) + 10.0
+    // Phase range (single finite-value pass without filtered list allocation)
+    var rawPhMin = Double.POSITIVE_INFINITY
+    var rawPhMax = Double.NEGATIVE_INFINITY
+    val phList = bode?.phaseDeg
+    if (phList != null) {
+        for (i in phList.indices) {
+            val v = phList[i]
+            if (v.isFinite()) {
+                if (v < rawPhMin) rawPhMin = v
+                if (v > rawPhMax) rawPhMax = v
+            }
+        }
+    }
+    val phMin = (if (rawPhMin.isFinite()) rawPhMin else -180.0).coerceAtMost(-180.0) - 10.0
+    val phMax = (if (rawPhMax.isFinite()) rawPhMax else 0.0).coerceAtLeast(0.0) + 10.0
     val phSpan = (phMax - phMin).coerceAtLeast(30.0)
 
     // Draw log decade vertical lines
@@ -1312,49 +1410,58 @@ private fun DrawScope.drawBodeScene(
         val sx = padL + ((d - logMin) / logSpan * plotW).toFloat()
         drawLine(gridColor, Offset(sx, magTop), Offset(sx, magTop + magH), 1.2f)
         drawLine(gridColor, Offset(sx, phTop), Offset(sx, phTop + phH), 1.2f)
-        val lbl = textMeasurer.measure("10^$d", labelStyle)
+        val lbl = staticLabels.decadeOrNull(d)
+            ?: tickLabelCache.getOrMeasure("10^$d", labelColor, gridLabelStyle, textMeasurer)
         drawText(lbl, topLeft = Offset(sx - lbl.size.width / 2f, phTop + phH + 4f))
     }
 
     // Plot frames
-    drawRect(axisColor.copy(alpha = 0.45f), Offset(padL, magTop), androidx.compose.ui.geometry.Size(plotW, magH), style = Stroke(1.4f))
-    drawRect(axisColor.copy(alpha = 0.45f), Offset(padL, phTop), androidx.compose.ui.geometry.Size(plotW, phH), style = Stroke(1.4f))
+    val frameColor = axisColor.copy(alpha = 0.45f)
+    drawRect(frameColor, Offset(padL, magTop), androidx.compose.ui.geometry.Size(plotW, magH), style = frameStroke)
+    drawRect(frameColor, Offset(padL, phTop), androidx.compose.ui.geometry.Size(plotW, phH), style = frameStroke)
 
     // 0 dB line
+    val refLineColor = axisColor.copy(alpha = 0.4f)
     if (0.0 in magMin..magMax) {
         val y0 = magTop + ((magMax - 0.0) / magSpan * magH).toFloat()
-        drawLine(axisColor.copy(alpha = 0.4f), Offset(padL, y0), Offset(padL + plotW, y0), 1.2f)
+        drawLine(refLineColor, Offset(padL, y0), Offset(padL + plotW, y0), 1.2f)
     }
     // -180 deg line
     if (-180.0 in phMin..phMax) {
         val y180 = phTop + ((phMax - (-180.0)) / phSpan * phH).toFloat()
-        drawLine(axisColor.copy(alpha = 0.4f), Offset(padL, y180), Offset(padL + plotW, y180), 1.2f)
+        drawLine(refLineColor, Offset(padL, y180), Offset(padL + plotW, y180), 1.2f)
     }
 
     drawText(
-        textMeasurer.measure("Mag (dB)", labelStyle),
+        staticLabels.magTitle,
         topLeft = Offset(padL + 8.dp.toPx(), magTop + 4.dp.toPx())
     )
-    drawText(textMeasurer.measure(fmtCompact(magMax), labelStyle), topLeft = Offset(6f, magTop))
     drawText(
-        textMeasurer.measure(fmtCompact(magMin), labelStyle),
+        tickLabelCache.getOrMeasure(fmtCompact(magMax), labelColor, gridLabelStyle, textMeasurer),
+        topLeft = Offset(6f, magTop)
+    )
+    drawText(
+        tickLabelCache.getOrMeasure(fmtCompact(magMin), labelColor, gridLabelStyle, textMeasurer),
         topLeft = Offset(6f, magTop + magH - 14.dp.toPx())
     )
 
     drawText(
-        textMeasurer.measure(if (isPortuguese) "Fase (°)" else "Phase (°)", labelStyle),
+        staticLabels.phaseTitle,
         topLeft = Offset(padL + 8.dp.toPx(), phTop + 4.dp.toPx())
     )
-    drawText(textMeasurer.measure(fmtCompact(phMax), labelStyle), topLeft = Offset(6f, phTop))
     drawText(
-        textMeasurer.measure(fmtCompact(phMin), labelStyle),
+        tickLabelCache.getOrMeasure(fmtCompact(phMax), labelColor, gridLabelStyle, textMeasurer),
+        topLeft = Offset(6f, phTop)
+    )
+    drawText(
+        tickLabelCache.getOrMeasure(fmtCompact(phMin), labelColor, gridLabelStyle, textMeasurer),
         topLeft = Offset(6f, phTop + phH - 14.dp.toPx())
     )
 
     if (bode == null || freqs.size < 2) return
 
-    // Magnitude curve
-    val magPath = Path()
+    // Magnitude curve (reusing shared Path and Stroke)
+    reusablePath.rewind()
     var magStarted = false
     for (i in freqs.indices) {
         val w = freqs[i]
@@ -1366,18 +1473,18 @@ private fun DrawScope.drawBodeScene(
         val sx = padL + ((log10(w) - logMin) / logSpan * plotW).toFloat()
         val sy = magTop + ((magMax - m) / magSpan * magH).toFloat()
         if (!magStarted) {
-            magPath.moveTo(sx, sy)
+            reusablePath.moveTo(sx, sy)
             magStarted = true
         } else {
-            magPath.lineTo(sx, sy)
+            reusablePath.lineTo(sx, sy)
         }
     }
     if (magStarted) {
-        drawPath(magPath, color = magColor, style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
+        drawPath(reusablePath, color = magColor, style = curveStroke)
     }
 
-    // Phase curve
-    val phPath = Path()
+    // Phase curve (reusing shared Path and Stroke)
+    reusablePath.rewind()
     var phStarted = false
     for (i in freqs.indices) {
         val w = freqs[i]
@@ -1389,14 +1496,14 @@ private fun DrawScope.drawBodeScene(
         val sx = padL + ((log10(w) - logMin) / logSpan * plotW).toFloat()
         val sy = phTop + ((phMax - p) / phSpan * phH).toFloat()
         if (!phStarted) {
-            phPath.moveTo(sx, sy)
+            reusablePath.moveTo(sx, sy)
             phStarted = true
         } else {
-            phPath.lineTo(sx, sy)
+            reusablePath.lineTo(sx, sy)
         }
     }
     if (phStarted) {
-        drawPath(phPath, color = phaseColor, style = Stroke(width = 2.6.dp.toPx(), cap = StrokeCap.Round))
+        drawPath(reusablePath, color = phaseColor, style = curveStroke)
     }
 }
 
@@ -1405,6 +1512,7 @@ private fun DrawScope.drawNyquistScene(
     textMeasurer: TextMeasurer,
     tickLabelCache: BoundedTickLabelCache,
     gridLabelStyle: TextStyle,
+    criticalLabel: TextLayoutResult,
     reusablePath: Path,
     mainCurveStroke: Stroke,
     conjCurveStroke: Stroke,
@@ -1416,10 +1524,18 @@ private fun DrawScope.drawNyquistScene(
     curveColor: Color,
     criticalColor: Color
 ) {
-    val pts = nyquist?.points?.filter { it.x.isFinite() && it.y.isFinite() }.orEmpty()
-    val maxCoord = pts.fold(1.5) { acc, pt ->
-        max(acc, max(abs(pt.x), abs(pt.y)))
-    }.coerceIn(1.5, 50.0) * 1.15
+    val rawPts = nyquist?.points.orEmpty()
+    var maxCoordRaw = 1.5
+    var finiteCount = 0
+    for (i in rawPts.indices) {
+        val pt = rawPts[i]
+        if (pt.x.isFinite() && pt.y.isFinite()) {
+            finiteCount++
+            val m = max(abs(pt.x), abs(pt.y))
+            if (m > maxCoordRaw) maxCoordRaw = m
+        }
+    }
+    val maxCoord = maxCoordRaw.coerceIn(1.5, 50.0) * 1.15
     val vp = fitNyquistViewport(maxCoord, size.width, size.height)
     drawCartesianGrid(
         vp = vp,
@@ -1439,21 +1555,18 @@ private fun DrawScope.drawNyquistScene(
     val d = 6.dp.toPx()
     drawLine(criticalColor, Offset(crit.x - d, crit.y - d), Offset(crit.x + d, crit.y + d), strokeWidth = 2.5f)
     drawLine(criticalColor, Offset(crit.x - d, crit.y + d), Offset(crit.x + d, crit.y - d), strokeWidth = 2.5f)
-    drawText(
-        textMeasurer.measure("(-1,0)", axisLabelStyle.copy(color = criticalColor)),
-        topLeft = Offset(crit.x + 6f, crit.y + 4f)
-    )
+    drawText(criticalLabel, topLeft = Offset(crit.x + 6f, crit.y + 4f))
 
-    if (pts.size >= 2) {
-        drawPolyline(pts, vp, curveColor, reusablePath, mainCurveStroke)
-        // Mirror conjugate branch in lighter tint
-        val conj = pts.map { Point2D(it.x, -it.y) }
+    if (finiteCount >= 2) {
+        drawPolyline(rawPts, vp, curveColor, reusablePath, mainCurveStroke)
+        // Mirror conjugate branch in lighter tint without allocating a mapped point list
         drawPolyline(
-            conj,
+            rawPts,
             vp,
             curveColor.copy(alpha = 0.42f),
             reusablePath,
-            conjCurveStroke
+            conjCurveStroke,
+            negateY = true
         )
     }
 }

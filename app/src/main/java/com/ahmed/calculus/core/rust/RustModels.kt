@@ -209,7 +209,8 @@ data class ControlRequest(
     val xMax: Double = 5.0,
     val yMin: Double = -5.0,
     val yMax: Double = 5.0,
-    val params: Map<String, Double> = emptyMap()
+    val params: Map<String, Double> = emptyMap(),
+    val interactive: Boolean = false
 ) {
     fun toJsonString(): String = JSONObject().apply {
         put("kind", kind)
@@ -222,6 +223,7 @@ data class ControlRequest(
         put("yMin", yMin)
         put("yMax", yMax)
         put("params", JSONObject().apply { params.forEach { (k, v) -> put(k, v) } })
+        put("interactive", interactive)
     }.toString()
 }
 

@@ -190,4 +190,14 @@ class RustModelsTest {
         assertTrue(nyq.points[1].x.isNaN())
         assertTrue(nyq.points[1].y.isNaN())
     }
+
+    @Test
+    fun controlRequest_serializesInteractiveFlag() {
+        val defaultReq = ControlRequest(kind = "phase", dx = "-y", dy = "x")
+        assertFalse(defaultReq.interactive)
+        assertTrue(defaultReq.toJsonString().contains("\"interactive\":false"))
+
+        val interactiveReq = ControlRequest(kind = "phase", dx = "-y", dy = "x", interactive = true)
+        assertTrue(interactiveReq.toJsonString().contains("\"interactive\":true"))
+    }
 }

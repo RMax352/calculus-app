@@ -29,8 +29,10 @@ import com.ahmed.calculus.core.settings.OutputNotation
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import org.junit.After
@@ -412,6 +414,52 @@ class GraphViewModelTest {
             assertEquals("x^2 + y^2 = 16", vm.uiState.value.curves.first().exprRaw)
             assertEquals("implicit", fake.eval2dRequests.last().exprs.first().mode)
             assertTrue(vm.uiState.value.params.isEmpty())
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun phasePortraitPanAndZoom_forwardInteractiveFlagAndSettleToFullResolution() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val fake = FakeGraphEvaluator()
+
+        try {
+            val vm = createViewModel(store, fake, dispatcher)
+            advanceUntilIdle()
+
+            vm.setMode(GraphMode.BODE)
+            advanceUntilIdle()
+            vm.setControlSubMode(ControlSubMode.PHASE)
+            advanceUntilIdle()
+
+            // Initial settled Phase evaluation must have interactive = false
+            assertEquals("phase", fake.controlRequests.last().kind)
+            assertFalse(fake.controlRequests.last().interactive)
+            fake.controlRequests.clear()
+
+            // Pan gesture dispatches interactive = true immediately
+            vm.panWorld(1.0, -0.5)
+            runCurrent()
+            assertEquals(1, fake.controlRequests.size)
+            assertEquals("phase", fake.controlRequests[0].kind)
+            assertTrue(fake.controlRequests[0].interactive)
+
+            // Before the 120 ms settle timer expires, zoom dispatches another interactive = true and resets settle
+            advanceTimeBy(60L)
+            vm.zoomAtWorld(0.0, 0.0, 1.25)
+            runCurrent()
+            assertEquals(2, fake.controlRequests.size)
+            assertTrue(fake.controlRequests[1].interactive)
+
+            // After the 120 ms settle timer elapses, a full-resolution settled evaluation (interactive = false) runs
+            advanceTimeBy(120L)
+            runCurrent()
+            assertEquals(3, fake.controlRequests.size)
+            assertEquals("phase", fake.controlRequests[2].kind)
+            assertFalse(fake.controlRequests[2].interactive)
         } finally {
             store.clear()
         }
