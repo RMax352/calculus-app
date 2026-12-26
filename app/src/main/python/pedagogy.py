@@ -6,7 +6,7 @@ import re
 import sympy as sp
 import engine as E
 from engine import P, PR
-from runtime_utils import get_logger, log_suppressed
+from runtime_utils import fixtex as _rt_fixtex, get_logger, log_suppressed
 
 _LOG = get_logger("pedagogy")
 
@@ -896,8 +896,7 @@ RULE_PEDAGOGY = {
 def _fixtex(tex):
     if not tex:
         return ''
-    import api as _api
-    return _api.fixtex(tex)
+    return _rt_fixtex(tex)
 
 
 @functools.lru_cache(maxsize=512)
@@ -911,7 +910,7 @@ def _safe_sympy_tex(expr_str):
     if '=' in s or '<' in s or '>' in s:
         return None
     try:
-        e = PR(s)
+        e = E.PR(s)
         tx = _fixtex(sp.latex(e))
         if 'NaN' in tx or 'tilde' in tx:
             return None
@@ -945,9 +944,14 @@ def _infer_diff_var(inner_str, default_var='x'):
     return sorted(tokens)[0]
 
 
+@functools.lru_cache(maxsize=64)
+def _call_balanced_re(fn_name):
+    return re.compile(r'(?<![A-Za-z\\])' + re.escape(fn_name) + r'\s*\(')
+
+
 def _replace_call_balanced(s, fn_name, replacer):
     """Replace fn_name(...) with balanced parentheses using replacer(inner_str)."""
-    pat = re.compile(r'(?<![A-Za-z\\])' + re.escape(fn_name) + r'\s*\(')
+    pat = _call_balanced_re(fn_name)
     pos = 0
     while True:
         m = pat.search(s, pos)
@@ -1312,7 +1316,6 @@ def ascii_math_to_latex(expr_str, default_var='x'):
             return r',\quad '.join(ascii_math_to_latex(p, default_var=default_var) for p in parts)
 
     # Split top-level relations (=, ≈, <=, >=, ≤, ≥, ≠, ⇒, ->, →, <, >) so each side converts cleanly
-    rel_pat = re.compile(r'(\s*(?:⇒|=>|<=|>=|≤|≥|!=|≠|≈|→|->|=|<|>)\s*)')
     # Only split at depth 0
     tokens = []
     depth = 0
@@ -1325,7 +1328,7 @@ def ascii_math_to_latex(expr_str, default_var='x'):
         elif ch in ')]}':
             depth = max(0, depth - 1)
         elif depth == 0:
-            m = rel_pat.match(s, i)
+            m = _REL_SPLIT_RE.match(s, i)
             if m:
                 tokens.append(('expr', s[last:i]))
                 tokens.append(('rel', m.group(1).strip()))
@@ -1357,15 +1360,24 @@ def ascii_math_to_latex(expr_str, default_var='x'):
 # Problem Statement LaTeX Builder
 # ---------------------------------------------------------------------------
 
-def _expr_tex(raw_expr):
+_REL_SPLIT_RE = re.compile(r'(\s*(?:⇒|=>|<=|>=|≤|≥|!=|≠|≈|→|->|=|<|>)\s*)')
+_INT_EXP_RE = re.compile(r'^[+-]?\d+$')
+
+
+def _expr_tex(raw_expr, ctx=None):
     s = (raw_expr or '').strip()
     if not s:
         return ''
+    if ctx is not None:
+        tex = ctx.expr_tex(s)
+        if tex is not None:
+            return tex
+        return ascii_math_to_latex(s)
     try:
-        return _fixtex(sp.latex(P(s)))
+        return _fixtex(sp.latex(E.P(s)))
     except Exception:
         try:
-            return _fixtex(sp.latex(PR(s)))
+            return _fixtex(sp.latex(E.PR(s)))
         except Exception:
             return ascii_math_to_latex(s)
 
@@ -1376,7 +1388,7 @@ def _wrap_if_add(expr_obj, tex):
     return tex
 
 
-def build_problem_latex(r, kind, a='', b='', c='', d=''):
+def build_problem_latex(r, kind, a='', b='', c='', d='', ctx=None):
     """Build 100% pure TeX representing the user's mathematical problem."""
     raw_input = str(r.get('input') or '').strip()
     title = str(r.get('title') or '').strip()
@@ -1384,6 +1396,8 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
     b_str = str(b or '').strip()
     c_str = str(c or '').strip()
     d_str = str(d or '').strip()
+    _parse_p = ctx.parse_p if ctx is not None else E.P
+    _ltx = ctx.latex_of if ctx is not None else (lambda e: _fixtex(sp.latex(e)))
 
     if kind in ('settings', 'defs', 'check'):
         return ''
@@ -1397,17 +1411,17 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
     try:
         if kind == 'diff':
             if 'التدرّج' in title or 'gradient' in title.lower():
-                return rf'\nabla\left({_expr_tex(a_str)}\right)'
+                return rf'\nabla\left({_expr_tex(a_str, ctx=ctx)}\right)'
             if 'اللابلاسيان' in title:
-                return rf'\nabla^{{2}}\left({_expr_tex(a_str)}\right)'
+                return rf'\nabla^{{2}}\left({_expr_tex(a_str, ctx=ctx)}\right)'
             if 'هيسيان' in title:
-                return rf'\mathbf{{H}}\left({_expr_tex(a_str)}\right)'
+                return rf'\mathbf{{H}}\left({_expr_tex(a_str, ctx=ctx)}\right)'
             if 'مشتقة جزئية' in title:
                 # Extract partial vars from steps or input
                 vs = re.findall(r'بالنسبة لـ\s*([a-z])', ' '.join(
                     (s.get('t', '') if isinstance(s, dict) else str(s)) for s in (r.get('steps') or [])
                 ))
-                ftex = _expr_tex(a_str)
+                ftex = _expr_tex(a_str, ctx=ctx)
                 if len(vs) == 1:
                     return rf'\frac{{\partial}}{{\partial {vs[0]}}}\left({ftex}\right)'
                 if len(vs) >= 2:
@@ -1416,13 +1430,13 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                         return rf'\frac{{\partial^{{{k_ord}}}}}{{\partial {vs[0]}^{{{k_ord}}}}}\left({ftex}\right)'
                     den = r'\,'.join(rf'\partial {v_}' for v_ in reversed(vs))
                     return rf'\frac{{\partial^{{{len(vs)}}}}}{{{den}}}\left({ftex}\right)'
-            f_obj = P(a_str)
+            f_obj = _parse_p(a_str)
             # Detect variable from raw_input like d/dt or d/dy if present
             m_dv = re.search(r'(?<![A-Za-z])d(?:\^?\d*)\s*/\s*d([a-z])\b', raw_input)
             v = sp.Symbol(m_dv.group(1)) if m_dv else E.autovar(f_obj)
-            ftex = _fixtex(sp.latex(f_obj))
+            ftex = _ltx(f_obj)
             if 'عند نقطة' in title and b_str:
-                pt_tex = _expr_tex(b_str)
+                pt_tex = _expr_tex(b_str, ctx=ctx)
                 return rf'\left.\frac{{d}}{{d{v}}}\left({ftex}\right)\right|_{{{v} = {pt_tex}}}'
             order = 1
             if b_str.isdigit():
@@ -1436,12 +1450,12 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
             return rf'\frac{{d}}{{d{v}}}\left({ftex}\right)'
 
         if kind == 'grad':
-            return rf'\nabla\left({_expr_tex(a_str)}\right)'
+            return rf'\nabla\left({_expr_tex(a_str, ctx=ctx)}\right)'
 
         if kind == 'int':
-            f_obj = P(a_str)
+            f_obj = _parse_p(a_str)
             v = E.autovar(f_obj)
-            ftex = _fixtex(sp.latex(f_obj))
+            ftex = _ltx(f_obj)
             # Check bounds from b_str, c_str or first step
             lo_s, hi_s = b_str, c_str
             if not lo_s and r.get('steps'):
@@ -1450,7 +1464,7 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                 if m_b:
                     lo_s, hi_s = m_b.group(1).strip(), m_b.group(2).strip()
             if lo_s and hi_s:
-                lo_tex, hi_tex = _expr_tex(lo_s), _expr_tex(hi_s)
+                lo_tex, hi_tex = _expr_tex(lo_s, ctx=ctx), _expr_tex(hi_s, ctx=ctx)
                 return rf'\int_{{{lo_tex}}}^{{{hi_tex}}} {ftex}\,d{v}'
             return rf'\int {ftex}\,d{v}'
 
@@ -1460,10 +1474,10 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                 m_ml = re.search(r'لما\s*\(([^()]+)\)\s*→\s*\(([^()]+)\)', s0)
                 if m_ml:
                     vs_t = ','.join(x_.strip() for x_ in m_ml.group(1).split('،'))
-                    ps_t = ','.join(_expr_tex(x_.strip()) for x_ in m_ml.group(2).split('،'))
-                    return rf'\lim_{{({vs_t}) \to ({ps_t})}} {_expr_tex(a_str)}'
-            f_obj = P(a_str)
-            ftex = _wrap_if_add(f_obj, _fixtex(sp.latex(f_obj)))
+                    ps_t = ','.join(_expr_tex(x_.strip(), ctx=ctx) for x_ in m_ml.group(2).split('،'))
+                    return rf'\lim_{{({vs_t}) \to ({ps_t})}} {_expr_tex(a_str, ctx=ctx)}'
+            f_obj = _parse_p(a_str)
+            ftex = _wrap_if_add(f_obj, _ltx(f_obj))
             v_name = d_str if (d_str and re.fullmatch(r'[A-Za-z]', d_str)) else 'x'
             if v_name == 'x' and r.get('steps'):
                 s0 = r['steps'][0].get('t', '') if isinstance(r['steps'][0], dict) else str(r['steps'][0])
@@ -1472,7 +1486,7 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                     v_name = m_lv.group(1)
                     if not b_str:
                         b_str = m_lv.group(2)
-            pt_tex = _expr_tex(b_str or '0')
+            pt_tex = _expr_tex(b_str or '0', ctx=ctx)
             dir_s = c_str
             if not dir_s and r.get('steps'):
                 s0 = r['steps'][0].get('t', '') if isinstance(r['steps'][0], dict) else str(r['steps'][0])
@@ -1503,8 +1517,8 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                 op = m_rel.group(1)
                 lhs_s, rhs_s = src[:m_rel.start()].strip(), src[m_rel.end():].strip()
                 op_tex = {'<=': r'\le', '>=': r'\ge'}.get(op, op)
-                return f'{_expr_tex(lhs_s)} {op_tex} {_expr_tex(rhs_s)}{dom_tex}'
-            return f'{_expr_tex(src)} = 0{dom_tex}'
+                return f'{_expr_tex(lhs_s, ctx=ctx)} {op_tex} {_expr_tex(rhs_s, ctx=ctx)}{dom_tex}'
+            return f'{_expr_tex(src, ctx=ctx)} = 0{dom_tex}'
 
         if kind in ('ode', 'odesys'):
             import odes as ODS
@@ -1526,25 +1540,25 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
             if ';' in a_str:
                 p_ = [q.strip() for q in a_str.split(';') if q.strip()]
                 if len(p_) == 2 and 'الالتفاف' in title:
-                    return rf'\mathcal{{L}}\left\{{({_expr_tex(p_[0])} * {_expr_tex(p_[1])})(t)\right\}}'
+                    return rf'\mathcal{{L}}\left\{{({_expr_tex(p_[0], ctx=ctx)} * {_expr_tex(p_[1], ctx=ctx)})(t)\right\}}'
                 if len(p_) == 2:
-                    return rf'\mathcal{{L}}\left\{{{_expr_tex(p_[0])}\right\}} \quad (T = {_expr_tex(p_[1])})'
-            return rf'\mathcal{{L}}\left\{{{_expr_tex(a_str)}\right\}}'
+                    return rf'\mathcal{{L}}\left\{{{_expr_tex(p_[0], ctx=ctx)}\right\}} \quad (T = {_expr_tex(p_[1], ctx=ctx)})'
+            return rf'\mathcal{{L}}\left\{{{_expr_tex(a_str, ctx=ctx)}\right\}}'
 
         if kind == 'ilaplace':
-            return rf'\mathcal{{L}}^{{-1}}\left\{{{_expr_tex(a_str)}\right\}}'
+            return rf'\mathcal{{L}}^{{-1}}\left\{{{_expr_tex(a_str, ctx=ctx)}\right\}}'
         if kind == 'ztrans':
-            return rf'\mathcal{{Z}}\left\{{{_expr_tex(a_str)}\right\}}'
+            return rf'\mathcal{{Z}}\left\{{{_expr_tex(a_str, ctx=ctx)}\right\}}'
         if kind == 'iztrans':
-            return rf'\mathcal{{Z}}^{{-1}}\left\{{{_expr_tex(a_str)}\right\}}'
+            return rf'\mathcal{{Z}}^{{-1}}\left\{{{_expr_tex(a_str, ctx=ctx)}\right\}}'
         if kind == 'ftrans':
-            return rf'\mathcal{{F}}\left\{{{_expr_tex(a_str)}\right\}}'
+            return rf'\mathcal{{F}}\left\{{{_expr_tex(a_str, ctx=ctx)}\right\}}'
         if kind == 'iftrans':
-            return rf'\mathcal{{F}}^{{-1}}\left\{{{_expr_tex(a_str)}\right\}}'
+            return rf'\mathcal{{F}}^{{-1}}\left\{{{_expr_tex(a_str, ctx=ctx)}\right\}}'
 
         if kind == 'taylor':
-            ftex = _expr_tex(a_str)
-            ctex = _expr_tex(b_str or '0')
+            ftex = _expr_tex(a_str, ctx=ctx)
+            ctex = _expr_tex(b_str or '0', ctx=ctx)
             deg = c_str or '5'
             return rf'T_{{{deg}}}\left({ftex};\, x_{0} = {ctex}\right)'.replace('x_0', 'x_{0}')
 
@@ -1557,7 +1571,7 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                 m_sr = re.search(r'،\s*([A-Za-z])\s+من\s+(\S+)\s+إلى\s+(\S+)', s0)
                 if m_sr:
                     v_s, lo_s, hi_s = m_sr.group(1), m_sr.group(2), m_sr.group(3)
-            return rf'{op_sym}_{{{v_s}={_expr_tex(lo_s)}}}^{{{_expr_tex(hi_s)}}} {_expr_tex(a_str)}'
+            return rf'{op_sym}_{{{v_s}={_expr_tex(lo_s, ctx=ctx)}}}^{{{_expr_tex(hi_s, ctx=ctx)}}} {_expr_tex(a_str, ctx=ctx)}'
 
         if kind == 'matrix':
             import adv as A
@@ -1588,10 +1602,10 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
             return ascii_math_to_latex(a_str)
 
         if kind == 'tangent':
-            return rf'f(x) = {_expr_tex(a_str)},\quad x_{{0}} = {_expr_tex(b_str or "0")}'
+            return rf'f(x) = {_expr_tex(a_str, ctx=ctx)},\quad x_{{0}} = {_expr_tex(b_str or "0", ctx=ctx)}'
 
         if kind in ('simplify', 'factor', 'expand', 'apart', 'together', 'calc', 'overview', 'crit', 'analyze', 'complex', 'comb'):
-            return _expr_tex(a_str) if a_str else ''
+            return _expr_tex(a_str, ctx=ctx) if a_str else ''
 
         if kind == 'units':
             clean_u = re.sub(r'[^\x20-\x7E°µΩ]', '', a_str).strip()
@@ -1609,7 +1623,7 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
 # Verification LaTeX & Human Sentence Builder (PT-BR & EN)
 # ---------------------------------------------------------------------------
 
-def build_verification(r, kind, a='', b='', c=''):
+def build_verification(r, kind, a='', b='', c='', ctx=None):
     """Populate verificationLatex, verificationPt, verificationEn when ok=True and result is valid."""
     if not r.get('ok'):
         return '', '', ''
@@ -1621,21 +1635,30 @@ def build_verification(r, kind, a='', b='', c=''):
     c_str = str(c or '').strip()
     res_str = str(r.get('result') or '').strip()
     chk_str = str(r.get('check') or '').strip()
+    sctx = ctx.sympy_ctx if ctx is not None else None
+    _parse_p = ctx.parse_p if ctx is not None else E.P
+    _parse_pr = ctx.parse_pr if ctx is not None else E.PR
+    _ltx = ctx.latex_of if ctx is not None else (lambda e: _fixtex(sp.latex(e)))
 
     try:
         if kind == 'analyze':
             v_tex = ''
             try:
-                f_obj = P(a_str)
-                fv = sorted(f_obj.free_symbols, key=str)
-                v = fv[0] if fv else sp.Symbol('x')
-                d1 = sp.simplify(sp.diff(f_obj, v))
-                d2 = sp.simplify(sp.diff(d1, v))
-                d1_tex = _fixtex(sp.latex(d1))
-                d2_tex = _fixtex(sp.latex(d2))
+                if sctx and all(k in sctx for k in ('v', 'd1', 'd2')):
+                    v = sctx['v']
+                    d1 = sctx['d1']
+                    d2 = sctx['d2']
+                else:
+                    f_obj = _parse_p(a_str)
+                    fv = sorted(f_obj.free_symbols, key=str)
+                    v = fv[0] if fv else sp.Symbol('x')
+                    d1 = sp.simplify(sp.diff(f_obj, v))
+                    d2 = sp.simplify(sp.diff(d1, v))
+                d1_tex = _ltx(d1)
+                d2_tex = _ltx(d2)
                 v_tex = rf"f'({v}) = {d1_tex},\quad f''({v}) = {d2_tex}"
             except Exception:
-                v_tex = r.get('problemLatex') or _expr_tex(a_str)
+                v_tex = r.get('problemLatex') or _expr_tex(a_str, ctx=ctx)
             return (
                 v_tex,
                 'Verificação: o domínio, as derivadas primeira e segunda e a classificação dos pontos críticos foram conferidos simbolicamente.',
@@ -1747,9 +1770,9 @@ def build_verification(r, kind, a='', b='', c=''):
 
     try:
         if kind == 'int':
-            f_obj = P(a_str)
-            v = E.autovar(f_obj)
-            f_tex = _fixtex(sp.latex(f_obj))
+            f_obj = sctx['f'] if (sctx and 'f' in sctx) else _parse_p(a_str)
+            v = sctx['var'] if (sctx and 'var' in sctx) else E.autovar(f_obj)
+            f_tex = _ltx(f_obj)
             # Check if definite integral
             is_def = bool(b_str and c_str)
             if not is_def and r.get('steps'):
@@ -1759,7 +1782,12 @@ def build_verification(r, kind, a='', b='', c=''):
             if not is_def:
                 core_res = re.sub(r'\s*\+\s*C\s*$', '', res_str)
                 try:
-                    F_tex = _fixtex(sp.latex(PR(core_res)))
+                    if ctx is not None and ctx.has_pr(core_res):
+                        F_tex = _ltx(ctx.parse_pr(core_res))
+                    elif sctx and 'F' in sctx:
+                        F_tex = _ltx(sctx['F'])
+                    else:
+                        F_tex = _ltx(_parse_pr(core_res))
                 except Exception:
                     F_tex = re.sub(r'\s*\+\s*C\s*$', '', res_tex) or ascii_math_to_latex(core_res)
                 v_tex = rf'\frac{{d}}{{d{v}}}\left[{F_tex} + C\right] = {f_tex}'
@@ -1775,7 +1803,7 @@ def build_verification(r, kind, a='', b='', c=''):
                     m_b = re.search(r'من\s+(.+?)\s+إلى\s+(.+?)\s*$', s0)
                     if m_b:
                         lo_s, hi_s = m_b.group(1).strip(), m_b.group(2).strip()
-                lo_tex, hi_tex = _expr_tex(lo_s), _expr_tex(hi_s)
+                lo_tex, hi_tex = _expr_tex(lo_s, ctx=ctx), _expr_tex(hi_s, ctx=ctx)
                 rel = r'\approx' if res_str.startswith('≈') else '='
                 val_t = res_tex or ascii_math_to_latex(res_str.lstrip('≈ ').strip())
                 v_tex = rf'\int_{{{lo_tex}}}^{{{hi_tex}}} {f_tex}\,d{v} {rel} {val_t}'
@@ -1786,7 +1814,7 @@ def build_verification(r, kind, a='', b='', c=''):
                 )
 
         if kind == 'diff':
-            prob_tex = r.get('problemLatex') or build_problem_latex(r, kind, a_str, b_str, c_str)
+            prob_tex = r.get('problemLatex') or build_problem_latex(r, kind, a_str, b_str, c_str, ctx=ctx)
             v_tex = f'{prob_tex} = {res_tex}' if (prob_tex and res_tex) else res_tex
             return (
                 v_tex,
@@ -1795,7 +1823,7 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind == 'limit':
-            prob_tex = r.get('problemLatex') or build_problem_latex(r, kind, a_str, b_str, c_str)
+            prob_tex = r.get('problemLatex') or build_problem_latex(r, kind, a_str, b_str, c_str, ctx=ctx)
             v_tex = f'{prob_tex} = {res_tex}' if (prob_tex and res_tex) else res_tex
             return (
                 v_tex,
@@ -1826,10 +1854,10 @@ def build_verification(r, kind, a='', b='', c=''):
                 src = E.norm(a_str)
                 if '=' in src:
                     L_s, R_s = src.split('=', 1)
-                    eq_expr = sp.expand(P(L_s) - P(R_s))
+                    eq_expr = sp.expand(_parse_p(L_s) - _parse_p(R_s))
                 else:
-                    eq_expr = sp.expand(P(src))
-                eq_tex = _fixtex(sp.latex(eq_expr))
+                    eq_expr = sp.expand(_parse_p(src))
+                eq_tex = _ltx(eq_expr)
                 first_part = res_str.split('،')[0].split('(')[0].strip()
                 m_rt = re.match(r'^([A-Za-z]\w*)\s*(=|≈)\s*(.+)$', first_part)
                 if m_rt:
@@ -1846,7 +1874,7 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind == 'factor':
-            f_tex = _expr_tex(a_str)
+            f_tex = _expr_tex(a_str, ctx=ctx)
             v_tex = f'{res_tex} = {f_tex}' if (res_tex and f_tex) else res_tex
             return (
                 v_tex,
@@ -1855,7 +1883,7 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind == 'expand':
-            f_tex = _expr_tex(a_str)
+            f_tex = _expr_tex(a_str, ctx=ctx)
             v_tex = f'{f_tex} = {res_tex}' if (res_tex and f_tex) else res_tex
             return (
                 v_tex,
@@ -1864,7 +1892,7 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind in ('simplify', 'apart', 'together'):
-            f_tex = _expr_tex(a_str)
+            f_tex = _expr_tex(a_str, ctx=ctx)
             v_tex = f'{f_tex} = {res_tex}' if (res_tex and f_tex) else res_tex
             return (
                 v_tex,
@@ -1881,7 +1909,7 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind == 'laplace':
-            f_tex = _expr_tex(a_str) if ';' not in a_str else ''
+            f_tex = _expr_tex(a_str, ctx=ctx) if ';' not in a_str else ''
             v_tex = rf'\mathcal{{L}}^{{-1}}\left\{{{res_tex}\right\}} = {f_tex}' if (res_tex and f_tex) else res_tex
             return (
                 v_tex,
@@ -1890,7 +1918,7 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind == 'ilaplace':
-            F_tex = _expr_tex(a_str)
+            F_tex = _expr_tex(a_str, ctx=ctx)
             v_tex = rf'\mathcal{{L}}\left\{{{res_tex}\right\}} = {F_tex}' if (res_tex and F_tex) else res_tex
             return (
                 v_tex,
@@ -1906,10 +1934,10 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind == 'taylor':
-            b_tex = _expr_tex(b_str or '0')
+            b_tex = _expr_tex(b_str or '0', ctx=ctx)
             deg = int(c_str) if str(c_str).isdigit() else 5
             rem = rf'O\left(x^{{{deg + 1}}}\right)' if (not b_str or b_str == '0') else rf'O\left((x - {b_tex})^{{{deg + 1}}}\right)'
-            v_tex = f'{_expr_tex(a_str)} = {res_tex} + {rem}' if res_tex else ''
+            v_tex = f'{_expr_tex(a_str, ctx=ctx)} = {res_tex} + {rem}' if res_tex else ''
             return (
                 v_tex,
                 'Verificação: as derivadas sucessivas do polinômio no centro escolhido coincidem com as da função original.',
@@ -2037,11 +2065,13 @@ _DICT_AR_TO_EN_RULE = {
 }
 
 
-def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x'):
+def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x', ctx=None):
     """Return (semantic_en, formula_tex, sub_tex, step_tex) for a step."""
     raw_t = str(step_dict.get('t') or '').strip()
     cur_en = str(step_dict.get('en') or '').strip()
     segs = step_dict.get('segs') or []
+    _parse_pr = ctx.parse_pr if ctx is not None else E.PR
+    _ltx = ctx.latex_of if ctx is not None else (lambda e: _fixtex(sp.latex(e)))
 
     formula_tex = ''
     sub_tex = ''
@@ -2127,10 +2157,14 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
         f_tex = rf"\frac{{d}}{{d{default_var}}}\left(u^{{n}}\right) = n\cdot u^{{n-1}}\cdot u'"
         sub_tex = rf'u = {u_tex},\quad n = {n_tex}'
         u_base = rf'\left({u_tex}\right)' if len(u_s) > 1 else u_tex
-        try:
-            nm1_tex = _fixtex(sp.latex(sp.simplify(PR(n_s) - 1)))
-        except Exception:
-            nm1_tex = f'{n_tex} - 1'
+        n_int_s = n_s.replace('−', '-')
+        if _INT_EXP_RE.fullmatch(n_int_s):
+            nm1_tex = str(int(n_int_s) - 1)
+        else:
+            try:
+                nm1_tex = _ltx(sp.simplify(_parse_pr(n_s) - 1))
+            except Exception:
+                nm1_tex = f'{n_tex} - 1'
         tail = '' if u_s == default_var else rf'\cdot \frac{{d}}{{d{default_var}}}\left({u_tex}\right)'
         st_tex = rf'\frac{{d}}{{d{default_var}}}\left({u_base}^{{{n_tex}}}\right) = {n_tex}\cdot {u_base}^{{{nm1_tex}}}{tail}'
         return 'Power rule', f_tex, sub_tex, st_tex
@@ -2168,12 +2202,12 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
     if m:
         ex_s = m.group(1).strip()
         try:
-            e_obj = PR(ex_s)
+            e_obj = _parse_pr(ex_s)
             terms_tex = ' + '.join(
-                rf'\frac{{d}}{{d{default_var}}}\left({_fixtex(sp.latex(tm))}\right)'
+                rf'\frac{{d}}{{d{default_var}}}\left({_ltx(tm)}\right)'
                 for tm in sp.Add.make_args(e_obj)
             )
-            st_tex = rf'\frac{{d}}{{d{default_var}}}\left({_fixtex(sp.latex(e_obj))}\right) = {terms_tex}'
+            st_tex = rf'\frac{{d}}{{d{default_var}}}\left({_ltx(e_obj)}\right) = {terms_tex}'
         except Exception:
             st_tex = rf'\frac{{d}}{{d{default_var}}}\left({ascii_math_to_latex(ex_s, default_var=default_var)}\right)'
         return 'Sum rule', RULE_PEDAGOGY['Sum rule'][0], '', st_tex
@@ -2190,11 +2224,13 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
     m = re.match(r'^نشتق\s+(.+?)\s+مباشرة$', raw_t)
     if m:
         f_s = m.group(1).strip()
-        ftex = ascii_math_to_latex(f_s, default_var=default_var)
         try:
-            d_tex = _fixtex(sp.latex(sp.diff(PR(f_s), sp.Symbol(default_var))))
+            f_obj = _parse_pr(f_s)
+            ftex = _ltx(f_obj)
+            d_tex = _ltx(sp.diff(f_obj, sp.Symbol(default_var)))
             st_tex = rf'\frac{{d}}{{d{default_var}}}\left({ftex}\right) = {d_tex}'
         except Exception:
+            ftex = ascii_math_to_latex(f_s, default_var=default_var)
             st_tex = rf'\frac{{d}}{{d{default_var}}}\left({ftex}\right)'
         return 'Direct differentiation', '', '', st_tex
 
@@ -2618,13 +2654,8 @@ _INLINE_ASCII_FORMULA_RE = re.compile(
 )
 
 
-def _upgrade_segs(segs, sem_en, step_tex, raw_t, default_var='x'):
+def _upgrade_segs(segs, sem_en, step_tex, raw_t, default_var='x', seg_step_fn=None):
     """Ensure fallback segments render crisp TeX instead of raw ASCII math formulas or Arabic tokens."""
-    if not segs:
-        if step_tex and not _ARABIC_RE.search(step_tex):
-            return [{'k': 'm', 'v': step_tex}]
-        return segs
-
     # Critical fix 1: 'مشتقة x = 1' or 'مشتقة الثابت c = 0' where seg_step left bare 'x = 1' or 'c = 0'
     if raw_t.startswith('مشتقة ') and step_tex.startswith(r'\frac{d}') and not _ARABIC_RE.search(step_tex):
         return [{'k': 'm', 'v': step_tex}]
@@ -2640,6 +2671,14 @@ def _upgrade_segs(segs, sem_en, step_tex, raw_t, default_var='x'):
     # Critical fix 4: Discriminant where '4ac' broke seg_step
     if sem_en == 'Discriminant' and step_tex and not _ARABIC_RE.search(step_tex):
         return [{'k': 'm', 'v': step_tex}]
+
+    if segs is None and seg_step_fn is not None:
+        segs = seg_step_fn(raw_t) or []
+
+    if not segs:
+        if step_tex and not _ARABIC_RE.search(step_tex):
+            return [{'k': 'm', 'v': step_tex}]
+        return segs or []
 
     # General upgrade: inspect 't' segments for embedded raw ASCII formulas (primes, integrals, etc.)
     # and strip Arabic prose tokens without touching existing valid 'm' segments (preserves laplace_suite/numfacts_suite checks).
@@ -2862,7 +2901,7 @@ def _enrich_sections(r):
 # Public Entry Point Called From api.finalize(...)
 # ---------------------------------------------------------------------------
 
-def enrich_response(r, kind, a='', b='', c='', d=''):
+def enrich_response(r, kind, a='', b='', c='', d='', ctx=None):
     """Enrich an outgoing response dict in-place with structured LaTeX and Feynman pedagogy."""
     if not isinstance(r, dict):
         return r
@@ -2873,14 +2912,21 @@ def enrich_response(r, kind, a='', b='', c='', d=''):
         a_str = str(a or '').strip()
         if kind in ('laplace', 'ilaplace'):
             default_var = 't' if kind == 'laplace' else 's'
+        elif ctx is not None and ctx.sympy_ctx and 'var' in ctx.sympy_ctx:
+            default_var = str(ctx.sympy_ctx['var'])
+        elif ctx is not None and ctx.sympy_ctx and 'v' in ctx.sympy_ctx:
+            default_var = str(ctx.sympy_ctx['v'])
         elif a_str and kind in ('diff', 'int', 'limit', 'taylor', 'simplify', 'factor', 'expand'):
-            default_var = str(E.autovar(P(a_str)))
+            f_obj = ctx.parse_p(a_str) if ctx is not None else E.P(a_str)
+            default_var = str(E.autovar(f_obj))
     except Exception:
         default_var = 'x'
+    if ctx is not None:
+        ctx.default_var = default_var
 
     # 1. problemLatex
     if not r.get('problemLatex'):
-        prob_tex = build_problem_latex(r, kind, a, b, c, d)
+        prob_tex = build_problem_latex(r, kind, a, b, c, d, ctx=ctx)
         if prob_tex and not _ARABIC_RE.search(prob_tex):
             r['problemLatex'] = prob_tex
 
@@ -2890,8 +2936,9 @@ def enrich_response(r, kind, a='', b='', c='', d=''):
     for idx, step in enumerate(steps):
         if not isinstance(step, dict):
             continue
+        deferred_segs = bool(step.pop('_defer_segs', False))
         sem_en, f_tex, sub_tex, st_tex = _classify_and_extract_step(
-            step, idx, total_steps, kind, default_var=default_var
+            step, idx, total_steps, kind, default_var=default_var, ctx=ctx
         )
         if not sem_en or _ARABIC_RE.search(str(sem_en)):
             sem_en = 'Algebraic transformation'
@@ -2917,18 +2964,19 @@ def enrich_response(r, kind, a='', b='', c='', d=''):
 
         # Upgrade fallback segs so raw ASCII formulas become crisp {'k': 'm', 'v': ...} TeX
         step['segs'] = _upgrade_segs(
-            step.get('segs') or [],
+            step.get('segs') if deferred_segs else (step.get('segs') or []),
             sem_en,
             step.get('stepLatex', ''),
             str(step.get('t', '')).strip(),
             default_var=default_var,
+            seg_step_fn=(ctx.seg_step_fn if (deferred_segs and ctx is not None) else None),
         )
 
     # 3. Sections enrichment (localized titles, sanitized values, valid LaTeX)
     _enrich_sections(r)
 
     # 4. verificationLatex, verificationPt, verificationEn
-    v_tex, v_pt, v_en = build_verification(r, kind, a, b, c)
+    v_tex, v_pt, v_en = build_verification(r, kind, a, b, c, ctx=ctx)
     if v_pt or v_en:
         if v_tex and not _ARABIC_RE.search(v_tex):
             r['verificationLatex'] = v_tex

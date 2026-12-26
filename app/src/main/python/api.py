@@ -5,7 +5,7 @@ import sympy as sp
 import engine as E
 import pedagogy
 from engine import x, y, z, t, P, PR, S, InputError, SESSION, DEFS
-from runtime_utils import get_logger, inject_async_exc, log_suppressed, split_top_level
+from runtime_utils import _powfn, fixtex, get_logger, inject_async_exc, log_suppressed, split_top_level
 
 _LOG = get_logger("api")
 _STRICT_PEDAGOGY = False
@@ -131,9 +131,127 @@ def _lxe(e):
     try: return fixtex(sp.latex(e))
     except Exception: return None
 
-def add_how(steps):
+_DEFER_MATH_HINT_RE = re.compile(r'[=∫→≈^√′∑±ΔA-Za-z0-9]')
+
+
+def _should_defer_segs(step_text, en):
+    """Return True when pedagogy._upgrade_segs() will overwrite seg_step() output."""
+    s_strip = str(step_text).strip()
+    if not s_strip or not _DEFER_MATH_HINT_RE.search(s_strip):
+        return False
+    return (
+        s_strip.startswith('مشتقة ')
+        or s_strip.startswith('إذن:')
+        or en in ('Quadratic formula', 'Discriminant')
+        or 'القانون العام' in s_strip
+        or s_strip.startswith('المميّز ')
+    )
+
+
+class FinalizeContext:
+    """Strictly per-request cache of parsed SymPy expressions and LaTeX renderings."""
+
+    def __init__(self, a='', b='', c='', d='', sympy_ctx=None, seg_step_fn=None):
+        self.a = str(a or '').strip()
+        self.b = str(b or '').strip()
+        self.c = str(c or '').strip()
+        self.d = str(d or '').strip()
+        self.sympy_ctx = sympy_ctx if isinstance(sympy_ctx, dict) else None
+        self.seg_step_fn = seg_step_fn
+        self._p_cache = {}
+        self._pr_cache = {}
+        self._tex_cache = {}
+        self.default_var = None
+        if self.sympy_ctx is not None:
+            f_obj = self.sympy_ctx.get('f')
+            if f_obj is not None and self.a:
+                self._p_cache[self.a] = (True, f_obj)
+                norm_a = E.norm(self.a).strip()
+                if norm_a and norm_a != self.a:
+                    self._p_cache[norm_a] = (True, f_obj)
+
+    def parse_p(self, s):
+        key = str(s or '').strip()
+        entry = self._p_cache.get(key)
+        if entry is not None:
+            ok, val = entry
+            if ok:
+                return val
+            raise val
+        try:
+            obj = E.P(key)
+        except Exception as exc:
+            self._p_cache[key] = (False, exc)
+            raise
+        self._p_cache[key] = (True, obj)
+        return obj
+
+    def parse_pr(self, s):
+        key = str(s or '').strip()
+        entry = self._pr_cache.get(key)
+        if entry is not None:
+            ok, val = entry
+            if ok:
+                return val
+            raise val
+        try:
+            obj = E.PR(key)
+        except Exception as exc:
+            self._pr_cache[key] = (False, exc)
+            raise
+        self._pr_cache[key] = (True, obj)
+        return obj
+
+    def set_pr(self, s, obj, tex=None):
+        key = str(s or '').strip()
+        if key:
+            self._pr_cache[key] = (True, obj)
+        if tex is not None and obj is not None:
+            self._tex_cache[id(obj)] = (obj, tex)
+
+    def has_pr(self, s):
+        key = str(s or '').strip()
+        entry = self._pr_cache.get(key)
+        return bool(entry is not None and entry[0])
+
+    def latex_of(self, expr):
+        if expr is None:
+            return ''
+        eid = id(expr)
+        cached = self._tex_cache.get(eid)
+        if cached is not None and cached[0] is expr:
+            return cached[1]
+        tex = fixtex(sp.latex(expr))
+        self._tex_cache[eid] = (expr, tex)
+        return tex
+
+    def expr_tex(self, raw_expr):
+        s = str(raw_expr or '').strip()
+        if not s:
+            return ''
+        try:
+            return self.latex_of(self.parse_p(s))
+        except Exception:
+            try:
+                return self.latex_of(self.parse_pr(s))
+            except Exception:
+                return None
+
+    def step_meta_for(self, tx):
+        if self.sympy_ctx is None:
+            return None
+        smeta = self.sympy_ctx.get('step_meta')
+        if isinstance(smeta, dict):
+            return smeta.get(tx)
+        return None
+
+
+def add_how(steps, ctx=None):
     """micro-steps: كل خطوة كبيرة (تجزيء، تعويض، حدود، تحقق) ليها قايمة how بخطوات صغيرة"""
     Fprev = None
+    sctx = ctx.sympy_ctx if ctx is not None else None
+    _lxe_fn = (lambda e: ctx.latex_of(e)) if ctx is not None else _lxe
+    _p_fn = ctx.parse_p if ctx is not None else E.P
     for s in steps:
         tx = str(s.get('t', '')).strip()
         try:
@@ -141,12 +259,17 @@ def add_how(steps):
             if m:
                 Fprev = m.group(1); continue
             how = None
+            meta = ctx.step_meta_for(tx) if ctx is not None else None
             m = re.search(r'u = (.+?) (?:\(نشتقها\) و|،) ?dv = (.+?) d([a-z])', tx)
             if m and ('تجزيء' in tx or 'بالتجزيء' in tx):
-                v = m.group(3); xs = sp.Symbol(v)
-                u, dv = P(m.group(1)), P(m.group(2))
-                du = sp.simplify(sp.diff(u, xs)); vv = sp.simplify(sp.integrate(dv, xs))
-                a, b, c, d = _lxe(u), _lxe(dv), _lxe(du), _lxe(vv)
+                if meta and all(k in meta for k in ('u', 'dv', 'du', 'v')):
+                    u, dv, du, vv = meta['u'], meta['dv'], meta['du'], meta['v']
+                    v = str(meta.get('var', m.group(3)))
+                else:
+                    v = m.group(3); xs = sp.Symbol(v)
+                    u, dv = _p_fn(m.group(1)), _p_fn(m.group(2))
+                    du = sp.simplify(sp.diff(u, xs)); vv = sp.simplify(sp.integrate(dv, xs))
+                a, b, c, d = _lxe_fn(u), _lxe_fn(dv), _lxe_fn(du), _lxe_fn(vv)
                 if all((a, b, c, d)):
                     how = [(f'نشتق $u$: $\\frac{{d}}{{d{v}}}\\left({a}\\right) = {c}$ يعني $du = {c}\\,d{v}$',
                             f'Differentiate $u$: $\\frac{{d}}{{d{v}}}\\left({a}\\right) = {c}$, so $du = {c}\\,d{v}$'),
@@ -156,24 +279,40 @@ def add_how(steps):
                             f'Plug into $uv - \\int v\\,du$: $\\left({a}\\right)\\left({d}\\right) - \\int \\left({d}\\right)\\left({c}\\right)d{v}$')]
             m = re.match(r'^بالتعويض: u = (.+?) ، du = ', tx)
             if m and not how:
-                U = P(m.group(1)); xs = autov_of(U); du = sp.simplify(sp.diff(U, xs))
-                a, c = _lxe(U), _lxe(du)
+                if meta and 'u' in meta and 'du' in meta:
+                    U = meta['u']
+                    xs = meta.get('var') or autov_of(U)
+                    du = sp.simplify(meta['du'])
+                else:
+                    U = _p_fn(m.group(1)); xs = autov_of(U); du = sp.simplify(sp.diff(U, xs))
+                a, c = _lxe_fn(U), _lxe_fn(du)
                 if a and c:
                     how = [(f'نشتق: $\\frac{{du}}{{d{xs}}} = {c}$ يعني $du = {c}\\,d{xs}$', f'Differentiate: $\\frac{{du}}{{d{xs}}} = {c}$, so $du = {c}\\,d{xs}$'),
                            (f'نحط $u$ مكان $ {a} $ و $du$ مكان $ {c}\\,d{xs} $ في التكامل', f'Replace ${a}$ by $u$ and ${c}\\,d{xs}$ by $du$ in the integral'),
                            (f'نكامل بالنسبة لـ $u$ ثم نرجّع $u = {a}$', f'Integrate in $u$, then substitute back $u = {a}$')]
             m = re.match(r'^نعوض الحدود: F\((.+?)\) − F\((.+?)\) = ', tx)
             if m and Fprev and not how:
-                B, A = P(m.group(1)), P(m.group(2)); F = P(Fprev); xs = autov_of(F)
-                fb, fa = sp.simplify(F.subs(xs, B)), sp.simplify(F.subs(xs, A))
-                Fl, Bl, Al, fbl, fal = _lxe(F), _lxe(B), _lxe(A), _lxe(fb), _lxe(fa)
+                if sctx and all(k in sctx for k in ('F', 'A', 'B', 'fb', 'fa')):
+                    F, A, B = sctx['F'], sctx['A'], sctx['B']
+                    xs = sctx.get('var') or autov_of(F)
+                    fb, fa = sp.simplify(sctx['fb']), sp.simplify(sctx['fa'])
+                else:
+                    B, A = _p_fn(m.group(1)), _p_fn(m.group(2)); F = _p_fn(Fprev); xs = autov_of(F)
+                    fb, fa = sp.simplify(F.subs(xs, B)), sp.simplify(F.subs(xs, A))
+                Fl, Bl, Al, fbl, fal = _lxe_fn(F), _lxe_fn(B), _lxe_fn(A), _lxe_fn(fb), _lxe_fn(fa)
                 if all((Fl, Bl, Al, fbl, fal)):
                     how = [(f'الحد الأعلى: نعوض $ {xs} = {Bl} $ في $F = {Fl}$ فيطلع $F\\left({Bl}\\right) = {fbl}$', f'Upper bound: put ${xs} = {Bl}$ in $F = {Fl}$, giving $F\\left({Bl}\\right) = {fbl}$'),
                            (f'الحد الأدنى: نعوض $ {xs} = {Al} $ فيطلع $F\\left({Al}\\right) = {fal}$', f'Lower bound: put ${xs} = {Al}$, giving $F\\left({Al}\\right) = {fal}$'),
-                           (f'نطرح: $F\\left({Bl}\\right) - F\\left({Al}\\right) = {fbl} - \\left({fal}\\right) = {_lxe(sp.simplify(fb - fa))}$', f'Subtract: $F\\left({Bl}\\right) - F\\left({Al}\\right) = {fbl} - \\left({fal}\\right) = {_lxe(sp.simplify(fb - fa))}$')]
+                           (f'نطرح: $F\\left({Bl}\\right) - F\\left({Al}\\right) = {fbl} - \\left({fal}\\right) = {_lxe_fn(sp.simplify(fb - fa))}$', f'Subtract: $F\\left({Bl}\\right) - F\\left({Al}\\right) = {fbl} - \\left({fal}\\right) = {_lxe_fn(sp.simplify(fb - fa))}$')]
             if tx.startswith('تحقق: نشتق الناتج') and Fprev and not how:
-                F = P(Fprev); xs = autov_of(F); d0 = sp.diff(F, xs); d1 = sp.simplify(d0)
-                Fl, d0l, d1l = _lxe(F), _lxe(d0), _lxe(d1)
+                if sctx and 'F' in sctx:
+                    F = sctx['F']
+                    xs = sctx.get('var') or autov_of(F)
+                    d0 = sctx['dF'] if 'dF' in sctx else sp.diff(F, xs)
+                    d1 = sp.simplify(d0)
+                else:
+                    F = _p_fn(Fprev); xs = autov_of(F); d0 = sp.diff(F, xs); d1 = sp.simplify(d0)
+                Fl, d0l, d1l = _lxe_fn(F), _lxe_fn(d0), _lxe_fn(d1)
                 if all((Fl, d0l, d1l)):
                     how = [(f'نشتق الناتج حد حد: $\\frac{{d}}{{d{xs}}}\\left({Fl}\\right) = {d0l}$', f'Differentiate the result term by term: $\\frac{{d}}{{d{xs}}}\\left({Fl}\\right) = {d0l}$'),
                            (f'نبسّط: $ {d1l} $ وده هو التكامل الأصلي', f'Simplify: ${d1l}$, which is the original integrand')]
@@ -322,6 +461,8 @@ def _alabel(s):
     return None
 
 def finalize(r, kind, a='', b='', c='', d=''):
+    sympy_ctx = r.pop('_sympy_ctx', None) if isinstance(r, dict) else None
+    ctx = FinalizeContext(a, b, c, d, sympy_ctx=sympy_ctx, seg_step_fn=lambda txt: seg_step(txt))
     steps = []
     for s in r.get('steps', []) or []:
         if isinstance(s, dict):
@@ -332,9 +473,12 @@ def finalize(r, kind, a='', b='', c='', d=''):
                 lb = _alabel(s)
                 if lb:
                     steps.append(dict(t=lb[2], ar=lb[0], en=lb[1], segs=[dict(k='t', v=lb[2])])); continue
-            steps.append(dict(t=s, ar=ar, en=en, segs=seg_step(s)))
-    steps = [s for s in steps if any(g.get('k') == 'm' for g in (s.get('segs') or [])) or re.search(r'[=∫→≈^√′∑]', str(s.get('t', '')))]
-    r['steps'] = add_how(add_why(steps))
+            if _should_defer_segs(s, en):
+                steps.append(dict(t=s, ar=ar, en=en, segs=None, _defer_segs=True))
+            else:
+                steps.append(dict(t=s, ar=ar, en=en, segs=seg_step(s)))
+    steps = [s for s in steps if s.get('_defer_segs') or any(g.get('k') == 'm' for g in (s.get('segs') or [])) or re.search(r'[=∫→≈^√′∑]', str(s.get('t', '')))]
+    r['steps'] = add_how(add_why(steps), ctx=ctx)
     res = r.get('result', '')
     if isinstance(res, str) and res and 'latex' not in r:
         try:
@@ -343,15 +487,17 @@ def finalize(r, kind, a='', b='', c='', d=''):
             if core.startswith('y = '): core = core[4:]
             if core.startswith('f(x) ≈ '): core = core[7:]
             if re.fullmatch(r"[A-Za-z0-9_\s+\-*/^().·√∞π,]+", core) and 'x =' not in core:
-                obj = PR(core)
+                obj = ctx.parse_pr(core)
                 if not obj.free_symbols and (obj.has(sp.E) or obj.has(sp.exp)):
                     try:
                         _t = sp.powsimp(sp.expand(obj))
                         if sp.count_ops(_t) <= sp.count_ops(obj) and not _t.has(sp.zoo):
-                            r['result'] = r['result'].replace(core, S(_t), 1); obj = _t
+                            new_core = S(_t)
+                            r['result'] = r['result'].replace(core, new_core, 1); obj = _t
+                            ctx.set_pr(new_core, obj)
                     except Exception:
                         pass
-                r['latex'] = fixtex(sp.latex(obj))
+                r['latex'] = ctx.latex_of(obj)
                 if not obj.free_symbols and not obj.has(sp.zoo):
                     _n = sp.N(obj, 15)
                     if _n.is_real and obj.is_Number is False:
@@ -360,7 +506,7 @@ def finalize(r, kind, a='', b='', c='', d=''):
             log_suppressed(_LOG, "post_format_result", exc)
     r['textbook'] = textbook(r, kind, a, b)
     try:
-        pedagogy.enrich_response(r, kind, a, b, c, d)
+        pedagogy.enrich_response(r, kind, a, b, c, d, ctx=ctx)
     except Exception as exc:
         _LOG.error(
             "pedagogy.enrich_response failed (kind=%s, exc_type=%s): %s",
@@ -369,8 +515,16 @@ def finalize(r, kind, a='', b='', c='', d=''):
             exc,
             exc_info=True,
         )
+        for st_item in r.get('steps') or []:
+            if isinstance(st_item, dict) and st_item.pop('_defer_segs', False):
+                if st_item.get('segs') is None:
+                    st_item['segs'] = seg_step(str(st_item.get('t', '')))
         if _STRICT_PEDAGOGY:
             raise
+    else:
+        for st_item in r.get('steps') or []:
+            if isinstance(st_item, dict) and '_defer_segs' in st_item:
+                st_item.pop('_defer_segs', None)
     return r
 
 # ------------------------------------------------------------ رسم
@@ -958,36 +1112,6 @@ def calc(text):
             pass
     return r
 
-def _powfn(t):
-    pat = re.compile(r'\\(ln|sin|cos|tan|cot|sec|csc|sinh|cosh|tanh)\{\\left\(')
-    pos = 0
-    while True:
-        m = pat.search(t, pos)
-        if not m: return t
-        i = m.end(); depth = 1
-        while i < len(t) and depth:
-            if t.startswith('\\left(', i): depth += 1; i += 6
-            elif t.startswith('\\right)', i):
-                depth -= 1; i += 7
-            else: i += 1
-        if depth: return t
-        inner_end = i - 7
-        if t[i:i+1] == '}' and t[i+1:i+3] == '^{':
-            k = t.find('}', i + 3)
-            if k > 0 and t[i+3:k].isdigit():
-                inner = t[m.end():inner_end].strip()
-                rep = '\\%s^{%s}\\left(%s\\right)' % (m.group(1), t[i+3:k], inner)
-                t = t[:m.start()] + rep + t[k+1:]
-                pos = m.start() + len(rep); continue
-        pos = m.end()
-
-def fixtex(t):
-    t = t.replace('\\log', '\\ln')
-    t = _powfn(t)
-    for a_, b_ in (('acos', 'arccos'), ('asin', 'arcsin'), ('atan', 'arctan'), ('acot', 'arccot'), ('asinh', 'arcsinh'), ('acosh', 'arccosh')):
-        t = t.replace('\\operatorname{%s}' % a_, '\\%s' % b_).replace('\\%s{' % a_, '\\%s{' % b_)
-    return t
-
 def overview(text, quick=False, only=None):
     f = P(text)
     # استدعاء دالة معرّفة جسمها تكامل محدد (زي L(t^2)) بيرجع Integral — قيّمه بنفس مسار
@@ -1437,6 +1561,8 @@ def run(kind, a="", b="", c="", d="", include_curves=True):
     if kind == 'smart' and not (isinstance(out.get('result'), str) and out['result'].strip()):
         out['result'] = 'مفيش ناتج للعملية دي. جرّب تكتب المسألة بشكل تاني.' if not out.get('ok') else 'النتيجة في الخطوات'
         out['latex'] = ''
+    if isinstance(out, dict):
+        out.pop('_sympy_ctx', None)
     s = json.dumps(out, ensure_ascii=False, default=str)
     if out.get('ok') and kind not in ('practice',) and out.get('kind') != 'assign' and out.get('title') != "تخزين متغيّر":
         ans_res = out['result'] if (kind == 'smart' and out.get('result') and not out.get('curves')) else None
