@@ -209,4 +209,74 @@ class SympyBridgeTest {
 
         assertEquals(1, gateway.cancelAllCalls)
     }
+
+    @Test
+    fun startAsync_withDefaultRadSkipsRunSettingsBeforeReady() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        val gateway = FakeSympyPythonGateway()
+        val bridge = SympyBridge(
+            translatorDeferred = CompletableDeferred(translator),
+            gateway = gateway,
+            ioDispatcher = dispatcher,
+            scope = this
+        )
+
+        bridge.setAngle("rad")
+        bridge.startAsync(null)
+        advanceUntilIdle()
+
+        assertTrue(bridge.isReady.value)
+        assertEquals(1, gateway.startAttempts)
+        assertTrue(
+            "Expected zero runSettings calls for default rad, got ${gateway.settingsPayloads}",
+            gateway.settingsPayloads.isEmpty()
+        )
+
+        val res = bridge.run(kind = "smart", a = "sin(pi/2)", lang = "en")
+        assertTrue(res.ok)
+        assertTrue(
+            "Expected zero runSettings calls after run in default rad, got ${gateway.settingsPayloads}",
+            gateway.settingsPayloads.isEmpty()
+        )
+    }
+
+    @Test
+    fun startAsync_withNonDefaultAngleAppliesBeforeReadyAndSyncsBackToRad() = runTest {
+        for (mode in listOf("deg", "grad")) {
+            val dispatcher = StandardTestDispatcher(testScheduler)
+            val gateway = FakeSympyPythonGateway()
+            lateinit var bridge: SympyBridge
+            var readyDuringSettings: Boolean? = null
+            val recordingGateway = object : SympyPythonGateway by gateway {
+                override fun runSettings(payloadJson: String) {
+                    if (readyDuringSettings == null) {
+                        readyDuringSettings = bridge.isReady.value
+                    }
+                    gateway.runSettings(payloadJson)
+                }
+            }
+            bridge = SympyBridge(
+                translatorDeferred = CompletableDeferred(translator),
+                gateway = recordingGateway,
+                ioDispatcher = dispatcher,
+                scope = this
+            )
+
+            bridge.setAngle(mode)
+            bridge.startAsync(null)
+            advanceUntilIdle()
+
+            assertTrue(bridge.isReady.value)
+            assertEquals("Expected $mode sync before isReady flips true", false, readyDuringSettings)
+            assertEquals(listOf("""{"angle":"$mode"}"""), gateway.settingsPayloads)
+
+            // Returning to rad after a non-default angle must synchronize back to Python
+            bridge.setAngle("rad")
+            advanceUntilIdle()
+            assertEquals(
+                listOf("""{"angle":"$mode"}""", """{"angle":"rad"}"""),
+                gateway.settingsPayloads
+            )
+        }
+    }
 }

@@ -3,7 +3,6 @@
 import json, math, re, sys, threading, time
 import sympy as sp
 import engine as E
-import pedagogy
 from engine import x, y, z, t, P, PR, S, InputError, SESSION, DEFS
 from runtime_utils import _powfn, fixtex, get_logger, inject_async_exc, log_suppressed, split_top_level
 
@@ -29,6 +28,10 @@ def _trans():
 def _units():
     import units
     return units
+
+def _pedagogy():
+    import pedagogy
+    return pedagogy
 
 _CTRL_HINT_RE = re.compile(
     r"(?is)^\s*(?:bode|nyquist|بود|نايكويست|نيكويست|نايكوست|phase\s*portrait|phase\s*plane|phase|مستوى\s*الطور|مستوي\s*الطور|بورتريه\s*الطور)\b"
@@ -506,7 +509,7 @@ def finalize(r, kind, a='', b='', c='', d=''):
             log_suppressed(_LOG, "post_format_result", exc)
     r['textbook'] = textbook(r, kind, a, b)
     try:
-        pedagogy.enrich_response(r, kind, a, b, c, d, ctx=ctx)
+        _pedagogy().enrich_response(r, kind, a, b, c, d, ctx=ctx)
     except Exception as exc:
         _LOG.error(
             "pedagogy.enrich_response failed (kind=%s, exc_type=%s): %s",

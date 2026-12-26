@@ -138,7 +138,8 @@ class SympyBridge internal constructor(
     private var pendingAngleMode: String? = null
     private val callMutex = Mutex()
 
-    private var appliedAngleMode: String? = null
+    @Volatile
+    private var appliedAngleMode: String = "rad"
 
     private val _isReady = MutableStateFlow(initialReady)
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
