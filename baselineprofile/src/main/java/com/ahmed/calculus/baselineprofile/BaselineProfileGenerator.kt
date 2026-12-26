@@ -72,10 +72,10 @@ class BaselineProfileGenerator {
 
             // 2. Symbolic calculus evaluation via SymPy (Chaquopy) + JLaTeXMath rendering
             clickAnyText(device, "Cálculo", "Calculus")
-            clickText(device, "d/dx")
+            clickRequiredDesc(device, "Derivada em x", "Derivative with respect to x")
             clickAnyText(device, "Álgebra", "Algebra")
-            clickText(device, "x")
-            clickText(device, "x²")
+            clickRequiredDesc(device, "x")
+            clickRequiredDesc(device, "Ao quadrado", "Squared")
             device.waitForIdle()
             clickText(device, "=")
 
@@ -107,14 +107,37 @@ class BaselineProfileGenerator {
     }
 
     private fun clickText(device: UiDevice, label: String) {
-        device.findObject(By.text(label))?.click()
+        val target = device.findObject(By.text(label))
+            ?: device.wait(Until.findObject(By.text(label)), 2_000)
+        assertNotNull("Expected clickable text node '$label' not found", target)
+        target!!.click()
     }
 
     private fun clickAnyText(device: UiDevice, vararg labels: String) {
         val target = labels.firstNotNullOfOrNull { label ->
             device.findObject(By.text(label))
+        } ?: labels.firstNotNullOfOrNull { label ->
+            device.wait(Until.findObject(By.text(label)), 2_000)
         }
-        target?.click()
+        assertNotNull(
+            "Expected clickable text node not found (expected one of: ${labels.joinToString()})",
+            target
+        )
+        target!!.click()
+        device.waitForIdle()
+    }
+
+    private fun clickRequiredDesc(device: UiDevice, vararg descriptions: String) {
+        val target = descriptions.firstNotNullOfOrNull { desc ->
+            device.findObject(By.desc(desc))
+        } ?: descriptions.firstNotNullOfOrNull { desc ->
+            device.wait(Until.findObject(By.desc(desc)), 2_000)
+        }
+        assertNotNull(
+            "Expected clickable contentDescription node not found (expected one of: ${descriptions.joinToString()})",
+            target
+        )
+        target!!.click()
         device.waitForIdle()
     }
 
