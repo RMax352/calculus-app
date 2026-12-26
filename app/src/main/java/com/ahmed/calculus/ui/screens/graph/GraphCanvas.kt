@@ -72,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.rust.BodeData
+import com.ahmed.calculus.core.rust.ControlResult
 import com.ahmed.calculus.core.rust.Eval3dResult
 import com.ahmed.calculus.core.rust.NyquistData
 import com.ahmed.calculus.core.rust.PhaseData
@@ -610,7 +611,7 @@ private fun Graph3dZLegend(
     val eval3d by remember(renderState) { derivedStateOf { renderState.value.eval3dResult } }
     val res = eval3d ?: return
     if (!res.ok || !res.zMin.isFinite() || !res.zMax.isFinite()) return
-    val tokens = LocalCalculusColors.current
+    val tokens = LocalCalculusDesignTokens.current
     val zLo = min(res.zMin, res.zMax)
     val zHi = max(res.zMin, res.zMax)
     val isFlat = abs(zHi - zLo) < 1e-12
