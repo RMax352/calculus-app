@@ -32,7 +32,7 @@ pub struct Eval3dOutput {
 }
 
 pub fn eval_3d(input: Eval3dInput) -> Result<Eval3dOutput, String> {
-    let compiled = CompiledExpr::compile(&input.expr)?;
+    let compiled = CompiledExpr::compile_cached(&input.expr)?;
     let mut env = compiled.prepare_env(&input.params);
     let x_slot = compiled.slot("x");
     let y_slot = compiled.slot("y");
@@ -148,5 +148,39 @@ mod tests {
             grid: 8,
         });
         assert!(err.is_err());
+    }
+
+    #[test]
+    fn test_repeated_cached_expression_with_varying_params() {
+        let expr = "a * x^2 + y^2".to_string();
+        let mut params_a1 = HashMap::new();
+        params_a1.insert("a".to_string(), 1.0);
+        let out1 = eval_3d(Eval3dInput {
+            expr: expr.clone(),
+            params: params_a1,
+            x_min: -2.0,
+            x_max: 2.0,
+            y_min: -2.0,
+            y_max: 2.0,
+            grid: 9,
+        })
+        .unwrap();
+        assert!((out1.z_min - 0.0).abs() < 1e-12);
+        assert!((out1.z_max - 8.0).abs() < 1e-12);
+
+        let mut params_a3 = HashMap::new();
+        params_a3.insert("a".to_string(), 3.0);
+        let out2 = eval_3d(Eval3dInput {
+            expr,
+            params: params_a3,
+            x_min: -2.0,
+            x_max: 2.0,
+            y_min: -2.0,
+            y_max: 2.0,
+            grid: 9,
+        })
+        .unwrap();
+        assert!((out2.z_min - 0.0).abs() < 1e-12);
+        assert!((out2.z_max - 16.0).abs() < 1e-12);
     }
 }

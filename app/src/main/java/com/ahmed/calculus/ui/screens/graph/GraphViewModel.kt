@@ -212,7 +212,8 @@ class GraphViewModel(
                             xMax = snap.viewport.xMax,
                             yMin = snap.viewport.yMin,
                             yMax = snap.viewport.yMax,
-                            params = snap.params
+                            params = snap.params,
+                            interactive = interactive
                         )
                     }
                 }
