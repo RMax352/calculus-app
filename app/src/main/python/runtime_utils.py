@@ -2,6 +2,56 @@
 """Shared runtime helpers for the offline Python 3.10 symbolic math engine."""
 import ctypes
 import logging
+import re
+
+
+_POWFN_RE = re.compile(r'\\(ln|sin|cos|tan|cot|sec|csc|sinh|cosh|tanh)\{\\left\(')
+
+
+def _powfn(t):
+    pos = 0
+    while True:
+        m = _POWFN_RE.search(t, pos)
+        if not m:
+            return t
+        i = m.end()
+        depth = 1
+        while i < len(t) and depth:
+            if t.startswith('\\left(', i):
+                depth += 1
+                i += 6
+            elif t.startswith('\\right)', i):
+                depth -= 1
+                i += 7
+            else:
+                i += 1
+        if depth:
+            return t
+        inner_end = i - 7
+        if t[i:i + 1] == '}' and t[i + 1:i + 3] == '^{':
+            k = t.find('}', i + 3)
+            if k > 0 and t[i + 3:k].isdigit():
+                inner = t[m.end():inner_end].strip()
+                rep = '\\%s^{%s}\\left(%s\\right)' % (m.group(1), t[i + 3:k], inner)
+                t = t[:m.start()] + rep + t[k + 1:]
+                pos = m.start() + len(rep)
+                continue
+        pos = m.end()
+
+
+def fixtex(t):
+    t = t.replace('\\log', '\\ln')
+    t = _powfn(t)
+    for a_, b_ in (
+        ('acos', 'arccos'),
+        ('asin', 'arcsin'),
+        ('atan', 'arctan'),
+        ('acot', 'arccot'),
+        ('asinh', 'arcsinh'),
+        ('acosh', 'arccosh'),
+    ):
+        t = t.replace('\\operatorname{%s}' % a_, '\\%s' % b_).replace('\\%s{' % a_, '\\%s{' % b_)
+    return t
 
 
 def get_logger(name):

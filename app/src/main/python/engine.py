@@ -1080,6 +1080,7 @@ def simplify(expr):
 def _rule_ar_raw(r, st, lvl=0):
     """يترجم خطوات manualintegrate (قبل فحص الخطوة)."""
     from sympy.integrals import manualintegrate as mi
+    ctx = getattr(_TL, 'int_step_meta', None)
     pad = "  " * lvl
     n = type(r).__name__
     try:
@@ -1095,12 +1096,18 @@ def _rule_ar_raw(r, st, lvl=0):
             st.append(f"{pad}نقسم التكامل لمجموع تكاملات")
             for s_ in r.substeps: _rule_ar(s_, st, lvl + 1)
         elif n == 'URule':
-            st.append(f"{pad}بالتعويض: u = {S(r.u_func)} ، du = {_dcoef(sp.diff(r.u_func, r.variable))}d{r.variable}")
+            du_ = sp.diff(r.u_func, r.variable)
+            if ctx is not None:
+                ctx.append((len(st), dict(u=r.u_func, du=du_, var=r.variable)))
+            st.append(f"{pad}بالتعويض: u = {S(r.u_func)} ، du = {_dcoef(du_)}d{r.variable}")
             _rule_ar(r.substep, st, lvl + 1)
         elif n == 'PartsRule':
             v_ = sp.integrate(r.dv, r.variable); du_ = sp.diff(r.u, r.variable)
+            du_s = sp.simplify(du_); v_s = sp.simplify(v_)
+            if ctx is not None:
+                ctx.append((len(st), dict(u=r.u, dv=r.dv, du=du_s, v=v_s, var=r.variable)))
             st.append(f"{pad}بالتجزيء ∫u dv = u·v − ∫v du ، نختار u = {S(r.u)} (نشتقها) و dv = {S(r.dv)} dx (نكاملها)")
-            st.append(f"{pad}du = {_dcoef(sp.simplify(du_))}dx ، v = {S(sp.simplify(v_))}")
+            st.append(f"{pad}du = {_dcoef(du_s)}dx ، v = {S(v_s)}")
             st.append(f"{pad}نعوّض في القانون {S(sp.simplify(r.u * v_))} − ∫ {S(sp.simplify(v_ * du_))} dx")
             _rule_ar(r.second_step, st, lvl + 1)
         elif n == 'CyclicPartsRule':
@@ -1109,7 +1116,10 @@ def _rule_ar_raw(r, st, lvl=0):
             sg = 1
             for k_, pr in enumerate(r.parts_rules):
                 v_ = pr.v_step.eval(); du_ = sp.diff(pr.u, r.variable)
-                st.append(f"{pad}تجزيء {k_ + 1}: u = {S(pr.u)} ، dv = {S(pr.dv)} d{r.variable} ، فيطلع du = {_dcoef(sp.simplify(du_))}d{r.variable} و v = {S(sp.simplify(v_))}")
+                du_s = sp.simplify(du_); v_s = sp.simplify(v_)
+                if ctx is not None:
+                    ctx.append((len(st), dict(u=pr.u, dv=pr.dv, du=du_s, v=v_s, var=r.variable)))
+                st.append(f"{pad}تجزيء {k_ + 1}: u = {S(pr.u)} ، dv = {S(pr.dv)} d{r.variable} ، فيطلع du = {_dcoef(du_s)}d{r.variable} و v = {S(v_s)}")
             sm = sum(((-1) ** k_) * pr.u * pr.v_step.eval() for k_, pr in enumerate(r.parts_rules))
             st.append(f"{pad}بعد التجزيئين: K = {S(sp.simplify(sm))} + ({S(sp.simplify(r.coefficient))}) * K  حيث K = ∫ {I_} d{r.variable}")
             st.append(f"{pad}نجمع الـ K في طرف واحد: (1 − ({S(sp.simplify(r.coefficient))})) * K = {S(sp.simplify(sm))}")
@@ -1174,6 +1184,7 @@ def _rule_consistent(r):
 def _rule_ar(r, st, lvl=0):
     """كل خطوة تكامل بتتفحص علاقتها الرياضية (إعادة الكتابة، التجزيء، التعويض...) وإلا الخطوة بتتشال."""
     from sympy.integrals import manualintegrate as mi
+    ctx = getattr(_TL, 'int_step_meta', None)
     n0 = len(st); pad = "  " * lvl
     _rule_ar_raw(r, st, lvl)
     n = type(r).__name__
@@ -1182,6 +1193,8 @@ def _rule_ar(r, st, lvl=0):
         if ok is False:
             STEP_STATS['dropped'] += 1
             del st[n0:]
+            if ctx is not None:
+                ctx[:] = [item for item in ctx if item[0] < n0]
             st.append(f"{pad}∫ {S(r.integrand)} d{r.variable}: نحسبها مباشرة")
         elif len(st) - n0 >= 2 and n in ('PartsRule', 'URule', 'RewriteRule', 'AddRule', 'ConstantTimesRule'):
             F = mi.manualintegrate(r.integrand, r.variable)
@@ -1342,6 +1355,7 @@ def _integral_sym(expr, a=None, b=None):
     f = P(expr); st = []
     x = autovar(f)
     st.append(f"المطلوب: ∫ {S(f)} d{x}" + (f" من {a} إلى {b}" if a not in (None, '') else ""))
+    _step_meta_raw = []
     _us = None if _gauss(f, x) is not None else try_usub(f, x) if (f.has(sp.log) or f.has(sp.exp) or f.has(sp.sin) or f.has(sp.cos)) and _hasden(f, x) else None
     if _us:
         F = _us[1]; st.append(f"نعوّض u = {S(_us[0])} فيتحول التكامل لدالة أبسط في u")
@@ -1353,7 +1367,13 @@ def _integral_sym(expr, a=None, b=None):
         try:
             rule, _err = _run_capped(lambda: mi.integral_steps(f, x), 14)
             if _err is not None: raise RuntimeError('steps')
-            _n0 = len(st); _rule_ar(rule, st)
+            _n0 = len(st)
+            _old_smeta = getattr(_TL, 'int_step_meta', None)
+            _TL.int_step_meta = _step_meta_raw
+            try:
+                _rule_ar(rule, st)
+            finally:
+                _TL.int_step_meta = _old_smeta
             st[_n0:] = [re.sub(r'(?<![A-Za-z])_u\b', 'u', s_).replace('d_u', 'du') for s_ in st[_n0:]]
         except Exception:
             st.append(f"مفيش قاعدة مباشرة تنطبق على ∫ {S(f)} d{x}، فبنحسبها بالطريقة الرمزية ونتحقق منها بالاشتقاق")
@@ -1377,15 +1397,24 @@ def _integral_sym(expr, a=None, b=None):
     st.append(f"المتغير المستخدم: {x}") if str(x)!="x" else None
     F = F if (_us or F.has(sp.erf)) else sp.simplify(F)
     st.append(f"الدالة الأصلية: {S(F)} + C")
+    _dF = None
     if a in (None, ''):
         try:
-            if _num_same(sp.diff(F, x), f, x) is True:
+            _dF = sp.diff(F, x)
+            if _num_same(_dF, f, x) is True:
                 st.append(f"تحقق: نشتق الناتج d/d{x} فنرجع بالظبط للدالة الأصلية {S(f)} ✓")
         except Exception:
             pass
+    _sympy_ctx = dict(f=f, var=x, F=F)
+    if _step_meta_raw:
+        _sympy_ctx['step_meta'] = {st[i].strip(): meta for i, meta in _step_meta_raw if 0 <= i < len(st)}
+    if _dF is not None:
+        _sympy_ctx['dF'] = _dF
     if a not in (None, ''):
         A, B = P(a), P(b)
-        val = F.subs(x, B) - F.subs(x, A)
+        _fb_raw, _fa_raw = F.subs(x, B), F.subs(x, A)
+        val = _fb_raw - _fa_raw
+        _sympy_ctx.update(A=A, B=B, fb=_fb_raw, fa=_fa_raw)
         _sv = lambda z: (lambda: sp.simplify(z))
         def _simp(z):
             if sp.count_ops(z) > 40 or z.has(sp.log): return z
@@ -1425,9 +1454,10 @@ def _integral_sym(expr, a=None, b=None):
     else:
         _Fd = F if f.has(sp.log) else _logabs(F, x)
         if _Fd is not F and st and st[-1].startswith("الدالة الأصلية"): st[-1] = f"الدالة الأصلية: {S(_Fd)} + C"
+        _sympy_ctx['F'] = _Fd
         res = S(_Fd) + " + C"
         nv = nverify(F, f, x)
-        chk = True if nv else (False if nv is False else same(sp.diff(F, x), f))
+        chk = True if nv else (False if nv is False else same(_dF if _dF is not None else sp.diff(F, x), f))
     if a in (None, ''):
         chk_txt = ("تحقق: اشتقنا الناتج رقمياً عند عدة نقط ورجّع نفس الدالة ✓" if nv else
                    ("⚠ تحذير: التحقق بالاشتقاق ما نجحش، النتيجة ممكن تكون غلط. راجعها بإيدك." if nv is False else
@@ -1435,7 +1465,7 @@ def _integral_sym(expr, a=None, b=None):
     else:
         chk_txt = ""
     out = dict(ok=True, title="تكامل" + ("" if str(x)=='x' else f" (بالنسبة لـ {x})"), steps=st, result=res,
-                check=chk_txt)
+                check=chk_txt, _sympy_ctx=_sympy_ctx)
     if _us and a in (None, '') and _LASTH is not None and len(res) > 90:
         ct = compact_tex(*_LASTH)
         if ct: out['latex'] = fixtex_l(ct)
@@ -2193,7 +2223,8 @@ def analyze(expr):
         log_suppressed(_LOG, "analyze.asymptotes", exc)
     asy = list(dict.fromkeys(asy))
     st.append("خطوط التقارب: " + (" ، ".join(asy) or "لا يوجد")); out.append("التقارب: " + (" ، ".join(asy) or "لا يوجد"))
-    return dict(ok=True, title="تحليل الدالة", steps=st, result=" | ".join(out), check="")
+    return dict(ok=True, title="تحليل الدالة", steps=st, result=" | ".join(out), check="",
+                _sympy_ctx=dict(f=f, v=v, d1=d1, d2=d2))
 
 def critical(expr):
     f = P(expr); fv = sorted(f.free_symbols, key=str)
