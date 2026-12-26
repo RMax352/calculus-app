@@ -29,7 +29,11 @@ data class SympyStep(
 data class SympySection(
     val title: String,
     val value: String = "",
-    val latex: String = ""
+    val latex: String = "",
+    val titlePt: String = "",
+    val titleEn: String = "",
+    val valuePt: String = "",
+    val valueEn: String = ""
 )
 
 data class TextbookData(
@@ -151,7 +155,11 @@ data class SympyResult(
                         SympySection(
                             title = sec.optStringSafe("title", ""),
                             value = sec.optStringSafe("value", ""),
-                            latex = sec.optStringSafe("latex", "")
+                            latex = sec.optStringSafe("latex", ""),
+                            titlePt = sec.optStringSafe("titlePt", ""),
+                            titleEn = sec.optStringSafe("titleEn", ""),
+                            valuePt = sec.optStringSafe("valuePt", ""),
+                            valueEn = sec.optStringSafe("valueEn", "")
                         )
                     )
                 }

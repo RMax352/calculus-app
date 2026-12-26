@@ -47,6 +47,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.ahmed.calculus.core.export.InlineLatexSegment
@@ -538,6 +539,20 @@ internal fun groupMixedLatexBlocks(segments: List<InlineLatexSegment>): List<Mix
     return blocks
 }
 
+internal fun resolveMixedLatexTextStyle(
+    textSizeSp: Float?,
+    textStyle: TextStyle?,
+    defaultStyle: TextStyle,
+    mathFontScale: Float
+): TextStyle {
+    return when {
+        textSizeSp != null -> (textStyle ?: defaultStyle).copy(fontSize = (textSizeSp * mathFontScale).sp)
+        textStyle != null && textStyle.fontSize != TextUnit.Unspecified -> textStyle
+        textStyle != null -> textStyle.copy(fontSize = (14f * mathFontScale).sp)
+        else -> defaultStyle.copy(fontSize = (14f * mathFontScale).sp)
+    }
+}
+
 /**
  * Renders prose containing inline `$...$` LaTeX spans via Compose [Text] + [InlineTextContent]
  * so prose wraps word-by-word without orphan punctuation gaps, and renders display `$$...$$`
@@ -548,7 +563,7 @@ fun MixedLatexText(
     text: String,
     modifier: Modifier = Modifier,
     color: Color = LocalContentColor.current,
-    textSizeSp: Float = 14f,
+    textSizeSp: Float? = null,
     mathSizeSp: Float = 15f,
     textStyle: TextStyle? = null,
     singleLine: Boolean = false,
@@ -559,8 +574,12 @@ fun MixedLatexText(
 ) {
     if (text.isBlank()) return
     val mathFontScale = if (scaleWithMathFont) LocalMathFontScale.current else 1f
-    val scaledTextSizeSp = textSizeSp * mathFontScale
-    val resolvedStyle = (textStyle ?: LocalTextStyle.current).copy(fontSize = scaledTextSizeSp.sp)
+    val resolvedStyle = resolveMixedLatexTextStyle(
+        textSizeSp = textSizeSp,
+        textStyle = textStyle,
+        defaultStyle = LocalTextStyle.current,
+        mathFontScale = mathFontScale
+    )
     val segments = remember(text) { splitInlineLatex(text) }
     if (segments.isEmpty()) return
 

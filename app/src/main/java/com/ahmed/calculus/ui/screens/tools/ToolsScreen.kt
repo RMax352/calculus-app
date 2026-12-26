@@ -162,6 +162,7 @@ fun ToolsScreen(
     }
 
     var stepsSheetResult by remember { mutableStateOf<SympyResult?>(null) }
+    var stepsSheetResultLang by remember { mutableStateOf<String?>(null) }
     var stepsSheetPlotHandoff by remember { mutableStateOf<GraphHandoffPayload?>(null) }
     var exportingPdf by remember { mutableStateOf(false) }
     var pdfExportError by remember(state.selectedTool, state.result) { mutableStateOf(false) }
@@ -521,7 +522,8 @@ fun ToolsScreen(
                                 pdfExportError = pdfExportError,
                                 onDismissPdfError = { pdfExportError = false },
                                 onOpenSteps = {
-                                    stepsSheetResult = res
+                                    stepsSheetResult = cleanRes
+                                    stepsSheetResultLang = if (translator != null) lang else state.resultLang
                                     stepsSheetPlotHandoff = plotHandoff
                                 },
                                 onExportPdf = {
@@ -572,12 +574,18 @@ fun ToolsScreen(
     }
 
     stepsSheetResult?.let { sheetRes ->
+        val localizedSheetRes = remember(sheetRes, stepsSheetResultLang, lang, translator) {
+            resolveLocalizedSympyResult(sheetRes, stepsSheetResultLang, lang, translator)
+        }
         StepsBottomSheet(
-            result = sheetRes,
+            result = localizedSheetRes,
             strings = strings,
             settings = settings,
             graphHandoff = stepsSheetPlotHandoff,
-            onDismiss = { stepsSheetResult = null },
+            onDismiss = {
+                stepsSheetResult = null
+                stepsSheetResultLang = null
+            },
             onPlotInGraph = onPlotInGraph
         )
     }
