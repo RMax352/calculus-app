@@ -295,7 +295,14 @@ fun CalculatorScreen(
                 ) {
                     if (uiState.isEmpty) {
                         Box(
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .semantics(mergeDescendants = true) {
+                                    if (uiState.exprSpoken.isNotBlank()) {
+                                        contentDescription = uiState.exprSpoken
+                                    }
+                                },
                             contentAlignment = Alignment.CenterEnd
                         ) {
                             val cursorHeight = with(LocalDensity.current) {
@@ -307,11 +314,6 @@ fun CalculatorScreen(
                                     .height(cursorHeight)
                                     .clip(RoundedCornerShape(percent = 50))
                                     .background(tokens.evaluateActionContainer)
-                                    .semantics {
-                                        if (uiState.exprSpoken.isNotBlank()) {
-                                            contentDescription = uiState.exprSpoken
-                                        }
-                                    }
                             )
                         }
                     } else {

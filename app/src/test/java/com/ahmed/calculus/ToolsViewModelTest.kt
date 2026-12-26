@@ -365,4 +365,61 @@ class ToolsViewModelTest {
         advanceUntilIdle()
         assertEquals(0, idleCancelCount)
     }
+
+    @Test
+    fun matrixValidation_tracksExactInvalidGridAndRhsCells_andClearsOnEditOrReset() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+
+        val vm = ToolsViewModel()
+        vm.selectTool(ToolId.MATRIX)
+        vm.selectMatrixOp("solve")
+
+        val bridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"title":"Solve","result":"x=1, y=2"}""",
+            startImmediately = true
+        )
+
+        // Clear grid cell (0, 1) and RHS row 1
+        vm.openFieldEditor(ActiveEditorField.MatrixCell(0, 1), "2")
+        vm.onClearEditor()
+        vm.openFieldEditor(ActiveEditorField.MatrixRhsCell(1), "7")
+        vm.onClearEditor()
+
+        // Compute fails validation and tracks both exact coordinates
+        vm.computeCurrentTool(bridge, "en")
+        assertTrue(vm.uiState.value.result?.error == true)
+        assertEquals(
+            setOf(MatrixCellCoord.Grid(0, 1), MatrixCellCoord.Rhs(1)),
+            vm.uiState.value.invalidMatrixCells
+        )
+
+        // Filling cell (0, 1) removes only (0, 1) and keeps error banner visible for RHS(1)
+        vm.openFieldEditor(ActiveEditorField.MatrixCell(0, 1), "")
+        vm.onInsertToken(com.ahmed.calculus.core.expr.MathKeyToken.Digit('9'))
+        assertEquals(setOf(MatrixCellCoord.Rhs(1)), vm.uiState.value.invalidMatrixCells)
+        assertTrue(vm.uiState.value.result?.error == true)
+
+        // Filling RHS(1) clears the last invalid cell and clears the validation error banner
+        vm.openFieldEditor(ActiveEditorField.MatrixRhsCell(1), "")
+        vm.onInsertToken(com.ahmed.calculus.core.expr.MathKeyToken.Digit('5'))
+        assertTrue(vm.uiState.value.invalidMatrixCells.isEmpty())
+        assertEquals(null, vm.uiState.value.result)
+
+        // Blank RHS is ignored when op != "solve"
+        vm.openFieldEditor(ActiveEditorField.MatrixRhsCell(0), "5")
+        vm.onClearEditor()
+        vm.selectMatrixOp("det")
+        assertTrue(findInvalidMatrixCells(vm.uiState.value).isEmpty())
+
+        // Clearing a grid cell, failing validation, then resizing clears error state
+        vm.openFieldEditor(ActiveEditorField.MatrixCell(1, 0), "3")
+        vm.onClearEditor()
+        vm.computeCurrentTool(bridge, "pt")
+        assertEquals(setOf(MatrixCellCoord.Grid(1, 0)), vm.uiState.value.invalidMatrixCells)
+        vm.resizeMatrix(1, 0)
+        assertTrue(vm.uiState.value.invalidMatrixCells.isEmpty())
+    }
 }

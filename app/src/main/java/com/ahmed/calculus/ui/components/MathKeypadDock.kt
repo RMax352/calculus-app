@@ -22,6 +22,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.i18n.UiStrings
@@ -78,7 +81,8 @@ fun MathKeypadDock(
             }
         }
 
-        if (quickTokens.isNotEmpty() || showMoveButtons) {
+        val showDockMoveChips = showMoveButtons && !showGraphKeys && !showCalculusStrip
+        if (quickTokens.isNotEmpty() || showDockMoveChips) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -95,7 +99,6 @@ fun MathKeypadDock(
                                 LatexView(
                                     tex = quick.latex,
                                     textSizeSp = 15f,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     displayMode = false,
                                     spokenDescription = strings.keyLabelSpoken(quick.label),
                                     paddingPx = 1,
@@ -108,16 +111,32 @@ fun MathKeypadDock(
                         }
                     )
                 }
-                if (showMoveButtons) {
+                if (showDockMoveChips) {
                     FilterChip(
                         selected = false,
                         onClick = { onInsertToken(MathKeyToken.MoveLeft) },
-                        label = { Text("◀") }
+                        modifier = Modifier.semantics {
+                            contentDescription = strings.keypadCursorLeftDesc
+                        },
+                        label = {
+                            Text(
+                                text = "◀",
+                                modifier = Modifier.clearAndSetSemantics {}
+                            )
+                        }
                     )
                     FilterChip(
                         selected = false,
                         onClick = { onInsertToken(MathKeyToken.MoveRight) },
-                        label = { Text("▶") }
+                        modifier = Modifier.semantics {
+                            contentDescription = strings.keypadCursorRightDesc
+                        },
+                        label = {
+                            Text(
+                                text = "▶",
+                                modifier = Modifier.clearAndSetSemantics {}
+                            )
+                        }
                     )
                 }
             }

@@ -266,4 +266,20 @@ class MathKeypadTest {
         assertEquals("\\cosh", trigFuncLatex("cos", inv = false, hyp = true))
         assertEquals("\\tanh^{-1}", trigFuncLatex("tan", inv = true, hyp = true))
     }
+
+    @Test
+    fun layerControlBar_stacksOnCompactWidthsAndElevatedFontScale() {
+        // 360dp phone always stacks at 1.0x and 1.3x font scale
+        assertTrue(shouldUseStackedLayerControlBar(maxWidth = 360.dp, fontScale = 1.0f))
+        assertTrue(shouldUseStackedLayerControlBar(maxWidth = 360.dp, fontScale = 1.3f))
+
+        // Boundary at 380dp
+        assertTrue(shouldUseStackedLayerControlBar(maxWidth = 380.dp, fontScale = 1.0f))
+        assertFalse(shouldUseStackedLayerControlBar(maxWidth = 381.dp, fontScale = 1.0f))
+        assertFalse(shouldUseStackedLayerControlBar(maxWidth = 412.dp, fontScale = 1.15f))
+
+        // Elevated font scale (> 1.15f) stacks even on wider phones
+        assertTrue(shouldUseStackedLayerControlBar(maxWidth = 412.dp, fontScale = 1.16f))
+        assertTrue(shouldUseStackedLayerControlBar(maxWidth = 412.dp, fontScale = 1.3f))
+    }
 }
