@@ -30,6 +30,7 @@ class ThemeAndStringsTest {
         val all = listOf(
             AppStrings.PtBr.pdfExportError,
             AppStrings.PtBr.settingsDarkEmeraldPaletteNote,
+            AppStrings.PtBr.settingsDynamicColorPaletteNote,
             AppStrings.PtBr.undo,
             AppStrings.PtBr.clearHistoryConfirmTitle,
             AppStrings.PtBr.clearHistoryConfirmBody(1),
@@ -45,6 +46,7 @@ class ThemeAndStringsTest {
             AppStrings.PtBr.useResult,
             AppStrings.En.pdfExportError,
             AppStrings.En.settingsDarkEmeraldPaletteNote,
+            AppStrings.En.settingsDynamicColorPaletteNote,
             AppStrings.En.undo,
             AppStrings.En.clearHistoryConfirmTitle,
             AppStrings.En.clearHistoryConfirmBody(1),

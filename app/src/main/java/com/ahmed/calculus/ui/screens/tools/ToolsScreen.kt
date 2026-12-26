@@ -11,30 +11,34 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -42,6 +46,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -65,7 +71,9 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,9 +83,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.ahmed.calculus.ui.UiTestTags
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.error
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -108,6 +120,7 @@ import com.ahmed.calculus.ui.components.InlineNumericPadLayout
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.LiveLatexEditorViewport
 import com.ahmed.calculus.ui.components.MathKeypadDock
+import com.ahmed.calculus.ui.components.MixedLatexText
 import com.ahmed.calculus.ui.components.QuickKeypadToken
 import com.ahmed.calculus.ui.components.StepsBottomSheet
 import com.ahmed.calculus.ui.components.SymbolicResultCard
@@ -115,10 +128,13 @@ import com.ahmed.calculus.ui.screens.graph.GraphExprHelper
 import com.ahmed.calculus.ui.theme.LocalAdaptiveLayout
 import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 import com.ahmed.calculus.ui.theme.LocalIsPortuguese
+import com.ahmed.calculus.ui.theme.LocalMathFontScale
 import com.ahmed.calculus.ui.theme.LocalUiStrings
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+
+private val LocalActiveEditorCursorProgress = compositionLocalOf { 1f }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalCoroutinesApi::class)
 @Composable
@@ -161,6 +177,7 @@ fun ToolsScreen(
     }
 
     var stepsSheetResult by remember { mutableStateOf<SympyResult?>(null) }
+    var stepsSheetResultLang by remember { mutableStateOf<String?>(null) }
     var stepsSheetPlotHandoff by remember { mutableStateOf<GraphHandoffPayload?>(null) }
     var exportingPdf by remember { mutableStateOf(false) }
     var pdfExportError by remember(state.selectedTool, state.result) { mutableStateOf(false) }
@@ -184,6 +201,7 @@ fun ToolsScreen(
     val activeDescriptor = state.selectedTool?.let { ToolsCatalog.descriptor(it) }
 
     Scaffold(
+        modifier = Modifier.testTag(UiTestTags.SCREEN_TOOLS),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -198,7 +216,9 @@ fun ToolsScreen(
                     } else {
                         IconButton(
                             onClick = onOpenDrawer,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag(UiTestTags.NAV_DRAWER_BUTTON)
                         ) {
                             Icon(Icons.Rounded.Menu, contentDescription = strings.openNavigationDrawer)
                         }
@@ -237,6 +257,9 @@ fun ToolsScreen(
             )
         }
     ) { innerPadding ->
+        CompositionLocalProvider(
+            LocalActiveEditorCursorProgress provides state.activeEditorCursorProgress
+        ) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -353,11 +376,11 @@ fun ToolsScreen(
                             isPt = isPt,
                             onResize = vm::resizeMatrix,
                             onEditCell = { r, c ->
-                                val v = state.matrixGrid.getOrNull(r)?.getOrNull(c) ?: "0"
+                                val v = state.matrixGrid.getOrNull(r)?.getOrNull(c).orEmpty()
                                 vm.openFieldEditor(ActiveEditorField.MatrixCell(r, c), v)
                             },
                             onEditRhs = { r ->
-                                val v = state.matrixRhs.getOrNull(r) ?: "0"
+                                val v = state.matrixRhs.getOrNull(r).orEmpty()
                                 vm.openFieldEditor(ActiveEditorField.MatrixRhsCell(r), v)
                             },
                             onSelectOp = vm::selectMatrixOp,
@@ -482,7 +505,15 @@ fun ToolsScreen(
                             onSelectLevel = vm::selectPracticeLevel,
                             onNewProblem = { vm.generatePracticeProblem(sympyBridge, lang) },
                             onEditAnswer = { vm.openFieldEditor(ActiveEditorField.PracticeAnswer, state.practiceUserAnswer) },
-                            onCheckAnswer = { vm.checkPracticeAnswer(sympyBridge, lang) }
+                            onCheckAnswer = { vm.checkPracticeAnswer(sympyBridge, lang) },
+                            onRequestHint = { vm.requestPracticeHint(sympyBridge, lang) },
+                            onRevealAnswer = { vm.revealPracticeAnswer(sympyBridge, lang) },
+                            onOpenSteps = {
+                                vm.openPracticeSteps(sympyBridge, lang) { stepsRes ->
+                                    stepsSheetResult = stepsRes
+                                    stepsSheetPlotHandoff = null
+                                }
+                            }
                         )
                     }
 
@@ -520,7 +551,8 @@ fun ToolsScreen(
                                 pdfExportError = pdfExportError,
                                 onDismissPdfError = { pdfExportError = false },
                                 onOpenSteps = {
-                                    stepsSheetResult = res
+                                    stepsSheetResult = cleanRes
+                                    stepsSheetResultLang = if (translator != null) lang else state.resultLang
                                     stepsSheetPlotHandoff = plotHandoff
                                 },
                                 onExportPdf = {
@@ -529,7 +561,12 @@ fun ToolsScreen(
                                             exportingPdf = true
                                             pdfExportError = false
                                             try {
-                                                val exported = SolutionExporter.shareSolutionPdf(context, cleanRes, isPt)
+                                                val exported = SolutionExporter.shareSolutionPdf(
+                                                    context = context,
+                                                    result = cleanRes,
+                                                    isPt = isPt,
+                                                    settings = settings
+                                                )
                                                 if (!exported) {
                                                     pdfExportError = true
                                                     snackbarHostState.showSnackbar(strings.pdfExportError)
@@ -563,20 +600,28 @@ fun ToolsScreen(
                         onInsertToken = vm::onInsertToken,
                         onBackspace = vm::onBackspace,
                         onClear = vm::onClearEditor,
-                        onSubmit = { vm.onKeypadSubmit(sympyBridge, lang) }
+                        onSubmit = { vm.onKeypadSubmit(sympyBridge, lang) },
+                        cursorProgress = state.activeEditorCursorProgress
                     )
                 }
             }
         }
+        }
     }
 
     stepsSheetResult?.let { sheetRes ->
+        val localizedSheetRes = remember(sheetRes, stepsSheetResultLang, lang, translator) {
+            resolveLocalizedSympyResult(sheetRes, stepsSheetResultLang, lang, translator)
+        }
         StepsBottomSheet(
-            result = sheetRes,
+            result = localizedSheetRes,
             strings = strings,
             settings = settings,
             graphHandoff = stepsSheetPlotHandoff,
-            onDismiss = { stepsSheetResult = null },
+            onDismiss = {
+                stepsSheetResult = null
+                stepsSheetResultLang = null
+            },
             onPlotInGraph = onPlotInGraph
         )
     }
@@ -696,8 +741,41 @@ internal fun resolveCalcCandidate(
 }
 
 // =============================================================================
-// Hub Mode: Instant Search + 4 Categorized 2-Column M3E Tonal Card Grids
+// Hub Mode: Instant Search + Virtualized Categorized M3E Tonal Card Grid
 // =============================================================================
+
+private val ToolHubGridSpacing = 10.dp
+private const val ToolHubCardMinHeightDp = 126f
+private const val ToolHubCardIconBadgeDp = 38f
+private const val ToolHubCardIconSpacerDp = 10f
+private const val ToolHubCardTextGapDp = 2f
+private const val ToolHubCardSafetyBufferDp = 4f
+private const val ToolHubCardMathLineHeightFactor = 1.65f
+private const val ToolHubCardSubtitleMathSizeSp = 12.5f
+
+internal fun computeToolHubCardHeightDp(
+    cardPaddingDp: Float,
+    titleLineHeightSp: Float,
+    subtitleLineHeightSp: Float,
+    mathSizeSp: Float = ToolHubCardSubtitleMathSizeSp,
+    mathFontScale: Float = 1f,
+    systemFontScale: Float = 1f
+): Float {
+    val safeSystemScale = systemFontScale.coerceAtLeast(0.5f)
+    val safeMathScale = mathFontScale.coerceAtLeast(0.5f)
+    val chromeDp = cardPaddingDp * 2f +
+        ToolHubCardIconBadgeDp +
+        ToolHubCardIconSpacerDp +
+        ToolHubCardTextGapDp +
+        ToolHubCardSafetyBufferDp
+    val titleHeightDp = titleLineHeightSp * safeSystemScale
+    val subtitleLineSp = maxOf(
+        subtitleLineHeightSp,
+        mathSizeSp * safeMathScale * ToolHubCardMathLineHeightFactor
+    )
+    val subtitleHeightDp = subtitleLineSp * 2f * safeSystemScale
+    return (chromeDp + titleHeightDp + subtitleHeightDp).coerceAtLeast(ToolHubCardMinHeightDp)
+}
 
 @Composable
 private fun ToolsHubView(
@@ -710,83 +788,113 @@ private fun ToolsHubView(
     val grouped = remember(query, isPt) {
         ToolsCatalog.groupedByCategory(query, isPt)
     }
+    val sectionTopExtraSpacing = (layout.categorySectionSpacing - ToolHubGridSpacing).coerceAtLeast(0.dp)
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = layout.screenHorizontalPadding, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(layout.categorySectionSpacing)
+    LazyVerticalGrid(
+        columns = GridCells.Fixed(layout.toolGridColumns),
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            start = layout.screenHorizontalPadding,
+            top = 8.dp,
+            end = layout.screenHorizontalPadding,
+            bottom = 24.dp
+        ),
+        horizontalArrangement = Arrangement.spacedBy(ToolHubGridSpacing),
+        verticalArrangement = Arrangement.spacedBy(ToolHubGridSpacing)
     ) {
         // Instant M3E Search Bar
-        OutlinedTextField(
-            value = query,
-            onValueChange = onQueryChange,
-            modifier = Modifier.fillMaxWidth(),
-            singleLine = true,
-            shape = RoundedCornerShape(28.dp),
-            leadingIcon = {
-                Icon(
-                    imageVector = Icons.Rounded.Search,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            },
-            trailingIcon = {
-                if (query.isNotEmpty()) {
-                    IconButton(onClick = { onQueryChange("") }) {
-                        Icon(Icons.Rounded.Close, contentDescription = if (isPt) "Limpar" else "Clear")
-                    }
-                }
-            },
-            placeholder = {
-                Text(
-                    text = if (isPt) "Buscar entre 15 ferramentas (vigas, Laplace, vetores...)"
-                    else "Search 15 tools (beams, Laplace, vectors...)",
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            },
-            colors = OutlinedTextFieldDefaults.colors(
-                focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                focusedBorderColor = MaterialTheme.colorScheme.primary,
-                unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
-            )
-        )
-
-        if (grouped.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+        item(
+            key = "search",
+            span = { GridItemSpan(maxLineSpan) },
+            contentType = "search"
+        ) {
+            OutlinedTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                shape = RoundedCornerShape(28.dp),
+                leadingIcon = {
                     Icon(
                         imageVector = Icons.Rounded.Search,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(32.dp)
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                },
+                trailingIcon = {
+                    if (query.isNotEmpty()) {
+                        IconButton(onClick = { onQueryChange("") }) {
+                            Icon(Icons.Rounded.Close, contentDescription = if (isPt) "Limpar" else "Clear")
+                        }
+                    }
+                },
+                placeholder = {
                     Text(
-                        text = if (isPt) "Nenhuma ferramenta encontrada para \"$query\""
-                        else "No tools matched \"$query\"",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = if (isPt) "Buscar entre 15 ferramentas (vigas, Laplace, vetores...)"
+                        else "Search 15 tools (beams, Laplace, vectors...)",
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                },
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    focusedBorderColor = MaterialTheme.colorScheme.primary,
+                    unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)
+                )
+            )
+        }
+
+        if (grouped.isEmpty()) {
+            item(
+                key = "empty",
+                span = { GridItemSpan(maxLineSpan) },
+                contentType = "empty"
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = sectionTopExtraSpacing)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Search,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Text(
+                            text = if (isPt) "Nenhuma ferramenta encontrada para \"$query\""
+                            else "No tools matched \"$query\"",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                 }
             }
         } else {
             grouped.forEach { (category, tools) ->
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                item(
+                    key = "header_${category.name}",
+                    span = { GridItemSpan(maxLineSpan) },
+                    contentType = "header"
+                ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 4.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 4.dp,
+                                end = 4.dp,
+                                top = sectionTopExtraSpacing
+                            )
                     ) {
                         Icon(
                             imageVector = category.icon,
@@ -801,36 +909,23 @@ private fun ToolsHubView(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                     }
+                }
 
-                    // Adaptive M3E tonal card grid (2 columns < 600dp, 3 columns >= 600dp)
-                    val columns = layout.toolGridColumns
-                    tools.chunked(columns).forEach { rowItems ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(IntrinsicSize.Max),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            rowItems.forEach { tool ->
-                                ToolHubCard(
-                                    tool = tool,
-                                    isPt = isPt,
-                                    onClick = { onSelectTool(tool.id) },
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                )
-                            }
-                            repeat(columns - rowItems.size) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
+                // Adaptive M3E tonal card grid (2 columns < 600dp, 3 columns >= 600dp)
+                items(
+                    items = tools,
+                    key = { tool -> tool.id.name },
+                    contentType = { "tool_card" }
+                ) { tool ->
+                    ToolHubCard(
+                        tool = tool,
+                        isPt = isPt,
+                        onClick = { onSelectTool(tool.id) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
             }
         }
-
-        Spacer(Modifier.height(16.dp))
     }
 }
 
@@ -842,9 +937,40 @@ private fun ToolHubCard(
     modifier: Modifier = Modifier
 ) {
     val tokens = LocalCalculusDesignTokens.current
+    val density = LocalDensity.current
+    val mathFontScale = LocalMathFontScale.current
+    val titleStyle = MaterialTheme.typography.titleSmall
+    val subtitleStyle = MaterialTheme.typography.bodySmall
+    val titleLineHeightSp = if (titleStyle.lineHeight.isSp) {
+        titleStyle.lineHeight.value
+    } else {
+        20f * mathFontScale
+    }
+    val subtitleLineHeightSp = if (subtitleStyle.lineHeight.isSp) {
+        subtitleStyle.lineHeight.value
+    } else {
+        17f * mathFontScale
+    }
+    val cardHeight = remember(
+        tokens.toolCardPadding,
+        titleLineHeightSp,
+        subtitleLineHeightSp,
+        mathFontScale,
+        density.fontScale
+    ) {
+        computeToolHubCardHeightDp(
+            cardPaddingDp = tokens.toolCardPadding.value,
+            titleLineHeightSp = titleLineHeightSp,
+            subtitleLineHeightSp = subtitleLineHeightSp,
+            mathSizeSp = ToolHubCardSubtitleMathSizeSp,
+            mathFontScale = mathFontScale,
+            systemFontScale = density.fontScale
+        ).dp
+    }
+
     Surface(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 126.dp),
+        modifier = modifier.height(cardHeight),
         shape = RoundedCornerShape(tokens.toolCardCornerRadius),
         color = tokens.toolCardContainer,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f))
@@ -873,18 +999,21 @@ private fun ToolHubCard(
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = tool.title(isPt),
-                    style = MaterialTheme.typography.titleSmall,
+                    style = titleStyle,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                Text(
-                    text = tool.subtitle(isPt),
-                    style = MaterialTheme.typography.bodySmall,
+                MixedLatexText(
+                    text = tool.subtitleDisplay(isPt),
+                    textStyle = subtitleStyle,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textSizeSp = 12f,
+                    mathSizeSp = ToolHubCardSubtitleMathSizeSp,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
+                    overflow = TextOverflow.Ellipsis,
+                    paddingPx = 1
                 )
             }
         }
@@ -914,7 +1043,7 @@ private fun FuncAnalyzeSection(
                 isPt = isPt,
                 onSelect = onPreset
             )
-            FieldLabel(if (isPt) "Função f(x)" else "Function f(x)")
+            FieldLabel(if (isPt) "Função \$f(x)\$" else "Function \$f(x)\$")
             ClickableLatexField(
                 rawExpr = state.analyzeExpr,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.AnalyzeExpr,
@@ -973,7 +1102,7 @@ private fun TaylorFourierSection(
                 onSelect = onPreset
             )
 
-            FieldLabel(if (isPt) "Função f(x)" else "Function f(x)")
+            FieldLabel(if (isPt) "Função \$f(x)\$" else "Function \$f(x)\$")
             ClickableLatexField(
                 rawExpr = state.seriesExpr,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.SeriesExpr,
@@ -989,6 +1118,11 @@ private fun TaylorFourierSection(
             ) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     val seriesParamLabel = if (state.seriesMode == SeriesMode.TAYLOR) {
+                        if (isPt) "Centro \$x_0\$" else "Center \$x_0\$"
+                    } else {
+                        if (isPt) "Meio-período \$L\$" else "Half-period \$L\$"
+                    }
+                    val seriesParamSpoken = if (state.seriesMode == SeriesMode.TAYLOR) {
                         if (isPt) "Centro x₀" else "Center x₀"
                     } else {
                         if (isPt) "Meio-período L" else "Half-period L"
@@ -999,15 +1133,15 @@ private fun TaylorFourierSection(
                         isActive = state.keypadVisible && state.activeField == ActiveEditorField.SeriesParam,
                         activeEditorLatex = state.activeEditorLatex,
                         onClick = onEditParam,
-                        fieldLabel = seriesParamLabel
+                        fieldLabel = seriesParamSpoken
                     )
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     FieldLabel(
                         if (state.seriesMode == SeriesMode.TAYLOR) {
-                            if (isPt) "Ordem n" else "Order n"
+                            if (isPt) "Ordem \$n\$" else "Order \$n\$"
                         } else {
-                            if (isPt) "Harmônicos N" else "Terms N"
+                            if (isPt) "Harmônicos \$N\$" else "Terms \$N\$"
                         }
                     )
                     DimensionStepper(
@@ -1073,7 +1207,7 @@ private fun TangentAreaSection(
                 onSelect = onPreset
             )
 
-            FieldLabel(if (isPt) "Curva f(x)" else "Curve f(x)")
+            FieldLabel(if (isPt) "Curva \$f(x)\$" else "Curve \$f(x)\$")
             ClickableLatexField(
                 rawExpr = state.tanAreaF,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaF,
@@ -1083,6 +1217,11 @@ private fun TangentAreaSection(
             )
 
             val secondFieldLabel = if (state.tanAreaMode == TangentAreaMode.TANGENT) {
+                if (isPt) "Ponto de tangência \$x_0\$" else "Tangent point \$x_0\$"
+            } else {
+                if (isPt) "Segunda curva \$g(x)\$" else "Second curve \$g(x)\$"
+            }
+            val secondFieldSpoken = if (state.tanAreaMode == TangentAreaMode.TANGENT) {
                 if (isPt) "Ponto de tangência x₀" else "Tangent point x₀"
             } else {
                 if (isPt) "Segunda curva g(x)" else "Second curve g(x)"
@@ -1093,7 +1232,7 @@ private fun TangentAreaSection(
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaSecond,
                 activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditSecond,
-                fieldLabel = secondFieldLabel
+                fieldLabel = secondFieldSpoken
             )
 
             if (state.tanAreaMode == TangentAreaMode.AREA) {
@@ -1113,7 +1252,7 @@ private fun TangentAreaSection(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            FieldLabel("xₘᵢₙ")
+                            FieldLabel("\$x_{\\mathrm{min}}\$")
                             ClickableLatexField(
                                 rawExpr = state.tanAreaXMin,
                                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaXMin,
@@ -1123,7 +1262,7 @@ private fun TangentAreaSection(
                             )
                         }
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            FieldLabel("xₘₐₓ")
+                            FieldLabel("\$x_{\\mathrm{max}}\$")
                             ClickableLatexField(
                                 rawExpr = state.tanAreaXMax,
                                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.TanAreaXMax,
@@ -1189,12 +1328,16 @@ private fun MultiIntegralSection(
                     FilterChip(
                         selected = state.multiBounds.size == 3,
                         onClick = onToggle3d,
-                        label = { Text(if (state.multiBounds.size == 3) "3D (dz dy dx)" else "2D (dy dx)") }
+                        label = {
+                            MathChipLabel(
+                                if (state.multiBounds.size == 3) "3D (\$dz\\,dy\\,dx\$)" else "2D (\$dy\\,dx\$)"
+                            )
+                        }
                     )
                 }
             }
 
-            FieldLabel(if (isPt) "Integrando f" else "Integrand f")
+            FieldLabel(if (isPt) "Integrando \$f\$" else "Integrand \$f\$")
             ClickableLatexField(
                 rawExpr = state.multiIntegrand,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.MultiIntegrand,
@@ -1205,6 +1348,12 @@ private fun MultiIntegralSection(
 
             FieldLabel(if (isPt) "Limites (de dentro para fora)" else "Bounds (inner to outer)")
             state.multiBounds.forEachIndexed { idx, bound ->
+                val varTex = when (bound.variable) {
+                    "theta" -> "\\theta"
+                    "phi" -> "\\phi"
+                    "rho" -> "\\rho"
+                    else -> bound.variable
+                }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1214,11 +1363,20 @@ private fun MultiIntegralSection(
                         shape = RoundedCornerShape(8.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer
                     ) {
-                        Text(
-                            text = "d${bound.variable}",
-                            style = MaterialTheme.typography.labelLarge,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                        )
+                        Box(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            LatexView(
+                                tex = "d$varTex",
+                                textSizeSp = 15f,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                displayMode = false,
+                                paddingPx = 1,
+                                fallbackText = "d${bound.variable}",
+                                scaleWithMathFont = false
+                            )
+                        }
                     }
                     Box(modifier = Modifier.weight(1f)) {
                         ClickableLatexField(
@@ -1230,7 +1388,16 @@ private fun MultiIntegralSection(
                             fieldLabel = if (isPt) "Limite inferior de ${bound.variable}" else "Lower bound of ${bound.variable}"
                         )
                     }
-                    Text("→", style = MaterialTheme.typography.bodyMedium)
+                    LatexView(
+                        tex = "\\to",
+                        textSizeSp = 14f,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        displayMode = false,
+                        spokenDescription = if (isPt) "até" else "to",
+                        paddingPx = 1,
+                        fallbackText = "→",
+                        scaleWithMathFont = false
+                    )
                     Box(modifier = Modifier.weight(1f)) {
                         ClickableLatexField(
                             rawExpr = bound.hi,
@@ -1298,10 +1465,10 @@ private fun VectorCalcSection(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             val ops = listOf(
-                VectorCalcOp.GRAD to if (isPt) "∇f Gradiente" else "∇f Gradient",
-                VectorCalcOp.DIV to if (isPt) "∇·F Divergente" else "∇·F Divergence",
-                VectorCalcOp.CURL to if (isPt) "∇×F Rotacional" else "∇×F Curl",
-                VectorCalcOp.LAP to if (isPt) "∇²f Laplaciano" else "∇²f Laplacian"
+                VectorCalcOp.GRAD to if (isPt) "\$\\nabla f\$ Gradiente" else "\$\\nabla f\$ Gradient",
+                VectorCalcOp.DIV to if (isPt) "\$\\nabla\\cdot\\mathbf{F}\$ Divergente" else "\$\\nabla\\cdot\\mathbf{F}\$ Divergence",
+                VectorCalcOp.CURL to if (isPt) "\$\\nabla\\times\\mathbf{F}\$ Rotacional" else "\$\\nabla\\times\\mathbf{F}\$ Curl",
+                VectorCalcOp.LAP to if (isPt) "\$\\nabla^{2}f\$ Laplaciano" else "\$\\nabla^{2}f\$ Laplacian"
             )
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -1311,7 +1478,7 @@ private fun VectorCalcSection(
                     FilterChip(
                         selected = state.vectorCalcOp == op,
                         onClick = { onSelectOp(op) },
-                        label = { Text(label) }
+                        label = { MathChipLabel(label) }
                     )
                 }
             }
@@ -1325,41 +1492,49 @@ private fun VectorCalcSection(
                     VectorCalcOp.GRAD -> {
                         AssistChip(
                             onClick = { onPreset("x^2*y + y*z^2", "", "", "") },
-                            label = { Text("x²y + yz²") }
+                            label = { MathChipLabel("\$x^{2}y + yz^{2}\$") }
                         )
                         AssistChip(
                             onClick = { onPreset("sin(x*y) + z^2", "", "", "") },
-                            label = { Text("sin(xy) + z²") }
+                            label = { MathChipLabel("\$\\sin(xy) + z^{2}\$") }
                         )
                     }
                     VectorCalcOp.LAP -> {
                         AssistChip(
                             onClick = { onPreset("x^2 + y^2 + z^2", "", "", "") },
-                            label = { Text("x² + y² + z²") }
+                            label = { MathChipLabel("\$x^{2} + y^{2} + z^{2}\$") }
                         )
                         AssistChip(
                             onClick = { onPreset("x^3 - 3*x*y^2", "", "", "") },
-                            label = { Text(if (isPt) "Harmônica (x³−3xy²)" else "Harmonic (x³−3xy²)") }
+                            label = {
+                                MathChipLabel(
+                                    if (isPt) "Harmônica (\$x^{3}-3xy^{2}\$)" else "Harmonic (\$x^{3}-3xy^{2}\$)"
+                                )
+                            }
                         )
                     }
                     VectorCalcOp.DIV -> {
                         AssistChip(
                             onClick = { onPreset("", "x^2*y", "y^2*z", "z^2*x") },
-                            label = { Text("(x²y, y²z, z²x)") }
+                            label = { MathChipLabel("\$(x^{2}y, y^{2}z, z^{2}x)\$") }
                         )
                         AssistChip(
                             onClick = { onPreset("", "x", "y", "z") },
-                            label = { Text(if (isPt) "Radial (x, y, z)" else "Radial (x, y, z)") }
+                            label = { MathChipLabel("Radial (\$(x, y, z)\$)") }
                         )
                     }
                     VectorCalcOp.CURL -> {
                         AssistChip(
                             onClick = { onPreset("", "-y", "x", "0") },
-                            label = { Text(if (isPt) "Vórtice (−y, x, 0)" else "Vortex (−y, x, 0)") }
+                            label = {
+                                MathChipLabel(
+                                    if (isPt) "Vórtice (\$(-y, x, 0)\$)" else "Vortex (\$(-y, x, 0)\$)"
+                                )
+                            }
                         )
                         AssistChip(
                             onClick = { onPreset("", "x*z", "y*z", "-(x^2+y^2)") },
-                            label = { Text("(xz, yz, −x²−y²)") }
+                            label = { MathChipLabel("\$(xz, yz, -x^{2}-y^{2})\$") }
                         )
                     }
                 }
@@ -1369,12 +1544,17 @@ private fun VectorCalcSection(
                 FilterChip(
                     selected = state.vectorCalc3d,
                     onClick = onToggle3d,
-                    label = { Text(if (state.vectorCalc3d) "3D (x, y, z)" else "2D (x, y)") }
+                    label = { MathChipLabel(if (state.vectorCalc3d) "3D (\$(x, y, z)\$)" else "2D (\$(x, y)\$)") }
                 )
             }
 
             if (!state.vectorCalcOp.isVectorField) {
                 val scalarLabel = if (isPt) {
+                    "Campo escalar \$f(${if (state.vectorCalc3d) "x, y, z" else "x, y"})\$"
+                } else {
+                    "Scalar field \$f(${if (state.vectorCalc3d) "x, y, z" else "x, y"})\$"
+                }
+                val scalarSpoken = if (isPt) {
                     "Campo escalar f(${if (state.vectorCalc3d) "x, y, z" else "x, y"})"
                 } else {
                     "Scalar field f(${if (state.vectorCalc3d) "x, y, z" else "x, y"})"
@@ -1385,14 +1565,17 @@ private fun VectorCalcSection(
                     isActive = state.keypadVisible && state.activeField == ActiveEditorField.VecScalar,
                     activeEditorLatex = state.activeEditorLatex,
                     onClick = onEditScalar,
-                    fieldLabel = scalarLabel
+                    fieldLabel = scalarSpoken
                 )
             } else {
-                FieldLabel(if (isPt) "Componentes do campo vetorial F = (Fx, Fy, Fz)" else "Vector field components F = (Fx, Fy, Fz)")
-                LabeledLatexRow("Fx", state.vecFx, state.keypadVisible && state.activeField == ActiveEditorField.VecFx, state.activeEditorLatex, onEditFx)
-                LabeledLatexRow("Fy", state.vecFy, state.keypadVisible && state.activeField == ActiveEditorField.VecFy, state.activeEditorLatex, onEditFy)
+                FieldLabel(
+                    if (isPt) "Componentes de \$\\mathbf{F} = (F_x, F_y, F_z)\$"
+                    else "Vector field \$\\mathbf{F} = (F_x, F_y, F_z)\$"
+                )
+                LabeledLatexRow("Fx", state.vecFx, state.keypadVisible && state.activeField == ActiveEditorField.VecFx, state.activeEditorLatex, onEditFx, labelLatex = "F_x")
+                LabeledLatexRow("Fy", state.vecFy, state.keypadVisible && state.activeField == ActiveEditorField.VecFy, state.activeEditorLatex, onEditFy, labelLatex = "F_y")
                 if (state.vectorCalc3d || state.vectorCalcOp == VectorCalcOp.CURL) {
-                    LabeledLatexRow("Fz", state.vecFz, state.keypadVisible && state.activeField == ActiveEditorField.VecFz, state.activeEditorLatex, onEditFz)
+                    LabeledLatexRow("Fz", state.vecFz, state.keypadVisible && state.activeField == ActiveEditorField.VecFz, state.activeEditorLatex, onEditFz, labelLatex = "F_z")
                 }
             }
 
@@ -1428,12 +1611,12 @@ private fun Vectors3dSection(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             val ops = listOf(
-                Vector3dOp.DOT to if (isPt) "Escalar u·v" else "Dot u·v",
-                Vector3dOp.CROSS to if (isPt) "Vetorial u×v" else "Cross u×v",
-                Vector3dOp.ANGLE to if (isPt) "Ângulo θ" else "Angle θ",
-                Vector3dOp.PROJ to if (isPt) "Projeção proj_v(u)" else "Proj_v(u)",
-                Vector3dOp.NORM to if (isPt) "Norma ‖u‖" else "Norm ‖u‖",
-                Vector3dOp.UNIT to if (isPt) "Versor û" else "Unit û"
+                Vector3dOp.DOT to if (isPt) "Escalar \$\\mathbf{u}\\cdot\\mathbf{v}\$" else "Dot \$\\mathbf{u}\\cdot\\mathbf{v}\$",
+                Vector3dOp.CROSS to if (isPt) "Vetorial \$\\mathbf{u}\\times\\mathbf{v}\$" else "Cross \$\\mathbf{u}\\times\\mathbf{v}\$",
+                Vector3dOp.ANGLE to if (isPt) "Ângulo \$\\theta\$" else "Angle \$\\theta\$",
+                Vector3dOp.PROJ to if (isPt) "Projeção \$\\mathrm{proj}_{\\mathbf{v}}(\\mathbf{u})\$" else "\$\\mathrm{proj}_{\\mathbf{v}}(\\mathbf{u})\$",
+                Vector3dOp.NORM to if (isPt) "Norma \$\\|\\mathbf{u}\\|\$" else "Norm \$\\|\\mathbf{u}\\|\$",
+                Vector3dOp.UNIT to if (isPt) "Versor \$\\hat{\\mathbf{u}}\$" else "Unit \$\\hat{\\mathbf{u}}\$"
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1443,7 +1626,7 @@ private fun Vectors3dSection(
                     FilterChip(
                         selected = state.vec3dOp == op,
                         onClick = { onSelectOp(op) },
-                        label = { Text(label) }
+                        label = { MathChipLabel(label) }
                     )
                 }
             }
@@ -1454,26 +1637,34 @@ private fun Vectors3dSection(
             ) {
                 AssistChip(
                     onClick = { onPreset("1", "2", "3", "4", "-1", "2") },
-                    label = { Text("(1,2,3) & (4,-1,2)") }
+                    label = { MathChipLabel("\$(1,2,3)\$ & \$(4,-1,2)\$") }
                 )
                 AssistChip(
                     onClick = { onPreset("3", "4", "12", "1", "0", "0") },
-                    label = { Text(if (isPt) "Pitagórico (3,4,12)" else "Pythagorean (3,4,12)") }
+                    label = { MathChipLabel(if (isPt) "Pitagórico \$(3,4,12)\$" else "Pythagorean \$(3,4,12)\$") }
                 )
                 AssistChip(
                     onClick = { onPreset("1", "0", "0", "0", "1", "0") },
-                    label = { Text(if (isPt) "Ortogonais î, ĵ" else "Orthogonal î, ĵ") }
+                    label = { MathChipLabel(if (isPt) "Ortogonais \$\\hat{i},\\,\\hat{j}\$" else "Orthogonal \$\\hat{i},\\,\\hat{j}\$") }
                 )
             }
 
-            FieldLabel(if (isPt) "Vetor u = (ux, uy, uz)" else "Vector u = (ux, uy, uz)")
+            FieldLabel(if (isPt) "Vetor \$\\mathbf{u} = (u_x, u_y, u_z)\$" else "Vector \$\\mathbf{u} = (u_x, u_y, u_z)\$")
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                listOf("ux" to state.uX, "uy" to state.uY, "uz" to state.uZ).forEachIndexed { idx, (lbl, v) ->
+                listOf(Triple("ux", "u_x", state.uX), Triple("uy", "u_y", state.uY), Triple("uz", "u_z", state.uZ)).forEachIndexed { idx, (lbl, tex, v) ->
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(lbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LatexView(
+                            tex = tex,
+                            textSizeSp = 13f,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            displayMode = false,
+                            paddingPx = 1,
+                            fallbackText = lbl,
+                            scaleWithMathFont = false
+                        )
                         ClickableLatexField(
                             rawExpr = v,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.Vec3dComp(false, idx),
@@ -1486,14 +1677,22 @@ private fun Vectors3dSection(
             }
 
             if (state.vec3dOp.usesSecondVector) {
-                FieldLabel(if (isPt) "Vetor v = (vx, vy, vz)" else "Vector v = (vx, vy, vz)")
+                FieldLabel(if (isPt) "Vetor \$\\mathbf{v} = (v_x, v_y, v_z)\$" else "Vector \$\\mathbf{v} = (v_x, v_y, v_z)\$")
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("vx" to state.vX, "vy" to state.vY, "vz" to state.vZ).forEachIndexed { idx, (lbl, v) ->
+                    listOf(Triple("vx", "v_x", state.vX), Triple("vy", "v_y", state.vY), Triple("vz", "v_z", state.vZ)).forEachIndexed { idx, (lbl, tex, v) ->
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            Text(lbl, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            LatexView(
+                                tex = tex,
+                                textSizeSp = 13f,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                displayMode = false,
+                                paddingPx = 1,
+                                fallbackText = lbl,
+                                scaleWithMathFont = false
+                            )
                             ClickableLatexField(
                                 rawExpr = v,
                                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.Vec3dComp(true, idx),
@@ -1545,11 +1744,11 @@ private fun MatrixSection(
             ) {
                 AssistChip(
                     onClick = { onPreset(listOf(listOf("1", "2"), listOf("3", "4")), "det", listOf("5", "7")) },
-                    label = { Text("2×2 det") }
+                    label = { MathChipLabel("\$2\\times 2\\;\\det\$") }
                 )
                 AssistChip(
                     onClick = { onPreset(listOf(listOf("2", "1"), listOf("1", "3")), "solve", listOf("5", "7")) },
-                    label = { Text(if (isPt) "Sistema 2×2 Ax=b" else "2×2 System Ax=b") }
+                    label = { MathChipLabel(if (isPt) "Sistema \$2\\times 2\\;Ax=b\$" else "\$2\\times 2\$ System \$Ax=b\$") }
                 )
                 AssistChip(
                     onClick = {
@@ -1559,11 +1758,11 @@ private fun MatrixSection(
                             listOf("8", "-11", "-3")
                         )
                     },
-                    label = { Text(if (isPt) "Sistema 3×3 Ax=b" else "3×3 System Ax=b") }
+                    label = { MathChipLabel(if (isPt) "Sistema \$3\\times 3\\;Ax=b\$" else "\$3\\times 3\$ System \$Ax=b\$") }
                 )
                 AssistChip(
                     onClick = { onPreset(listOf(listOf("4", "1"), listOf("1", "4")), "eig", listOf("1", "1")) },
-                    label = { Text(if (isPt) "Autovalores 2×2" else "2×2 Eigen") }
+                    label = { MathChipLabel(if (isPt) "Autovalores \$2\\times 2\$" else "\$2\\times 2\$ Eigen") }
                 )
             }
 
@@ -1608,11 +1807,24 @@ private fun MatrixSection(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             for (c in 0 until state.matrixCols) {
-                                val valText = state.matrixGrid.getOrNull(r)?.getOrNull(c) ?: "0"
+                                val valText = state.matrixGrid.getOrNull(r)?.getOrNull(c).orEmpty()
                                 val isEditing = state.keypadVisible && state.activeField == ActiveEditorField.MatrixCell(r, c)
+                                val isError = MatrixCellCoord.Grid(r, c) in state.invalidMatrixCells
+                                val cellDescription = remember(r, c, valText, isError, isPt) {
+                                    matrixCellAccessibilityDescription(
+                                        row = r,
+                                        col = c,
+                                        value = valText,
+                                        isError = isError,
+                                        isPt = isPt
+                                    )
+                                }
                                 MatrixCellBox(
                                     text = valText,
                                     isEditing = isEditing,
+                                    isError = isError,
+                                    cellDescription = cellDescription,
+                                    isPt = isPt,
                                     onClick = { onEditCell(r, c) },
                                     modifier = Modifier.weight(1f)
                                 )
@@ -1632,11 +1844,24 @@ private fun MatrixSection(
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         for (r in 0 until state.matrixRows) {
-                            val bVal = state.matrixRhs.getOrNull(r) ?: "0"
+                            val bVal = state.matrixRhs.getOrNull(r).orEmpty()
                             val isEditing = state.keypadVisible && state.activeField == ActiveEditorField.MatrixRhsCell(r)
+                            val isError = MatrixCellCoord.Rhs(r) in state.invalidMatrixCells
+                            val cellDescription = remember(r, bVal, isError, isPt) {
+                                matrixCellAccessibilityDescription(
+                                    row = r,
+                                    col = null,
+                                    value = bVal,
+                                    isError = isError,
+                                    isPt = isPt
+                                )
+                            }
                             MatrixCellBox(
                                 text = bVal,
                                 isEditing = isEditing,
+                                isError = isError,
+                                cellDescription = cellDescription,
+                                isPt = isPt,
                                 onClick = { onEditRhs(r) },
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -1646,16 +1871,16 @@ private fun MatrixSection(
             }
 
             val ops = listOf(
-                "det" to "det(A)",
-                "inv" to "A⁻¹",
-                "rref" to "RREF",
-                "solve" to "Ax = b",
+                "det" to "\$\\det(A)\$",
+                "inv" to "\$A^{-1}\$",
+                "rref" to "\$\\mathrm{RREF}\$",
+                "solve" to "\$Ax = b\$",
                 "eig" to if (isPt) "Autovalores" else "Eigen",
                 "rank" to if (isPt) "Posto" else "Rank",
-                "transpose" to "Aᵀ",
-                "trace" to "tr(A)",
-                "lu" to "LU",
-                "qr" to "QR"
+                "transpose" to "\$A^{T}\$",
+                "trace" to "\$\\mathrm{tr}(A)\$",
+                "lu" to "\$LU\$",
+                "qr" to "\$QR\$"
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -1665,7 +1890,7 @@ private fun MatrixSection(
                     FilterChip(
                         selected = state.selectedMatrixOp == op,
                         onClick = { onSelectOp(op) },
-                        label = { Text(label) }
+                        label = { MathChipLabel(label) }
                     )
                 }
             }
@@ -1681,37 +1906,126 @@ private fun MatrixSection(
     }
 }
 
+internal fun matrixCellAccessibilityDescription(
+    row: Int,
+    col: Int?,
+    value: String,
+    isError: Boolean,
+    isPt: Boolean
+): String {
+    val coordLabel = if (col != null) {
+        if (isPt) {
+            "Célula linha ${row + 1}, coluna ${col + 1}"
+        } else {
+            "Cell row ${row + 1}, column ${col + 1}"
+        }
+    } else {
+        if (isPt) {
+            "Vetor b, linha ${row + 1}"
+        } else {
+            "Vector b, row ${row + 1}"
+        }
+    }
+    val trimmed = value.trim()
+    val valueLabel = if (trimmed.isEmpty()) {
+        if (isPt) {
+            if (isError) "vazia, obrigatória" else "vazia"
+        } else {
+            if (isError) "empty, required" else "empty"
+        }
+    } else if (trimmed.matches(Regex("^-?\\d+(\\.\\d+)?$"))) {
+        trimmed
+    } else {
+        MathSpeechFormatter.fromLatex(ExprBuffer.toLatexDisplay(trimmed), isPt)
+    }
+    return "$coordLabel: $valueLabel"
+}
+
 @Composable
 private fun MatrixCellBox(
     text: String,
     isEditing: Boolean,
+    isError: Boolean,
+    cellDescription: String,
+    isPt: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val borderColor = when {
+        isError -> MaterialTheme.colorScheme.error
+        isEditing -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outlineVariant
+    }
+    val containerColor = when {
+        isError -> MaterialTheme.colorScheme.errorContainer
+        isEditing -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
+        else -> MaterialTheme.colorScheme.surface
+    }
+    val contentColor = if (isError) {
+        MaterialTheme.colorScheme.onErrorContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
     Surface(
         onClick = onClick,
         modifier = modifier
             .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .semantics(mergeDescendants = true) {
+                contentDescription = cellDescription
+                if (isError) {
+                    error(if (isPt) "Célula vazia obrigatória" else "Required cell is empty")
+                }
+            }
             .border(
-                width = if (isEditing) 1.5.dp else 1.dp,
-                color = if (isEditing) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant,
+                width = if (isError || isEditing) 1.5.dp else 1.dp,
+                color = borderColor,
                 shape = RoundedCornerShape(10.dp)
             ),
         shape = RoundedCornerShape(10.dp),
-        color = if (isEditing) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f)
-        } else {
-            MaterialTheme.colorScheme.surface
-        }
+        color = containerColor,
+        contentColor = contentColor
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(
-                text = text.ifBlank { "0" },
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = FontWeight.Medium,
-                textAlign = TextAlign.Center,
-                maxLines = 1
-            )
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
+            val trimmed = text.trim()
+            if (trimmed.isEmpty()) {
+                Text(
+                    text = "—",
+                    modifier = Modifier.clearAndSetSemantics {},
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = if (isError) {
+                        MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.8f)
+                    } else {
+                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                    },
+                    textAlign = TextAlign.Center,
+                    maxLines = 1
+                )
+            } else {
+                val isPlainNumber = remember(trimmed) {
+                    trimmed.matches(Regex("^-?\\d+(\\.\\d+)?$"))
+                }
+                if (isPlainNumber) {
+                    Text(
+                        text = trimmed,
+                        modifier = Modifier.clearAndSetSemantics {},
+                        style = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.Medium,
+                        textAlign = TextAlign.Center,
+                        maxLines = 1
+                    )
+                } else {
+                    val cellTex = remember(trimmed) { ExprBuffer.toLatexDisplay(trimmed) }
+                    LatexView(
+                        tex = cellTex,
+                        modifier = Modifier.clearAndSetSemantics {},
+                        textSizeSp = 14f,
+                        displayMode = false,
+                        paddingPx = 1,
+                        fallbackText = trimmed,
+                        scaleWithMathFont = false
+                    )
+                }
+            }
         }
     }
 }
@@ -1748,7 +2062,7 @@ private fun BeamSection(
                 ToolsCatalog.beamPresets.forEach { preset ->
                     AssistChip(
                         onClick = { onPreset(preset) },
-                        label = { Text(preset.label(isPt), maxLines = 1) }
+                        label = { MathChipLabel(preset.displayLabel(isPt)) }
                     )
                 }
             }
@@ -1758,10 +2072,11 @@ private fun BeamSection(
                 value = state.beamSpanL,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.BeamSpan,
                 activeEditorLatex = state.activeEditorLatex,
-                onClick = onEditSpan
+                onClick = onEditSpan,
+                labelLatex = "L\\;(\\mathrm{m})"
             )
 
-            FieldLabel(if (isPt) "Carregamentos (Apoio A em x=0, B em x=L)" else "Loads (Support A at x=0, B at x=L)")
+            FieldLabel(if (isPt) "Carregamentos (Apoio \$A\$ em \$x=0\$, \$B\$ em \$x=L\$)" else "Loads (Support \$A\$ at \$x=0\$, \$B\$ at \$x=L\$)")
 
             state.beamLoads.forEachIndexed { idx, load ->
                 Surface(
@@ -1778,14 +2093,18 @@ private fun BeamSection(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
+                            MixedLatexText(
                                 text = if (load.kind == BeamLoadKind.POINT) {
-                                    if (isPt) "Carga Pontual P #${idx + 1}" else "Point Load P #${idx + 1}"
+                                    if (isPt) "Carga Pontual \$P\$ #${idx + 1}" else "Point Load \$P\$ #${idx + 1}"
                                 } else {
-                                    if (isPt) "Carga Distribuída w #${idx + 1}" else "Distributed Load w #${idx + 1}"
+                                    if (isPt) "Carga Distribuída \$w\$ #${idx + 1}" else "Distributed Load \$w\$ #${idx + 1}"
                                 },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary
+                                textStyle = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                textSizeSp = 13f,
+                                mathSizeSp = 13.5f,
+                                singleLine = true,
+                                paddingPx = 1
                             )
                             if (state.beamLoads.size > 1) {
                                 IconButton(
@@ -1807,10 +2126,15 @@ private fun BeamSection(
                         ) {
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 val magLabel = if (load.kind == BeamLoadKind.POINT) "P (kN)" else "w (kN/m)"
-                                Text(
-                                    text = magLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                val magTex = if (load.kind == BeamLoadKind.POINT) "P\\;(\\mathrm{kN})" else "w\\;(\\mathrm{kN/m})"
+                                LatexView(
+                                    tex = magTex,
+                                    textSizeSp = 12f,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    displayMode = false,
+                                    paddingPx = 1,
+                                    fallbackText = magLabel,
+                                    scaleWithMathFont = false
                                 )
                                 ClickableLatexField(
                                     rawExpr = load.magnitude,
@@ -1822,10 +2146,15 @@ private fun BeamSection(
                             }
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 val posLabel = if (load.kind == BeamLoadKind.POINT) "x (m)" else "x₁ (m)"
-                                Text(
-                                    text = posLabel,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                val posTex = if (load.kind == BeamLoadKind.POINT) "x\\;(\\mathrm{m})" else "x_1\\;(\\mathrm{m})"
+                                LatexView(
+                                    tex = posTex,
+                                    textSizeSp = 12f,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    displayMode = false,
+                                    paddingPx = 1,
+                                    fallbackText = posLabel,
+                                    scaleWithMathFont = false
                                 )
                                 ClickableLatexField(
                                     rawExpr = load.posOrStart,
@@ -1837,10 +2166,14 @@ private fun BeamSection(
                             }
                             if (load.kind == BeamLoadKind.DISTRIBUTED) {
                                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                    Text(
-                                        text = "x₂ (m)",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    LatexView(
+                                        tex = "x_2\\;(\\mathrm{m})",
+                                        textSizeSp = 12f,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        displayMode = false,
+                                        paddingPx = 1,
+                                        fallbackText = "x₂ (m)",
+                                        scaleWithMathFont = false
                                     )
                                     ClickableLatexField(
                                         rawExpr = load.endPos,
@@ -1866,7 +2199,7 @@ private fun BeamSection(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isPt) "Pontual (P)" else "Point (P)", maxLines = 1)
+                    MathChipLabel(if (isPt) "Pontual (\$P\$)" else "Point (\$P\$)")
                 }
                 OutlinedButton(
                     onClick = { onAddLoad(BeamLoadKind.DISTRIBUTED) },
@@ -1874,7 +2207,7 @@ private fun BeamSection(
                 ) {
                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text(if (isPt) "Distribuída (w)" else "UDL (w)", maxLines = 1)
+                    MathChipLabel(if (isPt) "Distribuída (\$w\$)" else "UDL (\$w\$)")
                 }
             }
 
@@ -1883,12 +2216,38 @@ private fun BeamSection(
                 color = MaterialTheme.colorScheme.surfaceContainerLowest,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = previewSpec,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                )
+                val beamTex = remember(state.beamSpanL, state.beamLoads) {
+                    buildString {
+                        append("L = ").append(state.beamSpanL.trim().ifBlank { "0" })
+                        for (ld in state.beamLoads) {
+                            append(";\\; ")
+                            val mag = ld.magnitude.trim().ifBlank { "0" }
+                            val start = ld.posOrStart.trim().ifBlank { "0" }
+                            if (ld.kind == BeamLoadKind.POINT) {
+                                append("P = ").append(mag).append("\\;@\\;").append(start)
+                            } else {
+                                val end = ld.endPos.trim().ifBlank { "0" }
+                                append("w = ").append(mag).append("\\;@\\;[").append(start).append(", ").append(end).append("]")
+                            }
+                        }
+                    }
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                ) {
+                    LatexView(
+                        tex = beamTex,
+                        textSizeSp = 13f,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        displayMode = false,
+                        paddingPx = 1,
+                        fallbackText = previewSpec,
+                        scaleWithMathFont = false
+                    )
+                }
             }
 
             Button(
@@ -1896,7 +2255,14 @@ private fun BeamSection(
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !state.isLoading
             ) {
-                Text(if (isPt) "Calcular Reações e Mmáx" else "Compute Reactions & Mmax")
+                MixedLatexText(
+                    text = if (isPt) "Calcular Reações e \$M_{\\mathrm{max}}\$" else "Compute Reactions & \$M_{\\mathrm{max}}\$",
+                    textStyle = MaterialTheme.typography.labelLarge,
+                    textSizeSp = 14f,
+                    mathSizeSp = 14f,
+                    singleLine = true,
+                    paddingPx = 1
+                )
             }
         }
     }
@@ -1929,12 +2295,15 @@ private fun ForcesSection(
                 ToolsCatalog.forcesPresets.forEach { preset ->
                     AssistChip(
                         onClick = { onPreset(preset) },
-                        label = { Text(preset.label(isPt), maxLines = 1) }
+                        label = { MathChipLabel(preset.displayLabel(isPt)) }
                     )
                 }
             }
 
-            FieldLabel(if (isPt) "Forças Coplanares (Módulo F e Ângulo θ° a partir de +x)" else "Coplanar Forces (Magnitude F & Angle θ° from +x)")
+            FieldLabel(
+                if (isPt) "Forças Coplanares (Módulo \$F\$ e Ângulo \$\\theta^{\\circ}\$ a partir de \$+x\$)"
+                else "Coplanar Forces (Magnitude \$F\$ & Angle \$\\theta^{\\circ}\$ from \$+x\$)"
+            )
 
             state.forceRows.forEachIndexed { idx, row ->
                 Row(
@@ -1945,10 +2314,18 @@ private fun ForcesSection(
                     Surface(
                         shape = CircleShape,
                         color = MaterialTheme.colorScheme.secondaryContainer,
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(30.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
-                            Text("F${idx + 1}", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold)
+                            LatexView(
+                                tex = "F_${idx + 1}",
+                                textSizeSp = 12f,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                displayMode = false,
+                                paddingPx = 0,
+                                fallbackText = "F${idx + 1}",
+                                scaleWithMathFont = false
+                            )
                         }
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -1963,7 +2340,15 @@ private fun ForcesSection(
                         )
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("θ (°)", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        LatexView(
+                            tex = "\\theta\\;({}^{\\circ})",
+                            textSizeSp = 12f,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            displayMode = false,
+                            paddingPx = 1,
+                            fallbackText = "θ (°)",
+                            scaleWithMathFont = false
+                        )
                         ClickableLatexField(
                             rawExpr = row.angleDeg,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ForceField(idx, true),
@@ -2050,7 +2435,7 @@ private fun KinematicsSection(
                     ToolsCatalog.suvatPresets.forEach { preset ->
                         AssistChip(
                             onClick = { onSuvatPreset(preset) },
-                            label = { Text(preset.label(isPt), maxLines = 1) }
+                            label = { MathChipLabel(preset.displayLabel(isPt)) }
                         )
                     }
                 }
@@ -2075,11 +2460,11 @@ private fun KinematicsSection(
                 }
 
                 val suvatFields = listOf(
-                    Triple("s", if (isPt) "s — Deslocamento (m)" else "s — Displacement (m)", state.suvatS),
-                    Triple("u", if (isPt) "u — Vel. inicial (m/s)" else "u — Initial vel. (m/s)", state.suvatU),
-                    Triple("v", if (isPt) "v — Vel. final (m/s)" else "v — Final vel. (m/s)", state.suvatV),
-                    Triple("a", if (isPt) "a — Aceleração (m/s²)" else "a — Acceleration (m/s²)", state.suvatA),
-                    Triple("t", if (isPt) "t — Tempo (s)" else "t — Time (s)", state.suvatT)
+                    Triple("s", if (isPt) "\$s\$ — Deslocamento (\$\\mathrm{m}\$)" else "\$s\$ — Displacement (\$\\mathrm{m}\$)", state.suvatS),
+                    Triple("u", if (isPt) "\$u\$ — Vel. inicial (\$\\mathrm{m/s}\$)" else "\$u\$ — Initial vel. (\$\\mathrm{m/s}\$)", state.suvatU),
+                    Triple("v", if (isPt) "\$v\$ — Vel. final (\$\\mathrm{m/s}\$)" else "\$v\$ — Final vel. (\$\\mathrm{m/s}\$)", state.suvatV),
+                    Triple("a", if (isPt) "\$a\$ — Aceleração (\$\\mathrm{m/s^{2}}\$)" else "\$a\$ — Acceleration (\$\\mathrm{m/s^{2}}\$)", state.suvatA),
+                    Triple("t", if (isPt) "\$t\$ — Tempo (\$\\mathrm{s}\$)" else "\$t\$ — Time (\$\\mathrm{s}\$)", state.suvatT)
                 )
                 suvatFields.forEach { (sym, label, value) ->
                     Row(
@@ -2088,13 +2473,13 @@ private fun KinematicsSection(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            FieldLabel(label)
                             ClickableLatexField(
                                 rawExpr = value,
                                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.SuvatField(sym),
                                 activeEditorLatex = state.activeEditorLatex,
                                 onClick = { onEditSuvat(sym) },
-                                fieldLabel = label
+                                fieldLabel = sym
                             )
                         }
                         if (value.isNotBlank()) {
@@ -2127,14 +2512,14 @@ private fun KinematicsSection(
                     ToolsCatalog.projectilePresets.forEach { preset ->
                         AssistChip(
                             onClick = { onProjPreset(preset) },
-                            label = { Text(preset.label(isPt), maxLines = 1) }
+                            label = { MathChipLabel(preset.displayLabel(isPt)) }
                         )
                     }
                 }
 
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        FieldLabel("v₀ (m/s)")
+                        FieldLabel("\$v_0\\;(\\mathrm{m/s})\$")
                         ClickableLatexField(
                             rawExpr = state.projV0,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("v0"),
@@ -2144,31 +2529,31 @@ private fun KinematicsSection(
                         )
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        val angleLbl = if (isPt) "Ângulo θ (°)" else "Angle θ (°)"
+                        val angleLbl = if (isPt) "Ângulo \$\\theta\\;({}^{\\circ})\$" else "Angle \$\\theta\\;({}^{\\circ})\$"
                         FieldLabel(angleLbl)
                         ClickableLatexField(
                             rawExpr = state.projAngle,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("angle"),
                             activeEditorLatex = state.activeEditorLatex,
                             onClick = { onEditProj("angle") },
-                            fieldLabel = angleLbl
+                            fieldLabel = if (isPt) "Ângulo θ (°)" else "Angle θ (°)"
                         )
                     }
                 }
                 Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        val h0Lbl = if (isPt) "Altura inicial h₀ (m)" else "Initial height h₀ (m)"
+                        val h0Lbl = if (isPt) "Altura inicial \$h_0\\;(\\mathrm{m})\$" else "Initial height \$h_0\\;(\\mathrm{m})\$"
                         FieldLabel(h0Lbl)
                         ClickableLatexField(
                             rawExpr = state.projH0,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("h0"),
                             activeEditorLatex = state.activeEditorLatex,
                             onClick = { onEditProj("h0") },
-                            fieldLabel = h0Lbl
+                            fieldLabel = if (isPt) "Altura inicial h₀ (m)" else "Initial height h₀ (m)"
                         )
                     }
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        FieldLabel("g (m/s²)")
+                        FieldLabel("\$g\\;(\\mathrm{m/s^{2}})\$")
                         ClickableLatexField(
                             rawExpr = state.projG,
                             isActive = state.keypadVisible && state.activeField == ActiveEditorField.ProjectileField("g"),
@@ -2195,6 +2580,28 @@ private fun KinematicsSection(
 // 11. ODE_TRANSFORMS
 // =============================================================================
 
+internal data class OdeTransformOpSpec(
+    val id: String,
+    val visualLabel: String,
+    val spokenLabelPt: String,
+    val spokenLabelEn: String
+) {
+    fun spokenLabel(isPt: Boolean): String = if (isPt) spokenLabelPt else spokenLabelEn
+}
+
+internal fun odeTransformOpSpecs(isPt: Boolean): List<OdeTransformOpSpec> = listOf(
+    OdeTransformOpSpec("ode", if (isPt) "EDO" else "ODE", "Equação diferencial ordinária", "Ordinary differential equation"),
+    OdeTransformOpSpec("laplace", "Laplace", "Transformada de Laplace", "Laplace transform"),
+    OdeTransformOpSpec("ilaplace", "\$\\mathcal{L}^{-1}\$", "Transformada inversa de Laplace", "Inverse Laplace transform"),
+    OdeTransformOpSpec("ftrans", "Fourier", "Transformada de Fourier", "Fourier transform"),
+    OdeTransformOpSpec("iftrans", "\$\\mathcal{F}^{-1}\$", "Transformada inversa de Fourier", "Inverse Fourier transform"),
+    OdeTransformOpSpec("ztrans", "\$Z\$", "Transformada Z", "Z transform"),
+    OdeTransformOpSpec("iztrans", "\$Z^{-1}\$", "Transformada Z inversa", "Inverse Z transform")
+)
+
+internal fun odeTransformSpokenLabel(op: String, isPt: Boolean): String =
+    odeTransformOpSpecs(isPt).firstOrNull { it.id == op }?.spokenLabel(isPt).orEmpty()
+
 @Composable
 private fun OdeTransformSection(
     state: ToolsUiState,
@@ -2210,36 +2617,57 @@ private fun OdeTransformSection(
             modifier = Modifier.padding(14.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            val ops = listOf(
-                "ode" to if (isPt) "EDO" else "ODE",
-                "laplace" to "Laplace",
-                "ilaplace" to "L⁻¹",
-                "ftrans" to "Fourier",
-                "iftrans" to "F⁻¹",
-                "ztrans" to "Z",
-                "iztrans" to "Z⁻¹"
-            )
+            val ops = remember(isPt) { odeTransformOpSpecs(isPt) }
             Row(
                 modifier = Modifier.horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                ops.forEach { (op, label) ->
+                ops.forEach { spec ->
                     FilterChip(
-                        selected = state.odeOp == op,
-                        onClick = { onSelectOp(op) },
-                        label = { Text(label) }
+                        selected = state.odeOp == spec.id,
+                        onClick = { onSelectOp(spec.id) },
+                        modifier = Modifier.semantics {
+                            contentDescription = spec.spokenLabel(isPt)
+                        },
+                        label = { MathChipLabel(spec.visualLabel) }
                     )
                 }
             }
 
             val presets = when (state.odeOp) {
-                "ode" -> listOf("y' + 2*y = e^(-x)", "y'' + 4*y = 0", "y' + 2*y = 0, y(0) = 3", "y' - 2*x*y = 0")
-                "laplace" -> listOf("t^2*e^(-3*t)", "sin(2*t)", "cos(3*t)*e^(-t)")
-                "ilaplace" -> listOf("1/(s^2+4)", "s/(s^2+2*s+5)", "1/(s*(s+1))")
-                "ftrans" -> listOf("e^(-abs(t))", "e^(-t^2)")
-                "iftrans" -> listOf("1/(1+w^2)", "e^(-w^2)")
-                "ztrans" -> listOf("2^n", "n*(1/2)^n", "cos(n*pi/3)")
-                "iztrans" -> listOf("z/(z-2)", "z/((z-1)*(z-2))")
+                "ode" -> listOf(
+                    "y' + 2*y = e^(-x)" to "y' + 2y = e^{-x}",
+                    "y'' + 4*y = 0" to "y'' + 4y = 0",
+                    "y' + 2*y = 0, y(0) = 3" to "y' + 2y = 0,\\; y(0)=3",
+                    "y' - 2*x*y = 0" to "y' - 2xy = 0"
+                )
+                "laplace" -> listOf(
+                    "t^2*e^(-3*t)" to "t^{2}e^{-3t}",
+                    "sin(2*t)" to "\\sin(2t)",
+                    "cos(3*t)*e^(-t)" to "\\cos(3t)e^{-t}"
+                )
+                "ilaplace" -> listOf(
+                    "1/(s^2+4)" to "\\frac{1}{s^{2}+4}",
+                    "s/(s^2+2*s+5)" to "\\frac{s}{s^{2}+2s+5}",
+                    "1/(s*(s+1))" to "\\frac{1}{s(s+1)}"
+                )
+                "ftrans" -> listOf(
+                    "e^(-abs(t))" to "e^{-|t|}",
+                    "e^(-t^2)" to "e^{-t^{2}}"
+                )
+                "iftrans" -> listOf(
+                    "1/(1+w^2)" to "\\frac{1}{1+\\omega^{2}}",
+                    "e^(-w^2)" to "e^{-\\omega^{2}}"
+                )
+                "ztrans" -> listOf(
+                    "2^n" to "2^{n}",
+                    "n*(1/2)^n" to "n\\left(\\frac{1}{2}\\right)^{n}",
+                    "cos(n*pi/3)" to "\\cos\\left(\\frac{n\\pi}{3}\\right)"
+                )
+                "iztrans" -> listOf(
+                    "z/(z-2)" to "\\frac{z}{z-2}",
+                    "z/((z-1)*(z-2))" to "\\frac{z}{(z-1)(z-2)}"
+                )
                 else -> emptyList()
             }
             if (presets.isNotEmpty()) {
@@ -2247,10 +2675,20 @@ private fun OdeTransformSection(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    presets.forEach { preset ->
+                    presets.forEach { (presetRaw, presetTex) ->
                         AssistChip(
-                            onClick = { onPreset(preset) },
-                            label = { Text(preset, maxLines = 1) }
+                            onClick = { onPreset(presetRaw) },
+                            label = {
+                                LatexView(
+                                    tex = presetTex,
+                                    textSizeSp = 13f,
+                                    displayMode = false,
+                                    spokenDescription = presetRaw,
+                                    paddingPx = 1,
+                                    fallbackText = presetRaw,
+                                    scaleWithMathFont = false
+                                )
+                            }
                         )
                     }
                 }
@@ -2261,7 +2699,7 @@ private fun OdeTransformSection(
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.OdeExpr,
                 activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditExpr,
-                fieldLabel = ops.firstOrNull { it.first == state.odeOp }?.second.orEmpty()
+                fieldLabel = odeTransformSpokenLabel(state.odeOp, isPt)
             )
 
             Button(
@@ -2298,14 +2736,14 @@ private fun ComplexPhasorSection(
                 isPt = isPt,
                 onSelect = onPreset
             )
-            val complexLabel = if (isPt) "Expressão complexa / fasor (use i)" else "Complex / phasor expression (use i)"
+            val complexLabel = if (isPt) "Expressão complexa / fasor (use \$i\$)" else "Complex / phasor expression (use \$i\$)"
             FieldLabel(complexLabel)
             ClickableLatexField(
                 rawExpr = state.complexExpr,
                 isActive = state.keypadVisible && state.activeField == ActiveEditorField.ComplexExpr,
                 activeEditorLatex = state.activeEditorLatex,
                 onClick = onEditExpr,
-                fieldLabel = complexLabel
+                fieldLabel = if (isPt) "Expressão complexa / fasor (use i)" else "Complex / phasor expression (use i)"
             )
             Button(
                 onClick = onCompute,
@@ -2353,8 +2791,8 @@ private fun StatsSection(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 FieldLabel(
-                    if (isPt) "Amostra (n = ${state.statsValues.size})"
-                    else "Sample (n = ${state.statsValues.size})"
+                    if (isPt) "Amostra (\$n = ${state.statsValues.size}\$)"
+                    else "Sample (\$n = ${state.statsValues.size}\$)"
                 )
                 if (state.statsValues.isNotEmpty()) {
                     AssistChip(
@@ -2461,7 +2899,7 @@ private fun UnitsSection(
                 ToolsCatalog.unitPresets.forEach { preset ->
                     AssistChip(
                         onClick = { onPreset(preset) },
-                        label = { Text(preset.label(isPt), maxLines = 1) }
+                        label = { MathChipLabel(preset.displayLabel(isPt)) }
                     )
                 }
             }
@@ -2492,22 +2930,44 @@ private fun UnitsSection(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     if (state.unitCustomExpr.isNotBlank()) {
-                        Text(
-                            text = state.unitCustomExpr,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
+                        val exprTex = remember(state.unitCustomExpr) {
+                            state.unitCustomExpr
+                                .replace(" to ", " \\to ")
+                                .replace("*", "\\cdot ")
+                        }
+                        LatexView(
+                            tex = exprTex,
+                            textSizeSp = 16f,
+                            color = MaterialTheme.colorScheme.primary,
+                            displayMode = false,
+                            paddingPx = 1,
+                            fallbackText = state.unitCustomExpr,
+                            scaleWithMathFont = false
                         )
                     } else {
                         Text(
                             text = state.unitValue.ifBlank { "0" }.replace('.', decimalSeparator.char),
-                            style = MaterialTheme.typography.headlineSmall,
+                            style = MaterialTheme.typography.headlineSmall.copy(fontFeatureSettings = "tnum"),
                             fontWeight = FontWeight.SemiBold
                         )
-                        Text(
-                            text = "${state.unitFrom} → ${state.unitTo}",
-                            style = MaterialTheme.typography.titleMedium,
-                            color = MaterialTheme.colorScheme.primary
+                        val previewTex = remember(state.unitFrom, state.unitTo) {
+                            formatUnitConversionPreviewTex(state.unitFrom, state.unitTo)
+                        }
+                        val previewSpoken = remember(state.unitFrom, state.unitTo, isPt) {
+                            formatUnitConversionPreviewSpoken(state.unitFrom, state.unitTo, isPt)
+                        }
+                        val previewFallback = remember(state.unitFrom, state.unitTo) {
+                            "${formatUnitDisplay(state.unitFrom).fallbackText} → ${formatUnitDisplay(state.unitTo).fallbackText}"
+                        }
+                        LatexView(
+                            tex = previewTex,
+                            textSizeSp = 16f,
+                            color = MaterialTheme.colorScheme.primary,
+                            displayMode = false,
+                            spokenDescription = previewSpoken,
+                            paddingPx = 1,
+                            fallbackText = previewFallback,
+                            scaleWithMathFont = false
                         )
                     }
                 }
@@ -2519,7 +2979,7 @@ private fun UnitsSection(
                     FilterChip(
                         selected = state.unitCustomExpr.isBlank() && state.unitFrom == u,
                         onClick = { onSelectFrom(u) },
-                        label = { Text(u) }
+                        label = { UnitChipLabel(unit = u, isPt = isPt) }
                     )
                 }
             }
@@ -2539,7 +2999,7 @@ private fun UnitsSection(
                     FilterChip(
                         selected = state.unitCustomExpr.isBlank() && state.unitTo == u,
                         onClick = { onSelectTo(u) },
-                        label = { Text(u) }
+                        label = { UnitChipLabel(unit = u, isPt = isPt) }
                     )
                 }
             }
@@ -2552,6 +3012,95 @@ private fun UnitsSection(
                 onAction = onCompute
             )
         }
+    }
+}
+
+internal data class FormattedUnit(
+    val tex: String,
+    val fallbackText: String,
+    val spokenPt: String,
+    val spokenEn: String,
+    val usesLatexChip: Boolean
+) {
+    fun spoken(isPt: Boolean): String = if (isPt) spokenPt else spokenEn
+}
+
+internal fun formatUnitDisplay(unit: String): FormattedUnit = when (unit) {
+    "C" -> FormattedUnit(
+        tex = "{}^{\\circ}\\mathrm{C}",
+        fallbackText = "°C",
+        spokenPt = "graus Celsius",
+        spokenEn = "degrees Celsius",
+        usesLatexChip = true
+    )
+    "F" -> FormattedUnit(
+        tex = "{}^{\\circ}\\mathrm{F}",
+        fallbackText = "°F",
+        spokenPt = "graus Fahrenheit",
+        spokenEn = "degrees Fahrenheit",
+        usesLatexChip = true
+    )
+    "N*m" -> FormattedUnit(
+        tex = "\\mathrm{N\\cdot m}",
+        fallbackText = "N·m",
+        spokenPt = "newton-metro",
+        spokenEn = "newton-meter",
+        usesLatexChip = true
+    )
+    "K" -> FormattedUnit(
+        tex = "\\mathrm{K}",
+        fallbackText = "K",
+        spokenPt = "Kelvin",
+        spokenEn = "Kelvin",
+        usesLatexChip = false
+    )
+    else -> {
+        val texBody = unit.replace("*", "\\cdot ")
+        val fallback = unit.replace("*", "·")
+        FormattedUnit(
+            tex = "\\mathrm{$texBody}",
+            fallbackText = fallback,
+            spokenPt = fallback,
+            spokenEn = fallback,
+            usesLatexChip = unit.contains("*")
+        )
+    }
+}
+
+internal fun formatUnitConversionPreviewTex(fromUnit: String, toUnit: String): String {
+    val fromFmt = formatUnitDisplay(fromUnit)
+    val toFmt = formatUnitDisplay(toUnit)
+    return "${fromFmt.tex} \\to ${toFmt.tex}"
+}
+
+internal fun formatUnitConversionPreviewSpoken(
+    fromUnit: String,
+    toUnit: String,
+    isPt: Boolean
+): String {
+    val fromSpoken = formatUnitDisplay(fromUnit).spoken(isPt)
+    val toSpoken = formatUnitDisplay(toUnit).spoken(isPt)
+    return if (isPt) "$fromSpoken para $toSpoken" else "$fromSpoken to $toSpoken"
+}
+
+@Composable
+private fun UnitChipLabel(
+    unit: String,
+    isPt: Boolean
+) {
+    val formatted = remember(unit) { formatUnitDisplay(unit) }
+    if (formatted.usesLatexChip) {
+        LatexView(
+            tex = formatted.tex,
+            textSizeSp = 13f,
+            displayMode = false,
+            spokenDescription = formatted.spoken(isPt),
+            paddingPx = 1,
+            fallbackText = formatted.fallbackText,
+            scaleWithMathFont = false
+        )
+    } else {
+        Text(formatted.fallbackText)
     }
 }
 
@@ -2570,7 +3119,10 @@ private fun PracticeSection(
     onSelectLevel: (Int) -> Unit,
     onNewProblem: () -> Unit,
     onEditAnswer: () -> Unit,
-    onCheckAnswer: () -> Unit
+    onCheckAnswer: () -> Unit,
+    onRequestHint: () -> Unit,
+    onRevealAnswer: () -> Unit,
+    onOpenSteps: () -> Unit
 ) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -2698,12 +3250,7 @@ private fun PracticeSection(
                             fontWeight = FontWeight.SemiBold
                         )
                         val cleanTex = remember(state.practiceProblemExpr) {
-                            runCatching {
-                                val raw = state.practiceProblemExpr.substringBefore('@')
-                                val buf = ExprBuffer()
-                                buf.setExpression(raw)
-                                buf.toLatex(showCursor = false)
-                            }.getOrElse { state.practiceProblemExpr }
+                            ExprBuffer.toLatexDisplay(state.practiceProblemExpr.substringBefore('@'))
                         }
                         Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                             LatexView(
@@ -2726,6 +3273,14 @@ private fun PracticeSection(
                     fieldLabel = answerLabel.removeSuffix(":")
                 )
 
+                if (state.practiceActiveTopic == "solve") {
+                    Text(
+                        text = strings.practiceCommaHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 Button(
                     onClick = onCheckAnswer,
                     modifier = Modifier.fillMaxWidth(),
@@ -2733,49 +3288,180 @@ private fun PracticeSection(
                 ) {
                     Text(strings.practiceCheckAnswer)
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onRequestHint,
+                        modifier = Modifier.weight(1f),
+                        enabled = !state.isLoading
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lightbulb,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.practiceHint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onRevealAnswer,
+                        modifier = Modifier.weight(1f),
+                        enabled = !state.isLoading
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Visibility,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.practiceShowAnswer, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            state.practiceHintResult?.let { hintRes ->
+                val cleanHintRes = remember(hintRes, state.practiceHintLang, lang, translator) {
+                    resolveLocalizedSympyResult(hintRes, state.practiceHintLang, lang, translator)
+                }
+                val hintBody = Translator.sanitizeZeroArabic(
+                    cleanHintRes.hintText.ifBlank { cleanHintRes.result }.trim()
+                )
+                if (hintBody.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lightbulb,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = strings.practiceHint,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                            Text(
+                                text = hintBody,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
             }
 
             state.practiceCheckResult?.let { chk ->
                 val clean = remember(chk, state.practiceCheckLang, lang, translator) {
                     resolveLocalizedSympyResult(chk, state.practiceCheckLang, lang, translator)
                 }
-                val isOk = clean.correct
+                val isSyntaxError = !clean.ok || clean.error
+                val isRevealed = !isSyntaxError && state.practiceAnswerRevealed
+                val isOk = !isSyntaxError && !isRevealed && clean.correct
+
+                val containerColor = when {
+                    isSyntaxError -> MaterialTheme.colorScheme.tertiaryContainer
+                    isRevealed -> MaterialTheme.colorScheme.secondaryContainer
+                    isOk -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.errorContainer
+                }
+                val contentColor = when {
+                    isSyntaxError -> MaterialTheme.colorScheme.onTertiaryContainer
+                    isRevealed -> MaterialTheme.colorScheme.onSecondaryContainer
+                    isOk -> MaterialTheme.colorScheme.onPrimaryContainer
+                    else -> MaterialTheme.colorScheme.onErrorContainer
+                }
+                val badgeIcon = when {
+                    isSyntaxError -> Icons.Rounded.WarningAmber
+                    isRevealed -> Icons.Rounded.Visibility
+                    isOk -> Icons.Rounded.CheckCircle
+                    else -> Icons.Rounded.ErrorOutline
+                }
+                val badgeTitle = when {
+                    isSyntaxError -> strings.practiceSyntaxError
+                    isRevealed -> strings.practiceExpectedAnswer
+                    isOk -> strings.practiceCorrect
+                    else -> strings.practiceIncorrect
+                }
+
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (isOk) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
+                    color = containerColor,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = if (isOk) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                imageVector = badgeIcon,
                                 contentDescription = null,
-                                tint = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+                                tint = contentColor
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (isOk) strings.practiceCorrect else strings.practiceIncorrect,
+                                text = badgeTitle,
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = contentColor
                             )
                         }
-                        if (chk.expected.isNotBlank()) {
-                            val expTex = remember(chk.expected) {
-                                runCatching {
-                                    val buf = ExprBuffer()
-                                    buf.setExpression(chk.expected)
-                                    buf.toLatex(showCursor = false)
-                                }.getOrElse { chk.expected }
+                        if (isSyntaxError) {
+                            val syntaxDetail = Translator.sanitizeZeroArabic(
+                                clean.errorMessage.ifBlank { clean.result }.trim()
+                            ).ifBlank { strings.practiceSyntaxErrorDetail }
+                            Text(
+                                text = syntaxDetail,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = contentColor
+                            )
+                        } else {
+                            val localizedExpected = Translator.sanitizeZeroArabic(clean.expected).trim()
+                            if (localizedExpected.isNotBlank()) {
+                                if (!isRevealed) {
+                                    Text(
+                                        text = strings.practiceExpectedAnswer,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = contentColor
+                                    )
+                                }
+                                val expTex = remember(localizedExpected) {
+                                    ExprBuffer.toLatexDisplay(localizedExpected)
+                                }
+                                Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    LatexView(
+                                        tex = expTex,
+                                        textSizeSp = 18f,
+                                        color = contentColor
+                                    )
+                                }
                             }
-                            Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                LatexView(
-                                    tex = expTex,
-                                    textSizeSp = 18f,
-                                    color = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+                            FilledTonalButton(
+                                onClick = onOpenSteps,
+                                enabled = !state.isLoading
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.practiceViewSteps)
                             }
                         }
                     }
@@ -2791,40 +3477,59 @@ private fun PracticeSection(
 
 internal fun toolsQuickTokensFor(toolId: ToolId): List<QuickKeypadToken> = when (toolId) {
     ToolId.MULTI_INTEGRAL -> listOf(
-        QuickKeypadToken("z", MathKeyToken.Variable("z")),
-        QuickKeypadToken("r", MathKeyToken.Variable("r")),
-        QuickKeypadToken("θ", MathKeyToken.Variable("theta")),
-        QuickKeypadToken("φ", MathKeyToken.Variable("phi")),
-        QuickKeypadToken("ρ", MathKeyToken.Variable("rho"))
+        QuickKeypadToken("z", MathKeyToken.Variable("z"), latex = "z"),
+        QuickKeypadToken("r", MathKeyToken.Variable("r"), latex = "r"),
+        QuickKeypadToken("θ", MathKeyToken.Variable("theta"), latex = "\\theta"),
+        QuickKeypadToken("φ", MathKeyToken.Variable("phi"), latex = "\\phi"),
+        QuickKeypadToken("ρ", MathKeyToken.Variable("rho"), latex = "\\rho")
     )
     ToolId.VECTOR_CALC -> listOf(
-        QuickKeypadToken("x", MathKeyToken.Variable("x")),
-        QuickKeypadToken("y", MathKeyToken.Variable("y")),
-        QuickKeypadToken("z", MathKeyToken.Variable("z"))
+        QuickKeypadToken("x", MathKeyToken.Variable("x"), latex = "x"),
+        QuickKeypadToken("y", MathKeyToken.Variable("y"), latex = "y"),
+        QuickKeypadToken("z", MathKeyToken.Variable("z"), latex = "z")
     )
     ToolId.ODE_TRANSFORMS -> listOf(
-        QuickKeypadToken("s", MathKeyToken.Variable("s")),
-        QuickKeypadToken("w", MathKeyToken.Variable("w")),
-        QuickKeypadToken("n", MathKeyToken.Variable("n")),
-        QuickKeypadToken("z", MathKeyToken.Variable("z")),
-        QuickKeypadToken("'", MathKeyToken.Operator(OpKind.PRIME)),
+        QuickKeypadToken("s", MathKeyToken.Variable("s"), latex = "s"),
+        QuickKeypadToken("w", MathKeyToken.Variable("w"), latex = "w"),
+        QuickKeypadToken("n", MathKeyToken.Variable("n"), latex = "n"),
+        QuickKeypadToken("z", MathKeyToken.Variable("z"), latex = "z"),
+        QuickKeypadToken("'", MathKeyToken.Operator(OpKind.PRIME), latex = "f'"),
         QuickKeypadToken("=", MathKeyToken.Operator(OpKind.EQ)),
         QuickKeypadToken(",", MathKeyToken.Operator(OpKind.COMMA))
     )
     ToolId.COMPLEX_PHASOR -> listOf(
-        QuickKeypadToken("i", MathKeyToken.Variable("i")),
-        QuickKeypadToken("e", MathKeyToken.Constant(ConstKind.E)),
-        QuickKeypadToken("π", MathKeyToken.Constant(ConstKind.PI))
+        QuickKeypadToken("i", MathKeyToken.Variable("i"), latex = "i"),
+        QuickKeypadToken("e", MathKeyToken.Constant(ConstKind.E), latex = "e"),
+        QuickKeypadToken("π", MathKeyToken.Constant(ConstKind.PI), latex = "\\pi")
     )
     ToolId.MATRIX -> listOf(
-        QuickKeypadToken("a", MathKeyToken.Variable("a")),
-        QuickKeypadToken("b", MathKeyToken.Variable("b")),
-        QuickKeypadToken("k", MathKeyToken.Variable("k"))
+        QuickKeypadToken("a", MathKeyToken.Variable("a"), latex = "a"),
+        QuickKeypadToken("b", MathKeyToken.Variable("b"), latex = "b"),
+        QuickKeypadToken("k", MathKeyToken.Variable("k"), latex = "k")
+    )
+    ToolId.PRACTICE -> listOf(
+        QuickKeypadToken("x", MathKeyToken.Variable("x"), latex = "x"),
+        QuickKeypadToken("y", MathKeyToken.Variable("y"), latex = "y"),
+        QuickKeypadToken("t", MathKeyToken.Variable("t"), latex = "t"),
+        QuickKeypadToken(",", MathKeyToken.Operator(OpKind.COMMA))
     )
     else -> listOf(
-        QuickKeypadToken("x", MathKeyToken.Variable("x")),
-        QuickKeypadToken("y", MathKeyToken.Variable("y")),
-        QuickKeypadToken("t", MathKeyToken.Variable("t"))
+        QuickKeypadToken("x", MathKeyToken.Variable("x"), latex = "x"),
+        QuickKeypadToken("y", MathKeyToken.Variable("y"), latex = "y"),
+        QuickKeypadToken("t", MathKeyToken.Variable("t"), latex = "t")
+    )
+}
+
+@Composable
+private fun MathChipLabel(text: String) {
+    MixedLatexText(
+        text = text,
+        textStyle = MaterialTheme.typography.labelLarge,
+        textSizeSp = 13f,
+        mathSizeSp = 13.5f,
+        singleLine = true,
+        paddingPx = 1,
+        scaleWithMathFont = false
     )
 }
 
@@ -2842,7 +3547,7 @@ private fun PresetChipRow(
         presets.forEach { preset ->
             AssistChip(
                 onClick = { onSelect(preset) },
-                label = { Text(preset.label(isPt), maxLines = 1) }
+                label = { MathChipLabel(preset.displayLabel(isPt)) }
             )
         }
     }
@@ -2850,10 +3555,13 @@ private fun PresetChipRow(
 
 @Composable
 private fun FieldLabel(text: String) {
-    Text(
+    MixedLatexText(
         text = text,
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+        textStyle = MaterialTheme.typography.labelMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textSizeSp = 12f,
+        mathSizeSp = 13.5f,
+        paddingPx = 1
     )
 }
 
@@ -2863,7 +3571,8 @@ private fun LabeledLatexRow(
     value: String,
     isActive: Boolean,
     activeEditorLatex: String = "",
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    labelLatex: String? = null
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -2874,12 +3583,29 @@ private fun LabeledLatexRow(
             shape = RoundedCornerShape(10.dp),
             color = MaterialTheme.colorScheme.secondaryContainer
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-            )
+            Box(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                if (labelLatex != null) {
+                    LatexView(
+                        tex = labelLatex,
+                        textSizeSp = 14f,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        displayMode = false,
+                        spokenDescription = label,
+                        paddingPx = 1,
+                        fallbackText = label,
+                        scaleWithMathFont = false
+                    )
+                } else {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
         }
         Box(modifier = Modifier.weight(1f)) {
             ClickableLatexField(
@@ -2919,7 +3645,8 @@ private fun ClickableLatexField(
     isActive: Boolean,
     activeEditorLatex: String = "",
     onClick: () -> Unit,
-    fieldLabel: String = ""
+    fieldLabel: String = "",
+    cursorProgress: Float = LocalActiveEditorCursorProgress.current
 ) {
     val isPortuguese = LocalIsPortuguese.current
     val tokens = LocalCalculusDesignTokens.current
@@ -2927,18 +3654,8 @@ private fun ClickableLatexField(
         if (isActive) {
             val active = activeEditorLatex.ifBlank { tokens.latexCursorTex }
             active to MathSpeechFormatter.fromLatex(activeEditorLatex.ifBlank { "\\square" }, isPortuguese)
-        } else if (rawExpr.isBlank()) {
-            "\\square" to MathSpeechFormatter.fromLatex("\\square", isPortuguese)
         } else {
-            runCatching {
-                val buf = ExprBuffer()
-                buf.setExpression(rawExpr)
-                val latex = buf.toLatex(showCursor = false).ifBlank { "\\square" }
-                val spoken = buf.toSpokenText(isPortuguese)
-                latex to spoken
-            }.getOrElse {
-                rawExpr to MathSpeechFormatter.fromLatex(rawExpr, isPortuguese)
-            }
+            ExprBuffer.toDisplayLatexAndSpoken(rawExpr, isPortuguese)
         }
     }
     val combinedDescription = if (fieldLabel.isNotBlank()) {
@@ -2980,7 +3697,8 @@ private fun ClickableLatexField(
                 textSizeSp = 18f,
                 color = MaterialTheme.colorScheme.onSurface,
                 spokenDescription = spokenExpr,
-                latexModifier = Modifier.clearAndSetSemantics {}
+                latexModifier = Modifier.clearAndSetSemantics {},
+                cursorProgress = cursorProgress
             )
         } else {
             Box(

@@ -7,6 +7,8 @@ object RustCore {
 
     external fun eval(op: String, payloadJson: String): String
 
+    external fun evalBinary(op: String, payloadJson: String): ByteArray
+
     external fun evalScalar(
         expr: String,
         angleMode: String,

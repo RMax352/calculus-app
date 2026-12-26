@@ -6,7 +6,7 @@ use std::panic::{self, AssertUnwindSafe};
 #[cfg(feature = "android")]
 use jni::objects::{JClass, JString};
 #[cfg(feature = "android")]
-use jni::sys::{jint, jstring};
+use jni::sys::{jbyteArray, jint, jstring};
 #[cfg(feature = "android")]
 use jni::JNIEnv;
 
@@ -44,6 +44,26 @@ pub fn dispatch_eval(op: Result<String, String>, payload_json: Result<String, St
         Err(e) => return eval_error_json(format!("Invalid JNI argument 'payloadJson': {}", e)),
     };
     crate::dispatch(&op_str, &payload_str)
+}
+
+pub fn dispatch_eval_binary(
+    op: Result<String, String>,
+    payload_json: Result<String, String>,
+) -> Vec<u8> {
+    let op_str = match op {
+        Ok(s) => s,
+        Err(e) => return crate::binary::encode_error(&format!("Invalid JNI argument 'op': {}", e)),
+    };
+    let payload_str = match payload_json {
+        Ok(s) => s,
+        Err(e) => {
+            return crate::binary::encode_error(&format!(
+                "Invalid JNI argument 'payloadJson': {}",
+                e
+            ));
+        }
+    };
+    crate::binary::dispatch_binary(&op_str, &payload_str)
 }
 
 pub fn dispatch_eval_scalar(
@@ -119,6 +139,25 @@ fn into_jstring(env: &mut JNIEnv, text: String, fallback_json: &str) -> jstring 
 }
 
 #[cfg(feature = "android")]
+fn into_jbytearray(env: &mut JNIEnv, bytes: &[u8]) -> jbyteArray {
+    clear_pending_exception(env);
+    match env.byte_array_from_slice(bytes) {
+        Ok(arr) => arr.into_raw(),
+        Err(_) => {
+            clear_pending_exception(env);
+            let fallback = crate::binary::encode_error("JNI byte array allocation failed");
+            match env.byte_array_from_slice(&fallback) {
+                Ok(arr) => arr.into_raw(),
+                Err(_) => {
+                    clear_pending_exception(env);
+                    std::ptr::null_mut()
+                }
+            }
+        }
+    }
+}
+
+#[cfg(feature = "android")]
 #[no_mangle]
 pub extern "system" fn Java_com_ahmed_calculus_RustCore_eval(
     mut env: JNIEnv,
@@ -138,6 +177,28 @@ pub extern "system" fn Java_com_ahmed_calculus_RustCore_eval(
     };
 
     into_jstring(&mut env, out_str, FALLBACK_EVAL_ERR_JSON)
+}
+
+#[cfg(feature = "android")]
+#[no_mangle]
+pub extern "system" fn Java_com_ahmed_calculus_RustCore_evalBinary(
+    mut env: JNIEnv,
+    _class: JClass,
+    op: JString,
+    payload_json: JString,
+) -> jbyteArray {
+    let result = panic::catch_unwind(AssertUnwindSafe(|| {
+        let op_res = read_jstring(&mut env, &op, "op");
+        let payload_res = read_jstring(&mut env, &payload_json, "payloadJson");
+        dispatch_eval_binary(op_res, payload_res)
+    }));
+
+    let out_bytes = match result {
+        Ok(bytes) => bytes,
+        Err(_) => crate::binary::encode_error("Rust panic in RustCore.evalBinary"),
+    };
+
+    into_jbytearray(&mut env, &out_bytes)
 }
 
 #[cfg(feature = "android")]
@@ -258,5 +319,31 @@ mod tests {
         let v4: serde_json::Value = serde_json::from_str(&neg_prec).unwrap();
         assert_eq!(v4["ok"], true);
         assert_eq!(v4["formatted"], "0.33");
+    }
+
+    #[test]
+    fn test_dispatch_eval_binary_handles_jni_errors_and_valid_ops() {
+        let bad_op = dispatch_eval_binary(
+            Err("null JString".to_string()),
+            Ok("{}".to_string()),
+        );
+        assert_eq!(&bad_op[0..4], &crate::binary::MAGIC);
+        assert_eq!(bad_op[4], crate::binary::FORMAT_VERSION);
+        assert_eq!(bad_op[5], crate::binary::STATUS_ERROR);
+
+        let bad_payload = dispatch_eval_binary(
+            Ok("eval3d".to_string()),
+            Err("UTF-8 error".to_string()),
+        );
+        assert_eq!(bad_payload[5], crate::binary::STATUS_ERROR);
+
+        let ok_3d = dispatch_eval_binary(
+            Ok("eval3d".to_string()),
+            Ok(r#"{"expr":"x+y","params":{},"xMin":-1.0,"xMax":1.0,"yMin":-1.0,"yMax":1.0,"grid":4}"#.to_string()),
+        );
+        assert_eq!(&ok_3d[0..4], &crate::binary::MAGIC);
+        assert_eq!(ok_3d[4], crate::binary::FORMAT_VERSION);
+        assert_eq!(ok_3d[5], crate::binary::STATUS_OK);
+        assert_eq!(ok_3d[6], crate::binary::OP_EVAL3D);
     }
 }

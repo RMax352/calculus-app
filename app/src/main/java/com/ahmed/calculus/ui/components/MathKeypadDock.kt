@@ -22,6 +22,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.i18n.UiStrings
@@ -29,7 +32,8 @@ import com.ahmed.calculus.core.settings.AppSettings
 
 data class QuickKeypadToken(
     val label: String,
-    val token: MathKeyToken
+    val token: MathKeyToken,
+    val latex: String? = null
 )
 
 @Composable
@@ -47,7 +51,8 @@ fun MathKeypadDock(
     isSolving: Boolean = false,
     showGraphKeys: Boolean = true,
     showCalculusStrip: Boolean = false,
-    showMoveButtons: Boolean = true
+    showMoveButtons: Boolean = true,
+    cursorProgress: Float = 1f
 ) {
     Column(
         modifier = modifier
@@ -69,7 +74,8 @@ fun MathKeypadDock(
                     .background(MaterialTheme.colorScheme.surface)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 textSizeSp = 18f,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                cursorProgress = cursorProgress
             )
             Spacer(Modifier.width(6.dp))
             FilledTonalIconButton(onClick = onHide) {
@@ -77,7 +83,8 @@ fun MathKeypadDock(
             }
         }
 
-        if (quickTokens.isNotEmpty() || showMoveButtons) {
+        val showDockMoveChips = showMoveButtons && !showGraphKeys && !showCalculusStrip
+        if (quickTokens.isNotEmpty() || showDockMoveChips) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -89,19 +96,49 @@ fun MathKeypadDock(
                     FilterChip(
                         selected = false,
                         onClick = { onInsertToken(quick.token) },
-                        label = { Text(quick.label) }
+                        label = {
+                            if (quick.latex != null) {
+                                LatexView(
+                                    tex = quick.latex,
+                                    textSizeSp = 15f,
+                                    displayMode = false,
+                                    spokenDescription = strings.keyLabelSpoken(quick.label),
+                                    paddingPx = 1,
+                                    fallbackText = quick.label,
+                                    scaleWithMathFont = false
+                                )
+                            } else {
+                                Text(quick.label)
+                            }
+                        }
                     )
                 }
-                if (showMoveButtons) {
+                if (showDockMoveChips) {
                     FilterChip(
                         selected = false,
                         onClick = { onInsertToken(MathKeyToken.MoveLeft) },
-                        label = { Text("◀") }
+                        modifier = Modifier.semantics {
+                            contentDescription = strings.keypadCursorLeftDesc
+                        },
+                        label = {
+                            Text(
+                                text = "◀",
+                                modifier = Modifier.clearAndSetSemantics {}
+                            )
+                        }
                     )
                     FilterChip(
                         selected = false,
                         onClick = { onInsertToken(MathKeyToken.MoveRight) },
-                        label = { Text("▶") }
+                        modifier = Modifier.semantics {
+                            contentDescription = strings.keypadCursorRightDesc
+                        },
+                        label = {
+                            Text(
+                                text = "▶",
+                                modifier = Modifier.clearAndSetSemantics {}
+                            )
+                        }
                     )
                 }
             }

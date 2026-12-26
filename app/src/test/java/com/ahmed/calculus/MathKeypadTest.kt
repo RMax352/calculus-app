@@ -1,6 +1,8 @@
 package com.ahmed.calculus.ui.components
 
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.unit.dp
 import com.ahmed.calculus.core.expr.ExprBuffer
 import com.ahmed.calculus.core.expr.MathKeyToken
@@ -77,6 +79,57 @@ class MathKeypadTest {
                 expectedCompactShape,
                 keyShapeFor(role, KeyShapeStyle.COMPACT)
             )
+        }
+    }
+
+    @Test
+    fun compactHeight_collapsesDrawerByDefaultAndUses4dpRowGapsWith48dpTargets() {
+        assertFalse(defaultKeypadDrawerExpanded(isCompactHeight = true))
+        assertTrue(defaultKeypadDrawerExpanded(isCompactHeight = false))
+
+        val minTouchHeight = 48.dp
+        for (style in KeyShapeStyle.entries) {
+            for (isDrawerOpen in listOf(false, true)) {
+                val metrics = keypadLayoutMetricsFor(
+                    style = style,
+                    isDrawerOpen = isDrawerOpen,
+                    isCompactHeight = true
+                )
+                assertEquals(
+                    "Compact-height rowSpacing must be 4dp for $style (drawerOpen=$isDrawerOpen)",
+                    4.dp,
+                    metrics.rowSpacing
+                )
+                assertEquals(
+                    "Compact-height drawerGap must be 4dp for $style (drawerOpen=$isDrawerOpen)",
+                    4.dp,
+                    metrics.drawerGap
+                )
+                assertEquals(
+                    "Compact-height primaryKeyHeight must be 48dp for $style (drawerOpen=$isDrawerOpen)",
+                    48.dp,
+                    metrics.primaryKeyHeight
+                )
+                assertTrue(metrics.drawerKeyHeight >= minTouchHeight)
+                assertTrue(metrics.layerControlBarHeight >= minTouchHeight)
+                assertTrue(metrics.tabButtonHeight >= minTouchHeight)
+                assertTrue(metrics.controlIconPillWidth >= minTouchHeight)
+                assertTrue(metrics.controlIconPillHeight >= minTouchHeight)
+                assertTrue(metrics.variantChipMinWidth >= minTouchHeight)
+                assertTrue(metrics.variantChipHeight >= minTouchHeight)
+            }
+
+            // Collapsed height in compact landscape: 48dp bar + 5*48dp primary rows + 5*4dp gaps = 308dp
+            val collapsed = keypadLayoutMetricsFor(
+                style = style,
+                isDrawerOpen = false,
+                isCompactHeight = true
+            )
+            val totalCollapsedHeight =
+                collapsed.layerControlBarHeight +
+                    collapsed.primaryKeyHeight * 5 +
+                    collapsed.rowSpacing * 5
+            assertEquals(308.dp, totalCollapsedHeight)
         }
     }
 
@@ -227,5 +280,238 @@ class MathKeypadTest {
                 assertFalse("Variant ${variant.label} of ${action.label} should modify ExprBuffer", vBuf.isEmpty())
             }
         }
+    }
+
+    @Test
+    fun symbolicDrawerKeys_andVariants_defineValidLatexWithoutEscapedPrimes() {
+        val controlLabels = setOf("(", ")", ",", "=", "Ans")
+        val allCalcActions = CalcDrawerTab.entries.flatMap { tab ->
+            buildCalculusDrawerRows(tab, invActive = false, hypActive = false, onToggleInv = {}, onToggleHyp = {})
+        }.flatten().filterIsInstance<DrawerKeySpec.Action>()
+        val allGraphActions = GraphDrawerTab.entries.flatMap { tab ->
+            buildGraphDrawerRows(tab)
+        }.flatten().filterIsInstance<DrawerKeySpec.Action>()
+
+        for (action in allCalcActions + allGraphActions) {
+            if (action.label !in controlLabels) {
+                assertTrue(
+                    "Symbolic key '${action.label}' must define LaTeX",
+                    !action.latex.isNullOrBlank()
+                )
+                assertFalse(
+                    "Key '${action.label}' LaTeX must not contain escaped prime: ${action.latex}",
+                    action.latex!!.contains("\\'")
+                )
+            }
+            for (variant in action.variants) {
+                assertTrue(
+                    "Variant '${variant.label}' of '${action.label}' must define LaTeX",
+                    !variant.latex.isNullOrBlank()
+                )
+                assertFalse(
+                    "Variant '${variant.label}' LaTeX must not contain escaped prime: ${variant.latex}",
+                    variant.latex!!.contains("\\'")
+                )
+            }
+        }
+
+        assertEquals("\\sin^{-1}", trigFuncLatex("sin", inv = true, hyp = false))
+        assertEquals("\\cosh", trigFuncLatex("cos", inv = false, hyp = true))
+        assertEquals("\\tanh^{-1}", trigFuncLatex("tan", inv = true, hyp = true))
+    }
+
+    @Test
+    fun defaultAlgebraTab_usesNativeKeycapsForAllFrame1SymbolsAndMountsZeroLatexViews() {
+        val algebraActions = buildCalculusDrawerRows(
+            tab = CalcDrawerTab.ALGEBRA,
+            invActive = false,
+            hypActive = false,
+            onToggleInv = {},
+            onToggleHyp = {}
+        ).flatten().filterIsInstance<DrawerKeySpec.Action>()
+
+        val primaryLatexMounts = algebraActions.filter(::actionUsesLatexViewOnMount)
+        val microHintLatexMounts = algebraActions.filter(::microHintUsesLatexViewOnMount)
+        assertTrue(
+            "Default ALGEBRA tab must mount zero primary LatexViews, found: ${primaryLatexMounts.map { it.label }}",
+            primaryLatexMounts.isEmpty()
+        )
+        assertTrue(
+            "Default ALGEBRA tab must mount zero micro-hint LatexViews, found: ${microHintLatexMounts.map { it.label }}",
+            microHintLatexMounts.isEmpty()
+        )
+
+        val nativePrimaryLabels = algebraActions
+            .filter { it.nativeKeycap != null }
+            .map { it.label }
+        assertEquals(
+            listOf("x", "a/b", "x²", "xʸ", "√", "π", "e"),
+            nativePrimaryLabels
+        )
+        for (action in algebraActions.filter { it.nativeKeycap != null }) {
+            assertFalse(
+                "Native ALGEBRA key '${action.label}' must retain latex metadata",
+                action.latex.isNullOrBlank()
+            )
+        }
+
+        val nativeMicroHintLabels = algebraActions
+            .mapNotNull { it.variants.firstOrNull() }
+            .filter { it.nativeKeycap != null }
+            .map { it.label }
+        assertEquals(listOf("y", "x³", "∛"), nativeMicroHintLabels)
+        for (variant in algebraActions.mapNotNull { it.variants.firstOrNull() }.filter { it.nativeKeycap != null }) {
+            assertFalse(
+                "Native ALGEBRA micro-hint '${variant.label}' must retain latex metadata",
+                variant.latex.isNullOrBlank()
+            )
+        }
+    }
+
+    @Test
+    fun trigCalculusAndGraphTabs_continueUsingLatexViewForSymbolicKeycaps() {
+        val nonAlgebraCalcActions = listOf(CalcDrawerTab.TRIG, CalcDrawerTab.CALCULUS).flatMap { tab ->
+            buildCalculusDrawerRows(
+                tab = tab,
+                invActive = false,
+                hypActive = false,
+                onToggleInv = {},
+                onToggleHyp = {}
+            )
+        }.flatten().filterIsInstance<DrawerKeySpec.Action>()
+
+        val graphActions = GraphDrawerTab.entries.flatMap { tab ->
+            buildGraphDrawerRows(tab)
+        }.flatten().filterIsInstance<DrawerKeySpec.Action>()
+
+        for (action in nonAlgebraCalcActions + graphActions) {
+            if (action.latex != null) {
+                assertTrue(
+                    "Symbolic key '${action.label}' outside ALGEBRA should continue using LatexView",
+                    actionUsesLatexViewOnMount(action)
+                )
+            }
+            val firstVariant = action.variants.firstOrNull()
+            if (firstVariant?.latex != null) {
+                assertTrue(
+                    "Symbolic micro-hint '${firstVariant.label}' outside ALGEBRA should continue using LatexView",
+                    microHintUsesLatexViewOnMount(action)
+                )
+            }
+        }
+    }
+
+    @Test
+    fun nativeMathKeycapBuilders_styleItalicVariablesAndSuperscriptsAndScaleDynamically() {
+        val xText = buildNativeMathKeycapText(NativeMathKeycap.X, 16f)!!
+        assertEquals("x", xText.text)
+        assertEquals(FontStyle.Italic, xText.spanStyles.first().item.fontStyle)
+
+        val yText = buildNativeMathKeycapText(NativeMathKeycap.Y, 10f)!!
+        assertEquals("y", yText.text)
+        assertEquals(FontStyle.Italic, yText.spanStyles.first().item.fontStyle)
+
+        val eText = buildNativeMathKeycapText(NativeMathKeycap.E, 16f)!!
+        assertEquals("e", eText.text)
+        assertEquals(FontStyle.Italic, eText.spanStyles.first().item.fontStyle)
+
+        val piText = buildNativeMathKeycapText(NativeMathKeycap.PI, 15f)!!
+        assertEquals("π", piText.text)
+        assertEquals(FontStyle.Normal, piText.spanStyles.first().item.fontStyle)
+
+        val xSq = buildNativeMathKeycapText(NativeMathKeycap.X_SQUARED, 15f)!!
+        assertEquals("x2", xSq.text)
+        assertEquals(BaselineShift.Superscript, xSq.spanStyles[1].item.baselineShift)
+        assertEquals(FontStyle.Normal, xSq.spanStyles[1].item.fontStyle)
+
+        val xToY = buildNativeMathKeycapText(NativeMathKeycap.X_TO_Y, 15f)!!
+        assertEquals("xy", xToY.text)
+        assertEquals(BaselineShift.Superscript, xToY.spanStyles[1].item.baselineShift)
+        assertEquals(FontStyle.Italic, xToY.spanStyles[1].item.fontStyle)
+
+        val xCubed = buildNativeMathKeycapText(NativeMathKeycap.X_CUBED, 10f)!!
+        assertEquals("x3", xCubed.text)
+        assertEquals(BaselineShift.Superscript, xCubed.spanStyles[1].item.baselineShift)
+
+        // Stacked fraction and Canvas radicals do not use AnnotatedString text rendering
+        assertEquals(null, buildNativeMathKeycapText(NativeMathKeycap.FRACTION_A_OVER_B, 12f))
+        assertEquals(null, buildNativeMathKeycapText(NativeMathKeycap.SQRT_BOX, 14f))
+        assertEquals(null, buildNativeMathKeycapText(NativeMathKeycap.CBRT_BOX, 10f))
+
+        val scaleSmall = nativeMathKeycapScale(buildCalculusTypography(0.85f))
+        val scaleDefault = nativeMathKeycapScale(buildCalculusTypography(1.00f))
+        val scaleLarge = nativeMathKeycapScale(buildCalculusTypography(1.30f))
+        assertEquals(0.85f, scaleSmall, 0.001f)
+        assertEquals(1.00f, scaleDefault, 0.001f)
+        assertEquals(1.20f, scaleLarge, 0.001f)
+        assertTrue(scaleSmall < scaleDefault && scaleDefault < scaleLarge)
+    }
+
+    @Test
+    fun drawerKeyAndMicroHintLatexTextSizeSp_coverAllBranches() {
+        // drawerKeyLatexTextSizeSp branches
+        assertEquals(12.5f, drawerKeyLatexTextSizeSp("\\frac{\\square}{\\square}"), 0.001f)
+        assertEquals(12.5f, drawerKeyLatexTextSizeSp("\\int"), 0.001f)
+        assertEquals(12.5f, drawerKeyLatexTextSizeSp("\\sum"), 0.001f)
+        assertEquals(13.5f, drawerKeyLatexTextSizeSp("\\sqrt{\\square}"), 0.001f)
+        assertEquals(12.5f, drawerKeyLatexTextSizeSp("\\sin^{-1}"), 0.001f)
+        assertEquals(16f, drawerKeyLatexTextSizeSp("x"), 0.001f)
+        assertEquals(16f, drawerKeyLatexTextSizeSp("ln"), 0.001f)
+        assertEquals(14.5f, drawerKeyLatexTextSizeSp("\\sin"), 0.001f)
+        assertEquals(14.5f, drawerKeyLatexTextSizeSp("x^{2}"), 0.001f)
+
+        // microHintLatexTextSizeSp branches
+        assertEquals(8.5f, microHintLatexTextSizeSp("\\frac{d}{dt}"), 0.001f)
+        assertEquals(8.5f, microHintLatexTextSizeSp("\\int_{a}^{b}"), 0.001f)
+        assertEquals(9.5f, microHintLatexTextSizeSp("\\sqrt[3]{\\square}"), 0.001f)
+        assertEquals(10f, microHintLatexTextSizeSp("y"), 0.001f)
+        assertEquals(10f, microHintLatexTextSizeSp("x^{3}"), 0.001f)
+    }
+
+    @Test
+    fun layerControlBar_stacksOnCompactWidthsAndElevatedFontScale() {
+        // 360dp phone always stacks at 1.0x and 1.3x font scale
+        assertTrue(shouldUseStackedLayerControlBar(maxWidth = 360.dp, fontScale = 1.0f))
+        assertTrue(shouldUseStackedLayerControlBar(maxWidth = 360.dp, fontScale = 1.3f))
+
+        // Boundary at 380dp
+        assertTrue(shouldUseStackedLayerControlBar(maxWidth = 380.dp, fontScale = 1.0f))
+        assertFalse(shouldUseStackedLayerControlBar(maxWidth = 381.dp, fontScale = 1.0f))
+        assertFalse(shouldUseStackedLayerControlBar(maxWidth = 412.dp, fontScale = 1.15f))
+
+        // Elevated font scale (> 1.15f) stacks even on wider phones
+        assertTrue(shouldUseStackedLayerControlBar(maxWidth = 412.dp, fontScale = 1.16f))
+        assertTrue(shouldUseStackedLayerControlBar(maxWidth = 412.dp, fontScale = 1.3f))
+    }
+
+    @Test
+    fun algebraAndGraphPowerShortcuts_emitAtomicPowerWithExponentTokens() {
+        val algebraActions = buildCalculusDrawerRows(
+            tab = CalcDrawerTab.ALGEBRA,
+            invActive = false,
+            hypActive = false,
+            onToggleInv = {},
+            onToggleHyp = {}
+        ).flatten().filterIsInstance<DrawerKeySpec.Action>()
+
+        val algebraSq = algebraActions.first { it.label == "x²" }
+        assertEquals(listOf(MathKeyToken.PowerWithExponent("2")), algebraSq.tokens)
+
+        val algebraPow = algebraActions.first { it.label == "xʸ" }
+        val algebraCube = algebraPow.variants.first { it.label == "x³" }
+        assertEquals(listOf(MathKeyToken.PowerWithExponent("3")), algebraCube.tokens)
+
+        val graphActions = buildGraphDrawerRows(GraphDrawerTab.FUNCTIONS)
+            .flatten()
+            .filterIsInstance<DrawerKeySpec.Action>()
+        val graphPow = graphActions.first { it.label == "xʸ" }
+        assertEquals(
+            listOf(MathKeyToken.PowerWithExponent("2")),
+            graphPow.variants.first { it.label == "x²" }.tokens
+        )
+        assertEquals(
+            listOf(MathKeyToken.PowerWithExponent("3")),
+            graphPow.variants.first { it.label == "x³" }.tokens
+        )
     }
 }

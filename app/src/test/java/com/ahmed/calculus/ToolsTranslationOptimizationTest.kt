@@ -199,4 +199,162 @@ class ToolsTranslationOptimizationTest {
         )
         assertZeroArabic("fallbackPrompt", fallbackPrompt)
     }
+
+    @Test
+    fun sympySection_parsesBilingualFieldsAndResolvesPtAndEnWithZeroArabic() {
+        val rawJson = """
+        {
+          "ok": true,
+          "title": "تحليل الدالة",
+          "result": "x^2",
+          "sections": [
+            {
+              "title": "المجال (Domain)",
+              "titlePt": "Domínio",
+              "titleEn": "Domain",
+              "value": "Reals",
+              "valuePt": "Reals",
+              "valueEn": "Reals",
+              "latex": "\\mathbb{R}"
+            },
+            {
+              "title": "النهاية عند ∞",
+              "titlePt": "Limite em ∞",
+              "titleEn": "Limit at ∞",
+              "value": "Does not exist (undefined at ∞)",
+              "valuePt": "Não existe (função indefinida em ∞)",
+              "valueEn": "Does not exist (undefined at ∞)",
+              "latex": "\\mathrm{DNE}"
+            },
+            {
+              "title": "المدى (Range)",
+              "titlePt": "Imagem",
+              "titleEn": "Range",
+              "value": "Timed out",
+              "valuePt": "Tempo limite excedido",
+              "valueEn": "Timed out",
+              "latex": "\\mathrm{timeout}"
+            },
+            {
+              "title": "عدد أولي",
+              "titlePt": "Número primo",
+              "titleEn": "Prime number",
+              "value": "✓",
+              "valuePt": "Sim",
+              "valueEn": "Yes",
+              "latex": "p \\in \\mathbb{P}"
+            },
+            {
+              "title": "؟",
+              "titlePt": "Equilíbrio não classificado",
+              "titleEn": "Unclassified equilibrium",
+              "value": "0",
+              "valuePt": "0",
+              "valueEn": "0",
+              "latex": "0"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        val parsed = SympyResult.fromJson(rawJson)
+        assertEquals(5, parsed.sections.size)
+        assertEquals("Domínio", parsed.sections[0].titlePt)
+        assertEquals("Domain", parsed.sections[0].titleEn)
+        assertEquals("Não existe (função indefinida em ∞)", parsed.sections[1].valuePt)
+        assertEquals("Does not exist (undefined at ∞)", parsed.sections[1].valueEn)
+
+        val ptResult = translator.translateSympyResult(parsed, "pt-BR")
+        assertEquals("Domínio", ptResult.sections[0].title)
+        assertEquals("Limite em ∞", ptResult.sections[1].title)
+        assertEquals("Não existe (função indefinida em ∞)", ptResult.sections[1].value)
+        assertEquals("Imagem", ptResult.sections[2].title)
+        assertEquals("Tempo limite excedido", ptResult.sections[2].value)
+        assertEquals("Número primo", ptResult.sections[3].title)
+        assertEquals("Sim", ptResult.sections[3].value)
+        assertEquals("Equilíbrio não classificado", ptResult.sections[4].title)
+
+        ptResult.sections.forEachIndexed { idx, sec ->
+            assertZeroArabic("pt section[$idx].title", sec.title)
+            assertZeroArabic("pt section[$idx].value", sec.value)
+            assertZeroArabic("pt section[$idx].titlePt", sec.titlePt)
+            assertZeroArabic("pt section[$idx].titleEn", sec.titleEn)
+            assertZeroArabic("pt section[$idx].valuePt", sec.valuePt)
+            assertZeroArabic("pt section[$idx].valueEn", sec.valueEn)
+        }
+
+        // Switch pt-BR -> en via resolveLocalizedSympyResult (as ToolsScreen / StepsBottomSheet does)
+        val enResult = resolveLocalizedSympyResult(
+            result = ptResult,
+            resultLang = "pt-BR",
+            targetLang = "en",
+            translator = translator
+        )
+        assertEquals("Domain", enResult.sections[0].title)
+        assertEquals("Limit at ∞", enResult.sections[1].title)
+        assertEquals("Does not exist (undefined at ∞)", enResult.sections[1].value)
+        assertEquals("Range", enResult.sections[2].title)
+        assertEquals("Timed out", enResult.sections[2].value)
+        assertEquals("Prime number", enResult.sections[3].title)
+        assertEquals("Yes", enResult.sections[3].value)
+        assertEquals("Unclassified equilibrium", enResult.sections[4].title)
+
+        // Switch back en -> pt-BR and confirm bilingual fields are still preserved
+        val ptAgain = resolveLocalizedSympyResult(
+            result = enResult,
+            resultLang = "en",
+            targetLang = "pt-BR",
+            translator = translator
+        )
+        assertEquals("Domínio", ptAgain.sections[0].title)
+        assertEquals("Não existe (função indefinida em ∞)", ptAgain.sections[1].value)
+        assertEquals("Tempo limite excedido", ptAgain.sections[2].value)
+        assertEquals("Sim", ptAgain.sections[3].value)
+        assertEquals("Equilíbrio não classificado", ptAgain.sections[4].title)
+    }
+
+    @Test
+    fun sympySection_missingBilingualFields_fallsBackToTranslateTextWithZeroArabic() {
+        val rawJson = """
+        {
+          "ok": true,
+          "sections": [
+            {
+              "title": "المشتقة",
+              "value": "القيمة = ١٢٫٥",
+              "latex": "2x"
+            },
+            {
+              "title": "المدى",
+              "titlePt": "Imagem مرحبا",
+              "titleEn": "Range مرحبا",
+              "value": "لا يوجد",
+              "valuePt": "Nenhum مرحبا",
+              "valueEn": "None مرحبا"
+            }
+          ]
+        }
+        """.trimIndent()
+
+        val parsed = SympyResult.fromJson(rawJson)
+        for (lang in listOf("pt-BR", "en")) {
+            val translated = translator.translateSympyResult(parsed, lang)
+            translated.sections.forEachIndexed { idx, sec ->
+                assertZeroArabic("fallback $lang section[$idx].title", sec.title)
+                assertZeroArabic("fallback $lang section[$idx].value", sec.value)
+                assertZeroArabic("fallback $lang section[$idx].titlePt", sec.titlePt)
+                assertZeroArabic("fallback $lang section[$idx].titleEn", sec.titleEn)
+                assertZeroArabic("fallback $lang section[$idx].valuePt", sec.valuePt)
+                assertZeroArabic("fallback $lang section[$idx].valueEn", sec.valueEn)
+            }
+            assertTrue("Expected non-blank translated title for $lang", translated.sections[0].title.isNotBlank())
+            assertTrue("Expected normalized digits in value for $lang", translated.sections[0].value.contains("12.5"))
+        }
+        val pt = translator.translateSympyResult(parsed, "pt-BR")
+        assertEquals("Imagem", pt.sections[1].title)
+        assertEquals("Nenhum", pt.sections[1].value)
+        val en = translator.translateSympyResult(parsed, "en")
+        assertEquals("Range", en.sections[1].title)
+        assertEquals("None", en.sections[1].value)
+    }
 }

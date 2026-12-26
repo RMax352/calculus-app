@@ -1,6 +1,7 @@
 package com.ahmed.calculus.ui.screens.graph
 
 import com.ahmed.calculus.core.expr.ExprBuffer
+import com.ahmed.calculus.core.expr.MathExprSyntax
 import com.ahmed.calculus.core.expr.MathFunctionRegistry
 import com.ahmed.calculus.core.rust.ControlResult
 import com.ahmed.calculus.core.rust.CurveSpec
@@ -164,6 +165,18 @@ enum class ParamBoundsError {
     NEGATIVE_STEP
 }
 
+enum class CoeffListError {
+    EMPTY,
+    INVALID_TOKEN,
+    NON_FINITE,
+    ALL_ZERO
+}
+
+sealed interface CoeffListValidation {
+    data class Valid(val coeffs: List<Double>) : CoeffListValidation
+    data class Invalid(val reason: CoeffListError, val token: String? = null) : CoeffListValidation
+}
+
 sealed interface ParamBoundsValidation {
     data class Valid(val config: ParamConfig) : ParamBoundsValidation
     data class Invalid(val error: ParamBoundsError) : ParamBoundsValidation
@@ -284,9 +297,6 @@ data class InspectedGraphPoint(
 data class GraphUiState(
     val mode: GraphMode = GraphMode.TWO_D,
     val controlSubMode: ControlSubMode = ControlSubMode.BODE,
-    val viewport: GraphViewport = GraphViewport.Default,
-    val canvasWidthPx: Int = 0,
-    val canvasHeightPx: Int = 0,
     val curves: List<GraphCurveEntry> = emptyList(),
     val selectedCurveId: String? = null,
     val editingField: GraphEditField = GraphEditField.EXPR_X,
@@ -294,34 +304,47 @@ data class GraphUiState(
     val bodeDen: String = "1, 1, 1",
     val phaseDx: String = "y",
     val phaseDy: String = "-x - 0.3*y",
-    val params: Map<String, Double> = emptyMap(),
-    val paramConfigs: Map<String, ParamConfig> = emptyMap(),
     val playingParam: String? = null,
-    val eval2dResult: Eval2dResult? = null,
-    val eval3dResult: Eval3dResult? = null,
-    val controlResult: ControlResult? = null,
     val domain3dXMin: String = "-3",
     val domain3dXMax: String = "3",
     val domain3dYMin: String = "-3",
     val domain3dYMax: String = "3",
-    val yawRad: Float = 0.65f,
-    val pitchRad: Float = 0.48f,
-    val zoom3d: Float = 1.0f,
     val traceMode: Boolean = false,
-    val traceResult: Trace2dResult? = null,
-    val traceCurveId: String? = null,
-    val inspectedPoint: InspectedGraphPoint? = null,
-    val isEvaluating: Boolean = false,
     val panelExpanded: Boolean = true,
     val keypadVisible: Boolean = false,
     val editorLatex: String = "",
     val editorPlain: String = "",
+    val editorCursorProgress: Float = 1f,
     val showTableSheet: Boolean = false,
     val tableStart: String = "-5",
     val tableEnd: String = "5",
     val tableStep: String = "0.5",
     val tableData: GraphTableData? = null,
-    val isTableEvaluating: Boolean = false
+    val isTableEvaluating: Boolean = false,
+    val curveErrors: Map<String, String> = emptyMap(),
+    val eval3dError: String? = null,
+    val controlError: String? = null
+)
+
+data class GraphRenderState(
+    val viewport: GraphViewport = GraphViewport.Default,
+    val canvasWidthPx: Int = 0,
+    val canvasHeightPx: Int = 0,
+    val eval2dResult: Eval2dResult? = null,
+    val eval3dResult: Eval3dResult? = null,
+    val controlResult: ControlResult? = null,
+    val yawRad: Float = 0.65f,
+    val pitchRad: Float = 0.48f,
+    val zoom3d: Float = 1.0f,
+    val traceResult: Trace2dResult? = null,
+    val traceCurveId: String? = null,
+    val inspectedPoint: InspectedGraphPoint? = null,
+    val isEvaluating: Boolean = false
+)
+
+data class GraphParamState(
+    val params: Map<String, Double> = emptyMap(),
+    val paramConfigs: Map<String, ParamConfig> = emptyMap()
 )
 
 object GraphPalette {
@@ -347,16 +370,12 @@ object GraphExprHelper {
 
     private val IDENT_REGEX = Regex("[A-Za-z][A-Za-z0-9_]*")
     private val VAR_Y_REGEX = Regex("(?<![A-Za-z_])y(?![A-Za-z0-9_])")
+    private val UNESCAPED_PI_REGEX = Regex("(?i)(?<!\\\\)pi")
+    private val UNESCAPED_TAU_REGEX = Regex("(?i)(?<!\\\\)tau")
+    private val COEFF_SPLIT_REGEX = Regex("[,;\\s]+")
 
     fun normalizeForRust(raw: String): String {
-        val base = raw.trim()
-            .replace('×', '*')
-            .replace('·', '*')
-            .replace('−', '-')
-            .replace('÷', '/')
-            .replace("π", "pi")
-            .replace("τ", "tau")
-            .replace("θ", "theta")
+        val base = MathExprSyntax.normalizeUnicodeMath(raw)
         if (base.isEmpty()) return ""
         return IDENT_REGEX.replace(base) { match ->
             val word = match.value
@@ -422,28 +441,48 @@ object GraphExprHelper {
         }
     }
 
+    fun extractExplicitTwoDBody(exprRaw: String): String? {
+        val raw = exprRaw.trim()
+        if (raw.isEmpty()) return null
+        val eqIdx = raw.indexOf('=')
+        return if (eqIdx >= 0) {
+            val lhs = raw.substring(0, eqIdx).trim()
+            val rhs = raw.substring(eqIdx + 1).trimStart('=').trim()
+            if (rhs.isEmpty()) return null
+            if ((lhs.equals("y", ignoreCase = true) || lhs.equals("f(x)", ignoreCase = true)) &&
+                !containsVarY(rhs)
+            ) {
+                rhs
+            } else {
+                null
+            }
+        } else if (containsVarY(raw)) {
+            null
+        } else {
+            raw
+        }
+    }
+
+    fun isExplicitTwoDCurve(exprRaw: String): Boolean = extractExplicitTwoDBody(exprRaw) != null
+
+    fun twoDCurvePrefixLatex(exprRaw: String, index: Int): String =
+        if (exprRaw.contains('=')) "" else "f_${index + 1}(x) ="
+
     fun toCurveSpec(entry: GraphCurveEntry, mode: GraphMode): CurveSpec? {
         val raw = entry.exprRaw.trim()
         if (raw.isEmpty()) return null
         return when (mode) {
             GraphMode.TWO_D -> {
-                val eqIdx = raw.indexOf('=')
-                if (eqIdx >= 0) {
-                    val lhs = raw.substring(0, eqIdx).trim()
-                    val rhs = raw.substring(eqIdx + 1).trimStart('=').trim()
-                    if (rhs.isEmpty()) return null
-                    if (lhs.equals("y", ignoreCase = true) && !containsVarY(rhs)) {
-                        buildCartSpec(entry, normalizeForRust(rhs))
-                    } else if (lhs.equals("f(x)", ignoreCase = true) && !containsVarY(rhs)) {
-                        buildCartSpec(entry, normalizeForRust(rhs))
-                    } else {
-                        val implicitExpr = normalizeImplicitForRust(raw) ?: return null
-                        CurveSpec(id = entry.id, expr = implicitExpr, mode = "implicit")
-                    }
+                val explicitBody = extractExplicitTwoDBody(raw)
+                if (explicitBody != null) {
+                    buildCartSpec(entry, normalizeForRust(explicitBody))
+                } else if (raw.contains('=')) {
+                    val implicitExpr = normalizeImplicitForRust(raw) ?: return null
+                    CurveSpec(id = entry.id, expr = implicitExpr, mode = "implicit")
                 } else if (containsVarY(raw)) {
                     CurveSpec(id = entry.id, expr = normalizeForRust(raw), mode = "implicit")
                 } else {
-                    buildCartSpec(entry, normalizeForRust(raw))
+                    null
                 }
             }
             GraphMode.IMPLICIT -> {
@@ -528,11 +567,20 @@ object GraphExprHelper {
         val trimmed = raw.trim()
         if (trimmed.isEmpty()) return fallback
         return trimmed
-            .replace("pi", "π", ignoreCase = true)
-            .replace("tau", "τ", ignoreCase = true)
+            .replace(UNESCAPED_PI_REGEX, "π")
+            .replace(UNESCAPED_TAU_REGEX, "τ")
             .replace("*π", "π")
             .replace("*τ", "τ")
     }
+
+    fun boundDisplayToLatex(displayText: String): String =
+        displayText
+            .replace("π", "\\pi")
+            .replace("θ", "\\theta")
+            .replace("τ", "\\tau")
+
+    fun formatBoundLatex(raw: String, fallback: String): String =
+        boundDisplayToLatex(formatBoundDisplay(raw, fallback))
 
     fun normalize3dAxis(value: Double, min: Double, max: Double): Float {
         val mid = 0.5 * (min + max)
@@ -689,22 +737,71 @@ object GraphExprHelper {
         return found.take(6)
     }
 
-    fun parseCoeffList(raw: String): List<Double> {
-        val parts = raw.split(',', ';', ' ')
+    fun parseCoeffListStrict(
+        raw: String,
+        requireNonZero: Boolean = false
+    ): CoeffListValidation {
+        val parts = raw.trim()
+            .split(COEFF_SPLIT_REGEX)
             .map { it.trim().replace('−', '-') }
             .filter { it.isNotEmpty() }
-        return parts.mapNotNull { it.toDoubleOrNull() }
+        if (parts.isEmpty()) {
+            return CoeffListValidation.Invalid(CoeffListError.EMPTY)
+        }
+        val coeffs = ArrayList<Double>(parts.size)
+        for (token in parts) {
+            val parsed = token.toDoubleOrNull()
+                ?: return CoeffListValidation.Invalid(CoeffListError.INVALID_TOKEN, token)
+            if (!parsed.isFinite()) {
+                return CoeffListValidation.Invalid(CoeffListError.NON_FINITE, token)
+            }
+            coeffs.add(parsed)
+        }
+        if (requireNonZero && coeffs.all { abs(it) == 0.0 }) {
+            return CoeffListValidation.Invalid(CoeffListError.ALL_ZERO)
+        }
+        return CoeffListValidation.Valid(coeffs)
     }
 
-    fun toLatexDisplay(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return "\\square"
-        return runCatching {
-            val buf = ExprBuffer()
-            buf.setExpression(trimmed)
-            buf.toLatex(showCursor = false).ifBlank { "\\square" }
-        }.getOrElse { trimmed }
+    fun parseCoeffList(raw: String): List<Double> =
+        (parseCoeffListStrict(raw) as? CoeffListValidation.Valid)?.coeffs.orEmpty()
+
+    fun formatPolynomialLatex(coeffs: List<Double>, variable: String = "s"): String {
+        if (coeffs.isEmpty()) return "0"
+        val degree = coeffs.size - 1
+        val sb = StringBuilder()
+        for ((idx, rawCoeff) in coeffs.withIndex()) {
+            if (!rawCoeff.isFinite() || abs(rawCoeff) == 0.0) continue
+            val power = degree - idx
+            val isNegative = rawCoeff < 0.0
+            val magnitude = abs(rawCoeff)
+            if (sb.isEmpty()) {
+                if (isNegative) sb.append("-")
+            } else {
+                sb.append(if (isNegative) " - " else " + ")
+            }
+            val omitCoeff = power > 0 && abs(magnitude - 1.0) < 1e-12
+            if (!omitCoeff) {
+                sb.append(formatParamInput(magnitude))
+            }
+            when (power) {
+                0 -> Unit
+                1 -> sb.append(variable)
+                else -> sb.append(variable).append("^{").append(power).append("}")
+            }
+        }
+        return if (sb.isEmpty()) "0" else sb.toString()
     }
+
+    fun formatTransferFunctionLatex(numRaw: String, denRaw: String): String? {
+        val num = (parseCoeffListStrict(numRaw, requireNonZero = false) as? CoeffListValidation.Valid)?.coeffs
+            ?: return null
+        val den = (parseCoeffListStrict(denRaw, requireNonZero = true) as? CoeffListValidation.Valid)?.coeffs
+            ?: return null
+        return "H(s) = \\frac{${formatPolynomialLatex(num)}}{${formatPolynomialLatex(den)}}"
+    }
+
+    fun toLatexDisplay(raw: String): String = ExprBuffer.toLatexDisplay(raw)
 
     fun sanitizeIncomingExpr(raw: String): String {
         var s = raw.trim()

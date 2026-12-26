@@ -12,7 +12,9 @@ import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
+import com.ahmed.calculus.core.format.NumberFormatter
 import com.ahmed.calculus.core.latex.JLatexMathSanitizer
+import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.core.sympy.SympyResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -164,7 +166,8 @@ object SolutionExporter {
     suspend fun shareSolutionPdf(
         context: Context,
         result: SympyResult,
-        isPt: Boolean = true
+        isPt: Boolean = true,
+        settings: AppSettings = AppSettings()
     ): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             runCatching { JLatexMathAndroid.init(context.applicationContext ?: context) }
@@ -528,18 +531,20 @@ object SolutionExporter {
                     if (isPt) "d/dx — Resolução Passo a Passo" else "d/dx — Step-by-Step Solution",
                     titlePaint
                 )
-                if (result.title.isNotBlank()) {
-                    drawMixedText(result.title, subPaint)
+                val headerTitle = resolveStepHeaderTitle(result.title, result.problemLatex)
+                if (headerTitle.isNotBlank()) {
+                    drawMixedText(headerTitle, subPaint)
                 }
                 if (result.problemLatex.isNotBlank()) {
                     drawLatex(result.problemLatex, 16f, "#0F172A")
                 }
 
                 // Answer summary box (pre-measured for page-safe box fill + border)
-                val ansTex = result.latex.ifBlank { result.result }
+                val ansTex = resolveAnswerLatex(result)
+                val formattedDecimal = NumberFormatter.formatDecimalString(result.decimal, settings)
                 val verif = resolveVerificationText(result, isPt)
                 val hasSummary = ansTex.isNotBlank() ||
-                    result.decimal.isNotBlank() ||
+                    formattedDecimal.isNotBlank() ||
                     verif.isNotBlank() ||
                     result.verificationLatex.isNotBlank()
 
@@ -562,9 +567,9 @@ object SolutionExporter {
                             )?.let(::add)
                         }
 
-                        if (result.decimal.isNotBlank()) {
+                        if (formattedDecimal.isNotBlank()) {
                             measureWrappedText(
-                                "≈ ${result.decimal}",
+                                "≈ $formattedDecimal",
                                 subPaint,
                                 indent = BOX_PAD_X,
                                 rightPadding = BOX_PAD_X
@@ -615,8 +620,11 @@ object SolutionExporter {
                     }
                     if (step.stepLatex.isNotBlank()) {
                         drawLatex(step.stepLatex, 15f, "#0F172A", 10f)
-                    } else if (step.t.isNotBlank()) {
-                        drawMixedText(step.t, bodyPaint, mathSize = 12.5f, indent = 10f)
+                    } else {
+                        val fallbackText = resolveStepFallbackMixedText(step, isPt)
+                        if (fallbackText.isNotBlank()) {
+                            drawMixedText(fallbackText, bodyPaint, mathSize = 12.5f, indent = 10f)
+                        }
                     }
 
                     val microSteps = resolveStepMicroSteps(step, isPt)

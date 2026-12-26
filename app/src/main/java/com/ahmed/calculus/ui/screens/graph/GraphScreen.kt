@@ -11,9 +11,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -29,7 +31,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
@@ -72,11 +73,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.ui.platform.testTag
+import com.ahmed.calculus.ui.UiTestTags
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -95,10 +98,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -113,18 +115,51 @@ import com.ahmed.calculus.ui.components.InlineNumericPad
 import com.ahmed.calculus.ui.components.InlineNumericPadLayout
 import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.components.MathKeypadDock
+import com.ahmed.calculus.ui.components.MixedLatexText
 import com.ahmed.calculus.ui.components.QuickKeypadToken
+import com.ahmed.calculus.ui.theme.LocalAdaptiveLayout
+import com.ahmed.calculus.ui.theme.withTabularNumerals
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
+private val GRAPH_MODES = listOf(
+    GraphMode.TWO_D,
+    GraphMode.IMPLICIT,
+    GraphMode.POLAR,
+    GraphMode.PARAM,
+    GraphMode.THREE_D,
+    GraphMode.BODE
+)
+
+private val CONTROL_SUB_MODES = listOf(
+    ControlSubMode.BODE,
+    ControlSubMode.NYQUIST,
+    ControlSubMode.PHASE
+)
+
+private val TABLE_SUPPORTED_MODES = setOf(
+    GraphMode.TWO_D,
+    GraphMode.POLAR,
+    GraphMode.PARAM
+)
+
+private val TWO_D_GRAPH_MODES = setOf(
+    GraphMode.TWO_D,
+    GraphMode.IMPLICIT,
+    GraphMode.POLAR,
+    GraphMode.PARAM
+)
+
 private val GRAPH_QUICK_TOKENS = listOf(
-    QuickKeypadToken("a", MathKeyToken.Variable("a")),
-    QuickKeypadToken("b", MathKeyToken.Variable("b")),
-    QuickKeypadToken("k", MathKeyToken.Variable("k")),
-    QuickKeypadToken("c", MathKeyToken.Variable("c")),
-    QuickKeypadToken("z", MathKeyToken.Variable("z")),
+    QuickKeypadToken("a", MathKeyToken.Variable("a"), latex = "a"),
+    QuickKeypadToken("b", MathKeyToken.Variable("b"), latex = "b"),
+    QuickKeypadToken("k", MathKeyToken.Variable("k"), latex = "k"),
+    QuickKeypadToken("c", MathKeyToken.Variable("c"), latex = "c"),
+    QuickKeypadToken("z", MathKeyToken.Variable("z"), latex = "z"),
     QuickKeypadToken("=", MathKeyToken.Operator(OpKind.EQ))
 )
 
@@ -140,9 +175,14 @@ fun GraphScreen(
 ) {
     val vm = viewModel
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val renderState = vm.renderState.collectAsStateWithLifecycle()
+    val paramState = vm.paramState.collectAsStateWithLifecycle()
+    val settledViewport = vm.settledViewport.collectAsStateWithLifecycle()
     val strings = AppStrings.forLanguage(settings.language.code)
     val isPt = settings.language.code.startsWith("pt")
     val keyboardController = LocalSoftwareKeyboardController.current
+    val layout = LocalAdaptiveLayout.current
+    val useTwoPane = layout.isTwoPane || layout.isCompactHeight
     val context = LocalContext.current
     val exportScope = rememberCoroutineScope()
     val graphicsLayer = rememberGraphicsLayer()
@@ -154,8 +194,19 @@ fun GraphScreen(
         keyboardController?.hide()
     }
 
+    LaunchedEffect(settings.language.code) {
+        vm.setLanguage(settings.language.code)
+    }
+
     LaunchedEffect(state.keypadVisible) {
         if (state.keypadVisible) {
+            keyboardController?.hide()
+        }
+    }
+
+    LaunchedEffect(editingBoundsParam) {
+        if (editingBoundsParam != null) {
+            vm.pauseParamAnimation()
             keyboardController?.hide()
         }
     }
@@ -167,9 +218,14 @@ fun GraphScreen(
         }
     }
 
-    LaunchedEffect(state.curves, state.params) {
+    LaunchedEffect(state.showTableSheet, state.curves) {
         if (state.showTableSheet) {
-            vm.evaluateTable()
+            vm.paramState
+                .map { it.params }
+                .distinctUntilChanged()
+                .collect {
+                    vm.evaluateTable()
+                }
         }
     }
 
@@ -189,13 +245,16 @@ fun GraphScreen(
     }
 
     Scaffold(
+        modifier = Modifier.testTag(UiTestTags.SCREEN_GRAPH),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
                 navigationIcon = {
                     IconButton(
                         onClick = onOpenDrawer,
-                        modifier = Modifier.size(48.dp)
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag(UiTestTags.NAV_DRAWER_BUTTON)
                     ) {
                         Icon(Icons.Rounded.Menu, contentDescription = strings.openNavigationDrawer)
                     }
@@ -206,15 +265,15 @@ fun GraphScreen(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        val modes = listOf(
-                            GraphMode.TWO_D to strings.graphMode2d,
-                            GraphMode.IMPLICIT to strings.graphModeImplicit,
-                            GraphMode.POLAR to strings.graphModePolar,
-                            GraphMode.PARAM to strings.graphModeParam,
-                            GraphMode.THREE_D to strings.graphMode3d,
-                            GraphMode.BODE to strings.graphModeBode
-                        )
-                        modes.forEach { (mode, label) ->
+                        GRAPH_MODES.forEach { mode ->
+                            val label = when (mode) {
+                                GraphMode.TWO_D -> strings.graphMode2d
+                                GraphMode.IMPLICIT -> strings.graphModeImplicit
+                                GraphMode.POLAR -> strings.graphModePolar
+                                GraphMode.PARAM -> strings.graphModeParam
+                                GraphMode.THREE_D -> strings.graphMode3d
+                                GraphMode.BODE -> strings.graphModeBode
+                            }
                             FilterChip(
                                 selected = state.mode == mode,
                                 onClick = { vm.setMode(mode) },
@@ -230,7 +289,7 @@ fun GraphScreen(
                     }
                 },
                 actions = {
-                    if (state.mode in setOf(GraphMode.TWO_D, GraphMode.POLAR, GraphMode.PARAM)) {
+                    if (state.mode in TABLE_SUPPORTED_MODES) {
                         IconButton(
                             onClick = vm::openTableSheet,
                             modifier = Modifier.size(48.dp)
@@ -305,268 +364,85 @@ fun GraphScreen(
             )
         }
     ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .navigationBarsPadding()
-        ) {
-            // Full-bleed Canvas area
-            Box(
+        val openBoundsForParam: (String) -> Unit = { name ->
+            vm.pauseParamAnimation()
+            editingBoundsParam = name
+        }
+
+        if (useTwoPane) {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .navigationBarsPadding()
             ) {
-                GraphCanvas(
+                GraphCanvasPane(
                     state = state,
-                    isPortuguese = isPt,
+                    renderState = renderState,
+                    settledViewport = settledViewport,
+                    isPt = isPt,
+                    isCompactHeight = layout.isCompactHeight,
+                    strings = strings,
+                    graphicsLayer = graphicsLayer,
+                    pendingPngCapture = pendingPngCapture,
+                    vm = vm,
                     modifier = Modifier
-                        .fillMaxSize()
-                        .drawWithContent {
-                            val capture = pendingPngCapture
-                            if (capture != null && !capture.isCompleted && size.width > 0f && size.height > 0f) {
-                                graphicsLayer.record {
-                                    this@drawWithContent.drawContent()
-                                }
-                                drawLayer(graphicsLayer)
-                                capture.complete(Unit)
-                            } else {
-                                drawContent()
-                            }
-                        },
-                    onCanvasSizeChanged = vm::onCanvasSizeChanged,
-                    onZoomAtWorld = vm::zoomAtWorld,
-                    onPanWorld = vm::panWorld,
-                    onOrbit3d = vm::orbit3d,
-                    onTraceWorldX = vm::traceAtWorldX,
-                    onTraceScreen = vm::traceAtScreen,
-                    onTap2d = vm::inspectPointAtScreen
+                        .weight(0.55f)
+                        .fillMaxHeight()
                 )
-
-                // Floating zoom / reset / trace controls
-                Column(
+                GraphControlsPanel(
+                    state = state,
+                    paramState = paramState,
+                    settings = settings,
+                    strings = strings,
+                    isPt = isPt,
+                    isTwoPane = true,
+                    vm = vm,
+                    onOpenBounds = openBoundsForParam,
                     modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalAlignment = Alignment.End
-                ) {
-                    if (state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) {
-                        SmallFloatingActionButton(
-                            onClick = vm::toggleTraceMode,
-                            modifier = Modifier.size(48.dp),
-                            containerColor = if (state.traceMode) {
-                                MaterialTheme.colorScheme.primaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHigh
-                            }
-                        ) {
-                            Icon(
-                                Icons.Rounded.TrackChanges,
-                                contentDescription = strings.traceReadout
-                            )
-                        }
-                    }
-                    if (state.mode != GraphMode.BODE || state.controlSubMode == ControlSubMode.PHASE) {
-                        SmallFloatingActionButton(
-                            onClick = { vm.zoomCenter(1.35) },
-                            modifier = Modifier.size(48.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        ) {
-                            Icon(Icons.Rounded.ZoomIn, contentDescription = strings.zoomIn)
-                        }
-                        SmallFloatingActionButton(
-                            onClick = { vm.zoomCenter(1.0 / 1.35) },
-                            modifier = Modifier.size(48.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        ) {
-                            Icon(Icons.Rounded.ZoomOut, contentDescription = strings.zoomOut)
-                        }
-                        SmallFloatingActionButton(
-                            onClick = vm::resetViewport,
-                            modifier = Modifier.size(48.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        ) {
-                            Icon(Icons.Rounded.CenterFocusStrong, contentDescription = strings.resetViewport)
-                        }
-                    }
-                }
+                        .weight(0.45f)
+                        .fillMaxHeight()
+                )
             }
-
-            // Docked Collapsible Expression & Parameter Panel
-            Surface(
+        } else {
+            BoxWithConstraints(
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .animateContentSize(),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                tonalElevation = 4.dp,
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .navigationBarsPadding()
             ) {
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    // Panel Header
-                    Row(
+                val panelMaxHeight = computePortraitPanelMaxHeight(
+                    availableHeight = maxHeight,
+                    keypadVisible = state.keypadVisible
+                )
+                Column(modifier = Modifier.fillMaxSize()) {
+                    GraphCanvasPane(
+                        state = state,
+                        renderState = renderState,
+                        settledViewport = settledViewport,
+                        isPt = isPt,
+                        isCompactHeight = layout.isCompactHeight,
+                        strings = strings,
+                        graphicsLayer = graphicsLayer,
+                        pendingPngCapture = pendingPngCapture,
+                        vm = vm,
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                    )
+                    GraphControlsPanel(
+                        state = state,
+                        paramState = paramState,
+                        settings = settings,
+                        strings = strings,
+                        isPt = isPt,
+                        isTwoPane = false,
+                        vm = vm,
+                        onOpenBounds = openBoundsForParam,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .sizeIn(minHeight = 48.dp)
-                            .semantics {
-                                stateDescription = if (state.panelExpanded) {
-                                    strings.expandedState
-                                } else {
-                                    strings.collapsedState
-                                }
-                            }
-                            .clickable(role = Role.Button) { vm.togglePanelExpanded() }
-                            .padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (state.panelExpanded) {
-                                    Icons.Rounded.KeyboardArrowDown
-                                } else {
-                                    Icons.Rounded.KeyboardArrowUp
-                                },
-                                contentDescription = null
-                            )
-                            Text(
-                                text = when (state.mode) {
-                                    GraphMode.TWO_D -> if (isPt) "Funções (${state.curves.size})" else "Functions (${state.curves.size})"
-                                    GraphMode.IMPLICIT -> if (isPt) "Implícita (${state.curves.size})" else "Implicit (${state.curves.size})"
-                                    GraphMode.POLAR -> "r(θ)"
-                                    GraphMode.PARAM -> "(x(t), y(t))"
-                                    GraphMode.THREE_D -> "z = f(x, y)"
-                                    GraphMode.BODE -> strings.graphModeBode
-                                },
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-
-                        if (state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) {
-                            TextButton(onClick = vm::addNewCurve) {
-                                Icon(
-                                    Icons.Rounded.Add,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(4.dp))
-                                Text(strings.addFunction, maxLines = 1)
-                            }
-                        }
-                    }
-
-                    // Pinned compact parameter slider bar (stays visible when expression panel collapses)
-                    if (state.params.isNotEmpty()) {
-                        PinnedParamSliderBar(
-                            params = state.params,
-                            paramConfigs = state.paramConfigs,
-                            playingParam = state.playingParam,
-                            strings = strings,
-                            showBottomDivider = state.panelExpanded,
-                            onTogglePlay = vm::togglePlayParam,
-                            onUpdateParam = { name, value -> vm.updateParam(name, value) },
-                            onOpenBounds = { name -> editingBoundsParam = name }
-                        )
-                    }
-
-                    AnimatedVisibility(visible = state.panelExpanded) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp)
-                        ) {
-                            // Mode-specific expression list
-                            if (state.mode == GraphMode.IMPLICIT) {
-                                ImplicitPresetsStrip(
-                                    isPt = isPt,
-                                    activeExprRaw = state.curves
-                                        .firstOrNull { it.id == state.selectedCurveId }
-                                        ?.exprRaw
-                                        ?: state.curves.firstOrNull()?.exprRaw.orEmpty(),
-                                    onSelectPreset = vm::applyImplicitPreset
-                                )
-                            }
-
-                            if (state.mode == GraphMode.BODE) {
-                                BodeExpressionSection(
-                                    state = state,
-                                    strings = strings,
-                                    isPt = isPt,
-                                    onSelectSubMode = vm::setControlSubMode,
-                                    onEditField = { field -> vm.startEditing(null, field) }
-                                )
-                            } else {
-                                LazyColumn(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(max = if (state.keypadVisible) 136.dp else 210.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    itemsIndexed(state.curves, key = { _, c -> c.id }) { index, curve ->
-                                        val curveError = if (state.mode == GraphMode.THREE_D) {
-                                            state.eval3dResult?.takeIf { !it.ok }?.error
-                                        } else {
-                                            state.eval2dResult?.curves
-                                                ?.firstOrNull { it.id == curve.id }
-                                                ?.error
-                                        }
-                                        CurveCard(
-                                            index = index,
-                                            curve = curve,
-                                            mode = state.mode,
-                                            isSelected = state.selectedCurveId == curve.id,
-                                            keypadVisible = state.keypadVisible,
-                                            editingField = state.editingField,
-                                            errorText = curveError,
-                                            strings = strings,
-                                            onEditExprX = { vm.startEditing(curve.id, GraphEditField.EXPR_X) },
-                                            onEditExprY = { vm.startEditing(curve.id, GraphEditField.EXPR_Y) },
-                                            onEditIntA = { vm.startEditing(curve.id, GraphEditField.INTEGRAL_A) },
-                                            onEditIntB = { vm.startEditing(curve.id, GraphEditField.INTEGRAL_B) },
-                                            onEditTMin = { vm.startEditing(curve.id, GraphEditField.DOMAIN_T_MIN) },
-                                            onEditTMax = { vm.startEditing(curve.id, GraphEditField.DOMAIN_T_MAX) },
-                                            onToggleVisible = { vm.toggleCurveVisible(curve.id) },
-                                            onToggleDeriv = { vm.toggleDerivative(curve.id) },
-                                            onToggleIntegral = { vm.toggleIntegral(curve.id) },
-                                            onDelete = { vm.deleteCurve(curve.id) },
-                                            canDelete = state.curves.size > 1
-                                        )
-                                    }
-                                }
-                                if (state.mode == GraphMode.THREE_D) {
-                                    Spacer(Modifier.height(6.dp))
-                                    Domain3dRow(
-                                        xMinRaw = state.domain3dXMin,
-                                        xMaxRaw = state.domain3dXMax,
-                                        yMinRaw = state.domain3dYMin,
-                                        yMaxRaw = state.domain3dYMax,
-                                        activeField = if (state.keypadVisible) state.editingField else null,
-                                        onEditField = { field -> vm.startEditing(null, field) }
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.height(6.dp))
-                        }
-                    }
-
-                    // Dedicated Compose MathKeypad (NEVER opens system QWERTY keyboard)
-                    AnimatedVisibility(visible = state.keypadVisible) {
-                        MathKeypadDock(
-                            editorLatex = state.editorLatex,
-                            settings = settings,
-                            strings = strings,
-                            quickTokens = GRAPH_QUICK_TOKENS,
-                            onHide = vm::closeKeypad,
-                            onInsertToken = vm::onInsertToken,
-                            onBackspace = vm::onBackspace,
-                            onClear = vm::onClearEditor,
-                            onSubmit = vm::onSubmitEditor
-                        )
-                    }
+                            .heightIn(max = panelMaxHeight)
+                    )
                 }
             }
         }
@@ -584,44 +460,501 @@ fun GraphScreen(
     }
 
     editingBoundsParam?.let { paramName ->
-        val config = state.paramConfigs[paramName]
-        if (config == null) {
-            editingBoundsParam = null
-        } else {
-            ParamBoundsDialog(
-                paramName = paramName,
-                config = config,
-                strings = strings,
-                onDismiss = { editingBoundsParam = null },
-                onApply = { validated ->
-                    if (vm.updateParamConfig(
-                            name = paramName,
-                            min = validated.min,
-                            max = validated.max,
-                            step = validated.step,
-                            value = validated.value
-                        )
-                    ) {
-                        editingBoundsParam = null
+        ParamBoundsDialogHost(
+            paramName = paramName,
+            paramState = paramState,
+            decimalSeparator = settings.decimalSeparator,
+            strings = strings,
+            onDismiss = { editingBoundsParam = null },
+            onApply = { validated ->
+                if (vm.updateParamConfig(
+                        name = paramName,
+                        min = validated.min,
+                        max = validated.max,
+                        step = validated.step,
+                        value = validated.value
+                    )
+                ) {
+                    editingBoundsParam = null
+                }
+            }
+        )
+    }
+}
+
+internal fun computePortraitPanelMaxHeight(
+    availableHeight: Dp,
+    keypadVisible: Boolean
+): Dp {
+    val minCanvasHeight = (availableHeight * 0.32f).coerceIn(140.dp, 240.dp)
+    val maxPanelFraction = if (keypadVisible) 0.68f else 0.55f
+    return minOf(
+        availableHeight - minCanvasHeight,
+        availableHeight * maxPanelFraction
+    ).coerceAtLeast(180.dp)
+}
+
+internal fun resolveGraph3dError(
+    error: String?,
+    strings: com.ahmed.calculus.core.i18n.UiStrings
+): String? = when (error) {
+    null -> null
+    GraphViewModel.ERROR_INVALID_3D_DOMAIN -> strings.graph3dInvalidDomainError
+    else -> error
+}
+
+@Composable
+private fun GraphCanvasPane(
+    state: GraphUiState,
+    renderState: State<GraphRenderState>,
+    settledViewport: State<GraphViewport>,
+    isPt: Boolean,
+    isCompactHeight: Boolean,
+    strings: com.ahmed.calculus.core.i18n.UiStrings,
+    graphicsLayer: androidx.compose.ui.graphics.layer.GraphicsLayer,
+    pendingPngCapture: CompletableDeferred<Unit>?,
+    vm: GraphViewModel,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier) {
+        GraphCanvas(
+            state = state,
+            renderState = renderState,
+            settledViewport = settledViewport,
+            isPortuguese = isPt,
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithContent {
+                    val capture = pendingPngCapture
+                    if (capture != null && !capture.isCompleted && size.width > 0f && size.height > 0f) {
+                        graphicsLayer.record {
+                            this@drawWithContent.drawContent()
+                        }
+                        drawLayer(graphicsLayer)
+                        capture.complete(Unit)
+                    } else {
+                        drawContent()
+                    }
+                },
+            onCanvasSizeChanged = vm::onCanvasSizeChanged,
+            onZoomAtWorld = vm::zoomAtWorld,
+            onPanWorld = vm::panWorld,
+            onOrbit3d = vm::orbit3d,
+            onTraceWorldX = vm::traceAtWorldX,
+            onTraceScreen = vm::traceAtScreen,
+            onTap2d = vm::inspectPointAtScreen
+        )
+
+        GraphFloatingControls(
+            state = state,
+            isCompactHeight = isCompactHeight,
+            strings = strings,
+            vm = vm,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(if (isCompactHeight) 8.dp else 12.dp)
+        )
+    }
+}
+
+private data class GraphFabAction(
+    val icon: androidx.compose.ui.graphics.vector.ImageVector,
+    val contentDescription: String,
+    val isActive: Boolean = false,
+    val onClick: () -> Unit
+)
+
+@Composable
+private fun GraphFloatingControls(
+    state: GraphUiState,
+    isCompactHeight: Boolean,
+    strings: com.ahmed.calculus.core.i18n.UiStrings,
+    vm: GraphViewModel,
+    modifier: Modifier = Modifier
+) {
+    val actions = buildList {
+        if (state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) {
+            add(
+                GraphFabAction(
+                    icon = Icons.Rounded.TrackChanges,
+                    contentDescription = strings.traceReadout,
+                    isActive = state.traceMode,
+                    onClick = vm::toggleTraceMode
+                )
+            )
+        }
+        if (state.mode != GraphMode.BODE || state.controlSubMode == ControlSubMode.PHASE) {
+            add(
+                GraphFabAction(
+                    icon = Icons.Rounded.ZoomIn,
+                    contentDescription = strings.zoomIn,
+                    onClick = { vm.zoomCenter(1.35) }
+                )
+            )
+            add(
+                GraphFabAction(
+                    icon = Icons.Rounded.ZoomOut,
+                    contentDescription = strings.zoomOut,
+                    onClick = { vm.zoomCenter(1.0 / 1.35) }
+                )
+            )
+            add(
+                GraphFabAction(
+                    icon = Icons.Rounded.CenterFocusStrong,
+                    contentDescription = strings.resetViewport,
+                    onClick = vm::resetViewport
+                )
+            )
+        }
+    }
+    if (actions.isEmpty()) return
+
+    if (isCompactHeight) {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.End
+        ) {
+            actions.chunked(2).forEach { rowActions ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    rowActions.forEach { action ->
+                        GraphSmallFab(action)
                     }
                 }
-            )
+            }
+        }
+    } else {
+        Column(
+            modifier = modifier,
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalAlignment = Alignment.End
+        ) {
+            actions.forEach { action ->
+                GraphSmallFab(action)
+            }
         }
     }
 }
 
 @Composable
+private fun GraphSmallFab(action: GraphFabAction) {
+    SmallFloatingActionButton(
+        onClick = action.onClick,
+        modifier = Modifier.size(48.dp),
+        containerColor = if (action.isActive) {
+            MaterialTheme.colorScheme.primaryContainer
+        } else {
+            MaterialTheme.colorScheme.surfaceContainerHigh
+        }
+    ) {
+        Icon(
+            imageVector = action.icon,
+            contentDescription = action.contentDescription
+        )
+    }
+}
+
+@Composable
+private fun GraphControlsPanel(
+    state: GraphUiState,
+    paramState: State<GraphParamState>,
+    settings: AppSettings,
+    strings: com.ahmed.calculus.core.i18n.UiStrings,
+    isPt: Boolean,
+    isTwoPane: Boolean,
+    vm: GraphViewModel,
+    onOpenBounds: (String) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val panelScrollState = rememberScrollState()
+    val useOuterPanelScroll = isTwoPane || state.keypadVisible
+
+    LaunchedEffect(state.keypadVisible) {
+        if (state.keypadVisible) {
+            panelScrollState.animateScrollTo(panelScrollState.maxValue)
+        }
+    }
+
+    Surface(
+        modifier = modifier.animateContentSize(),
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        tonalElevation = 4.dp,
+        shape = if (isTwoPane) {
+            RoundedCornerShape(topStart = 20.dp, bottomStart = 20.dp)
+        } else {
+            RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+        }
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(
+                    if (useOuterPanelScroll) {
+                        Modifier.verticalScroll(panelScrollState)
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            // Panel Header
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .sizeIn(minHeight = 48.dp)
+                    .semantics {
+                        stateDescription = if (state.panelExpanded) {
+                            strings.expandedState
+                        } else {
+                            strings.collapsedState
+                        }
+                    }
+                    .clickable(role = Role.Button) { vm.togglePanelExpanded() }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (state.panelExpanded) {
+                            Icons.Rounded.KeyboardArrowDown
+                        } else {
+                            Icons.Rounded.KeyboardArrowUp
+                        },
+                        contentDescription = null
+                    )
+                    val headerLatex = when (state.mode) {
+                        GraphMode.POLAR -> "r(\\theta)"
+                        GraphMode.PARAM -> "(x(t),\\, y(t))"
+                        GraphMode.THREE_D -> "z = f(x, y)"
+                        else -> null
+                    }
+                    if (headerLatex != null) {
+                        LatexView(
+                            tex = headerLatex,
+                            textSizeSp = 15f,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            displayMode = false,
+                            paddingPx = 1,
+                            scaleWithMathFont = false
+                        )
+                    } else {
+                        Text(
+                            text = when (state.mode) {
+                                GraphMode.TWO_D -> if (isPt) "Funções (${state.curves.size})" else "Functions (${state.curves.size})"
+                                GraphMode.IMPLICIT -> if (isPt) "Implícita (${state.curves.size})" else "Implicit (${state.curves.size})"
+                                GraphMode.BODE -> strings.graphModeBode
+                                else -> ""
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                }
+
+                if (state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) {
+                    TextButton(onClick = vm::addNewCurve) {
+                        Icon(
+                            Icons.Rounded.Add,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(strings.addFunction, maxLines = 1)
+                    }
+                }
+            }
+
+            // Pinned compact parameter slider bar (isolated child composable on paramState)
+            PinnedParamSliderBar(
+                paramState = paramState,
+                playingParam = state.playingParam,
+                strings = strings,
+                showBottomDivider = state.panelExpanded,
+                scrollable = !useOuterPanelScroll,
+                onTogglePlay = vm::togglePlayParam,
+                onUpdateParam = { name, value -> vm.updateParam(name, value) },
+                onOpenBounds = onOpenBounds
+            )
+
+            AnimatedVisibility(visible = state.panelExpanded) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp)
+                ) {
+                    // Mode-specific expression list
+                    if (state.mode == GraphMode.IMPLICIT) {
+                        ImplicitPresetsStrip(
+                            isPt = isPt,
+                            activeExprRaw = state.curves
+                                .firstOrNull { it.id == state.selectedCurveId }
+                                ?.exprRaw
+                                ?: state.curves.firstOrNull()?.exprRaw.orEmpty(),
+                            onSelectPreset = vm::applyImplicitPreset
+                        )
+                    }
+
+                    if (state.mode == GraphMode.BODE) {
+                        BodeExpressionSection(
+                            state = state,
+                            strings = strings,
+                            isPt = isPt,
+                            onSelectSubMode = vm::setControlSubMode,
+                            onEditField = { field -> vm.startEditing(null, field) }
+                        )
+                    } else {
+                        if (useOuterPanelScroll) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                state.curves.forEachIndexed { index, curve ->
+                                    val curveError = if (state.mode == GraphMode.THREE_D) {
+                                        resolveGraph3dError(state.eval3dError?.takeIf { it.isNotBlank() }, strings)
+                                    } else {
+                                        state.curveErrors[curve.id]
+                                    }
+                                    CurveCard(
+                                        index = index,
+                                        curve = curve,
+                                        mode = state.mode,
+                                        isSelected = state.selectedCurveId == curve.id,
+                                        keypadVisible = state.keypadVisible,
+                                        editingField = state.editingField,
+                                        errorText = curveError,
+                                        strings = strings,
+                                        onEditExprX = { vm.startEditing(curve.id, GraphEditField.EXPR_X) },
+                                        onEditExprY = { vm.startEditing(curve.id, GraphEditField.EXPR_Y) },
+                                        onEditIntA = { vm.startEditing(curve.id, GraphEditField.INTEGRAL_A) },
+                                        onEditIntB = { vm.startEditing(curve.id, GraphEditField.INTEGRAL_B) },
+                                        onEditTMin = { vm.startEditing(curve.id, GraphEditField.DOMAIN_T_MIN) },
+                                        onEditTMax = { vm.startEditing(curve.id, GraphEditField.DOMAIN_T_MAX) },
+                                        onToggleVisible = { vm.toggleCurveVisible(curve.id) },
+                                        onToggleDeriv = { vm.toggleDerivative(curve.id) },
+                                        onToggleIntegral = { vm.toggleIntegral(curve.id) },
+                                        onDelete = { vm.deleteCurve(curve.id) },
+                                        canDelete = state.curves.size > 1
+                                    )
+                                }
+                            }
+                        } else {
+                            LazyColumn(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 210.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                itemsIndexed(state.curves, key = { _, c -> c.id }) { index, curve ->
+                                    val curveError = if (state.mode == GraphMode.THREE_D) {
+                                        resolveGraph3dError(state.eval3dError?.takeIf { it.isNotBlank() }, strings)
+                                    } else {
+                                        state.curveErrors[curve.id]
+                                    }
+                                    CurveCard(
+                                        index = index,
+                                        curve = curve,
+                                        mode = state.mode,
+                                        isSelected = state.selectedCurveId == curve.id,
+                                        keypadVisible = state.keypadVisible,
+                                        editingField = state.editingField,
+                                        errorText = curveError,
+                                        strings = strings,
+                                        onEditExprX = { vm.startEditing(curve.id, GraphEditField.EXPR_X) },
+                                        onEditExprY = { vm.startEditing(curve.id, GraphEditField.EXPR_Y) },
+                                        onEditIntA = { vm.startEditing(curve.id, GraphEditField.INTEGRAL_A) },
+                                        onEditIntB = { vm.startEditing(curve.id, GraphEditField.INTEGRAL_B) },
+                                        onEditTMin = { vm.startEditing(curve.id, GraphEditField.DOMAIN_T_MIN) },
+                                        onEditTMax = { vm.startEditing(curve.id, GraphEditField.DOMAIN_T_MAX) },
+                                        onToggleVisible = { vm.toggleCurveVisible(curve.id) },
+                                        onToggleDeriv = { vm.toggleDerivative(curve.id) },
+                                        onToggleIntegral = { vm.toggleIntegral(curve.id) },
+                                        onDelete = { vm.deleteCurve(curve.id) },
+                                        canDelete = state.curves.size > 1
+                                    )
+                                }
+                            }
+                        }
+                        if (state.mode == GraphMode.THREE_D) {
+                            Spacer(Modifier.height(6.dp))
+                            Domain3dRow(
+                                xMinRaw = state.domain3dXMin,
+                                xMaxRaw = state.domain3dXMax,
+                                yMinRaw = state.domain3dYMin,
+                                yMaxRaw = state.domain3dYMax,
+                                activeField = if (state.keypadVisible) state.editingField else null,
+                                onEditField = { field -> vm.startEditing(null, field) }
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                }
+            }
+
+            // Dedicated Compose MathKeypad (NEVER opens system QWERTY keyboard)
+            AnimatedVisibility(visible = state.keypadVisible) {
+                MathKeypadDock(
+                    editorLatex = state.editorLatex,
+                    settings = settings,
+                    strings = strings,
+                    quickTokens = GRAPH_QUICK_TOKENS,
+                    onHide = vm::closeKeypad,
+                    onInsertToken = vm::onInsertToken,
+                    onBackspace = vm::onBackspace,
+                    onClear = vm::onClearEditor,
+                    onSubmit = vm::onSubmitEditor,
+                    cursorProgress = state.editorCursorProgress
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParamBoundsDialogHost(
+    paramName: String,
+    paramState: State<GraphParamState>,
+    decimalSeparator: com.ahmed.calculus.core.settings.DecimalSeparator,
+    strings: com.ahmed.calculus.core.i18n.UiStrings,
+    onDismiss: () -> Unit,
+    onApply: (ParamConfig) -> Unit
+) {
+    val config = paramState.value.paramConfigs[paramName]
+    if (config == null) {
+        LaunchedEffect(paramName) { onDismiss() }
+        return
+    }
+    ParamBoundsDialog(
+        paramName = paramName,
+        config = config,
+        decimalSeparator = decimalSeparator,
+        strings = strings,
+        onDismiss = onDismiss,
+        onApply = onApply
+    )
+}
+
+@Composable
 private fun PinnedParamSliderBar(
-    params: Map<String, Double>,
-    paramConfigs: Map<String, ParamConfig>,
+    paramState: State<GraphParamState>,
     playingParam: String?,
     strings: com.ahmed.calculus.core.i18n.UiStrings,
     showBottomDivider: Boolean,
+    scrollable: Boolean = true,
     onTogglePlay: (String) -> Unit,
     onUpdateParam: (String, Double) -> Unit,
     onOpenBounds: (String) -> Unit
 ) {
-    val tabularLabelStyle = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum")
+    val currentParamState = paramState.value
+    val params = currentParamState.params
+    if (params.isEmpty()) return
+    val paramConfigs = currentParamState.paramConfigs
+    val tabularLabelStyle = MaterialTheme.typography.labelMedium.withTabularNumerals()
 
     Column(
         modifier = Modifier
@@ -637,8 +970,15 @@ private fun PinnedParamSliderBar(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(max = 104.dp)
-                .verticalScroll(rememberScrollState())
+                .then(
+                    if (scrollable) {
+                        Modifier
+                            .heightIn(max = 104.dp)
+                            .verticalScroll(rememberScrollState())
+                    } else {
+                        Modifier
+                    }
+                )
                 .padding(bottom = if (showBottomDivider) 6.dp else 8.dp),
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
@@ -721,18 +1061,32 @@ private fun PinnedParamSliderBar(
     }
 }
 
+private enum class ParamBoundsField {
+    MIN,
+    MAX,
+    STEP,
+    VALUE
+}
+
 @Composable
 private fun ParamBoundsDialog(
     paramName: String,
     config: ParamConfig,
+    decimalSeparator: DecimalSeparator,
     strings: com.ahmed.calculus.core.i18n.UiStrings,
     onDismiss: () -> Unit,
     onApply: (ParamConfig) -> Unit
 ) {
+    val keyboardController = LocalSoftwareKeyboardController.current
     var minText by remember(paramName) { mutableStateOf(GraphExprHelper.formatParamInput(config.min)) }
     var maxText by remember(paramName) { mutableStateOf(GraphExprHelper.formatParamInput(config.max)) }
     var stepText by remember(paramName) { mutableStateOf(GraphExprHelper.formatParamInput(config.step)) }
     var valueText by remember(paramName) { mutableStateOf(GraphExprHelper.formatParamInput(config.value)) }
+    var activeField by remember(paramName) { mutableStateOf(ParamBoundsField.MIN) }
+
+    LaunchedEffect(Unit) {
+        keyboardController?.hide()
+    }
 
     val validation = ParamConfig.parseAndValidate(
         minText = minText,
@@ -748,7 +1102,18 @@ private fun ParamBoundsDialog(
             ParamBoundsError.INVALID_NUMBER -> strings.paramBoundsErrorNumber
         }
     }
-    val tabularInputStyle = MaterialTheme.typography.bodyMedium.copy(fontFeatureSettings = "tnum")
+    val minError = validation is ParamBoundsValidation.Invalid &&
+        (validation.error == ParamBoundsError.MIN_GE_MAX ||
+            GraphExprHelper.parseBoundScalar(minText.replace(',', '.')) == null)
+    val maxError = validation is ParamBoundsValidation.Invalid &&
+        (validation.error == ParamBoundsError.MIN_GE_MAX ||
+            GraphExprHelper.parseBoundScalar(maxText.replace(',', '.')) == null)
+    val stepError = validation is ParamBoundsValidation.Invalid &&
+        (validation.error == ParamBoundsError.NEGATIVE_STEP ||
+            (stepText.isNotBlank() &&
+                GraphExprHelper.parseBoundScalar(stepText.replace(',', '.')) == null))
+    val valueError = validation is ParamBoundsValidation.Invalid &&
+        GraphExprHelper.parseBoundScalar(valueText.replace(',', '.')) == null
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -763,41 +1128,35 @@ private fun ParamBoundsDialog(
         },
         text = {
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = minText,
-                        onValueChange = { minText = it },
-                        label = { Text(strings.paramMin) },
-                        singleLine = true,
-                        isError = validation is ParamBoundsValidation.Invalid &&
-                            (validation.error == ParamBoundsError.MIN_GE_MAX ||
-                                GraphExprHelper.parseBoundScalar(minText.replace(',', '.')) == null),
-                        textStyle = tabularInputStyle,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii,
-                            imeAction = ImeAction.Next
-                        ),
+                    ParamBoundPill(
+                        label = strings.paramMin,
+                        value = GraphExprHelper.formatBoundDisplay(minText, "—"),
+                        selected = activeField == ParamBoundsField.MIN,
+                        isError = minError,
+                        onClick = {
+                            keyboardController?.hide()
+                            activeField = ParamBoundsField.MIN
+                        },
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
-                        value = maxText,
-                        onValueChange = { maxText = it },
-                        label = { Text(strings.paramMax) },
-                        singleLine = true,
-                        isError = validation is ParamBoundsValidation.Invalid &&
-                            (validation.error == ParamBoundsError.MIN_GE_MAX ||
-                                GraphExprHelper.parseBoundScalar(maxText.replace(',', '.')) == null),
-                        textStyle = tabularInputStyle,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii,
-                            imeAction = ImeAction.Next
-                        ),
+                    ParamBoundPill(
+                        label = strings.paramMax,
+                        value = GraphExprHelper.formatBoundDisplay(maxText, "—"),
+                        selected = activeField == ParamBoundsField.MAX,
+                        isError = maxError,
+                        onClick = {
+                            keyboardController?.hide()
+                            activeField = ParamBoundsField.MAX
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -805,34 +1164,26 @@ private fun ParamBoundsDialog(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    OutlinedTextField(
-                        value = stepText,
-                        onValueChange = { stepText = it },
-                        label = { Text(strings.paramStep) },
-                        singleLine = true,
-                        isError = validation is ParamBoundsValidation.Invalid &&
-                            (validation.error == ParamBoundsError.NEGATIVE_STEP ||
-                                (stepText.isNotBlank() &&
-                                    GraphExprHelper.parseBoundScalar(stepText.replace(',', '.')) == null)),
-                        textStyle = tabularInputStyle,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii,
-                            imeAction = ImeAction.Next
-                        ),
+                    ParamBoundPill(
+                        label = strings.paramStep,
+                        value = GraphExprHelper.formatBoundDisplay(stepText, "—"),
+                        selected = activeField == ParamBoundsField.STEP,
+                        isError = stepError,
+                        onClick = {
+                            keyboardController?.hide()
+                            activeField = ParamBoundsField.STEP
+                        },
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
-                        value = valueText,
-                        onValueChange = { valueText = it },
-                        label = { Text(strings.paramValue) },
-                        singleLine = true,
-                        isError = validation is ParamBoundsValidation.Invalid &&
-                            GraphExprHelper.parseBoundScalar(valueText.replace(',', '.')) == null,
-                        textStyle = tabularInputStyle,
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Ascii,
-                            imeAction = ImeAction.Done
-                        ),
+                    ParamBoundPill(
+                        label = strings.paramValue,
+                        value = GraphExprHelper.formatBoundDisplay(valueText, "—"),
+                        selected = activeField == ParamBoundsField.VALUE,
+                        isError = valueError,
+                        onClick = {
+                            keyboardController?.hide()
+                            activeField = ParamBoundsField.VALUE
+                        },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -843,6 +1194,25 @@ private fun ParamBoundsDialog(
                         color = MaterialTheme.colorScheme.error
                     )
                 }
+                InlineNumericPad(
+                    actionLabel = strings.apply,
+                    decimalSeparator = decimalSeparator,
+                    layout = InlineNumericPadLayout.GRAPH,
+                    onKey = { rawKey ->
+                        val key = mapRawInlineNumericKey(rawKey) ?: return@InlineNumericPad
+                        when (activeField) {
+                            ParamBoundsField.MIN -> minText = applyInlineNumericKey(minText, key)
+                            ParamBoundsField.MAX -> maxText = applyInlineNumericKey(maxText, key)
+                            ParamBoundsField.STEP -> stepText = applyInlineNumericKey(stepText, key)
+                            ParamBoundsField.VALUE -> valueText = applyInlineNumericKey(valueText, key)
+                        }
+                    },
+                    onAction = {
+                        if (validation is ParamBoundsValidation.Valid) {
+                            onApply(validation.config)
+                        }
+                    }
+                )
             }
         },
         dismissButton = {
@@ -866,6 +1236,65 @@ private fun ParamBoundsDialog(
 }
 
 @Composable
+private fun ParamBoundPill(
+    label: String,
+    value: String,
+    selected: Boolean,
+    isError: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val borderColor = when {
+        isError -> MaterialTheme.colorScheme.error
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f)
+    }
+    val labelColor = when {
+        isError -> MaterialTheme.colorScheme.error
+        selected -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(10.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.surfaceContainerHighest
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        modifier = modifier
+            .sizeIn(minHeight = 48.dp)
+            .border(
+                width = if (selected || isError) 1.5.dp else 1.dp,
+                color = borderColor,
+                shape = RoundedCornerShape(10.dp)
+            )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                color = labelColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = value,
+                style = MaterialTheme.typography.labelLarge.withTabularNumerals(),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
 private fun ImplicitPresetsStrip(
     isPt: Boolean,
     activeExprRaw: String,
@@ -873,8 +1302,8 @@ private fun ImplicitPresetsStrip(
 ) {
     val presets = listOf(
         (if (isPt) "Círculo" else "Circle") to "x^2 + y^2 = 9",
-        (if (isPt) "Hipérbole x^2 - y^2 = 1" else "Hyperbola x^2 - y^2 = 1") to "x^2 - y^2 = 1",
-        (if (isPt) "Lemniscata (x^2+y^2)^2 = 8*(x^2-y^2)" else "Lemniscate (x^2+y^2)^2 = 8*(x^2-y^2)") to
+        (if (isPt) "Hipérbole \$x^{2}-y^{2}=1\$" else "Hyperbola \$x^{2}-y^{2}=1\$") to "x^2 - y^2 = 1",
+        (if (isPt) "Lemniscata \$(x^{2}+y^{2})^{2}=8(x^{2}-y^{2})\$" else "Lemniscate \$(x^{2}+y^{2})^{2}=8(x^{2}-y^{2})\$") to
             "(x^2+y^2)^2 = 8*(x^2-y^2)"
     )
     val activeCompact = activeExprRaw.filterNot { it.isWhitespace() }
@@ -892,10 +1321,14 @@ private fun ImplicitPresetsStrip(
                 selected = isSelected,
                 onClick = { onSelectPreset(expr) },
                 label = {
-                    Text(
+                    MixedLatexText(
                         text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        maxLines = 1
+                        textStyle = MaterialTheme.typography.labelMedium,
+                        textSizeSp = 12f,
+                        mathSizeSp = 12.5f,
+                        singleLine = true,
+                        paddingPx = 1,
+                        scaleWithMathFont = false
                     )
                 }
             )
@@ -1016,15 +1449,7 @@ private fun TableOfValuesSheet(
                     layout = InlineNumericPadLayout.GRAPH,
                     onKey = { rawKey ->
                         val field = activeField ?: return@InlineNumericPad
-                        val key = when {
-                            rawKey == "DEL" -> InlineNumericKey.Backspace
-                            rawKey == "π" -> InlineNumericKey.Pi
-                            rawKey == "/" -> InlineNumericKey.Slash
-                            rawKey == "-" -> InlineNumericKey.Minus
-                            rawKey == "." || rawKey == "," -> InlineNumericKey.Dot
-                            rawKey.length == 1 && rawKey[0].isDigit() -> InlineNumericKey.Digit(rawKey[0])
-                            else -> return@InlineNumericPad
-                        }
+                        val key = mapRawInlineNumericKey(rawKey) ?: return@InlineNumericPad
                         when (field) {
                             TableRangeField.START -> onRangeChange(
                                 applyInlineNumericKey(state.tableStart, key),
@@ -1243,19 +1668,22 @@ private fun CurveCard(
                 )
                 Spacer(Modifier.width(8.dp))
 
-                val prefix = when (mode) {
-                    GraphMode.TWO_D -> "f${index + 1}(x) ="
+                val prefixLatex = when (mode) {
+                    GraphMode.TWO_D -> GraphExprHelper.twoDCurvePrefixLatex(curve.exprRaw, index)
                     GraphMode.IMPLICIT -> if (curve.exprRaw.contains('=')) "" else "F(x,y) ="
-                    GraphMode.POLAR -> "r(θ) ="
+                    GraphMode.POLAR -> "r(\\theta) ="
                     GraphMode.PARAM -> "x(t) ="
                     GraphMode.THREE_D -> "z ="
                     GraphMode.BODE -> ""
                 }
-                if (prefix.isNotEmpty()) {
-                    Text(
-                        text = prefix,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (prefixLatex.isNotEmpty()) {
+                    LatexView(
+                        tex = prefixLatex,
+                        textSizeSp = 14f,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        displayMode = false,
+                        paddingPx = 1,
+                        scaleWithMathFont = false
                     )
                     Spacer(Modifier.width(6.dp))
                 }
@@ -1285,6 +1713,8 @@ private fun CurveCard(
                 }
             }
 
+            val isExplicitTwoD = mode == GraphMode.TWO_D && GraphExprHelper.isExplicitTwoDCurve(curve.exprRaw)
+
             // Second row: derivative/integral chips on left, dedicated 48dp visibility & delete buttons on right
             Row(
                 modifier = Modifier
@@ -1297,7 +1727,7 @@ private fun CurveCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (mode == GraphMode.TWO_D && !GraphExprHelper.containsVarY(curve.exprRaw) && !curve.exprRaw.contains('=')) {
+                    if (isExplicitTwoD) {
                         FilterChip(
                             selected = curve.showDeriv,
                             onClick = onToggleDeriv,
@@ -1339,15 +1769,19 @@ private fun CurveCard(
                         .fillMaxWidth()
                         .padding(start = 20.dp, top = 4.dp)
                 ) {
-                    Text(
-                        text = "y(t) =",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    LatexView(
+                        tex = "y(t) =",
+                        textSizeSp = 14f,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        displayMode = false,
+                        paddingPx = 1,
+                        scaleWithMathFont = false
                     )
                     Spacer(Modifier.width(6.dp))
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .sizeIn(minHeight = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(
                                 if (isSelected && editingField == GraphEditField.EXPR_Y) {
@@ -1358,7 +1792,8 @@ private fun CurveCard(
                             )
                             .clickable(onClick = onEditExprY)
                             .padding(vertical = 4.dp, horizontal = 4.dp)
-                            .horizontalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState()),
+                        contentAlignment = Alignment.CenterStart
                     ) {
                         LatexView(
                             tex = GraphExprHelper.toLatexDisplay(curve.exprYRaw),
@@ -1369,7 +1804,7 @@ private fun CurveCard(
                 }
             }
 
-            if (mode == GraphMode.TWO_D && curve.integralEnabled) {
+            if (isExplicitTwoD && curve.integralEnabled) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1377,40 +1812,38 @@ private fun CurveCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    LatexView(
+                        tex = "\\int",
+                        textSizeSp = 14f,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        displayMode = false,
+                        paddingPx = 1,
+                        fallbackText = "∫",
+                        scaleWithMathFont = false
+                    )
                     Text(
-                        text = "∫ [",
+                        text = "[",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Surface(
-                        onClick = onEditIntA,
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Text(
-                            text = curve.integralA.ifBlank { "a" },
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+                    DomainPill(
+                        text = GraphExprHelper.formatBoundDisplay(curve.integralA, "a"),
+                        isActive = isSelected && keypadVisible && editingField == GraphEditField.INTEGRAL_A,
+                        onClick = onEditIntA
+                    )
                     Text(",", style = MaterialTheme.typography.labelMedium)
-                    Surface(
-                        onClick = onEditIntB,
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        Text(
-                            text = curve.integralB.ifBlank { "b" },
-                            style = MaterialTheme.typography.labelMedium,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+                    DomainPill(
+                        text = GraphExprHelper.formatBoundDisplay(curve.integralB, "b"),
+                        isActive = isSelected && keypadVisible && editingField == GraphEditField.INTEGRAL_B,
+                        onClick = onEditIntB
+                    )
                     Text("]", style = MaterialTheme.typography.labelMedium)
                 }
             }
 
             if (mode == GraphMode.POLAR || mode == GraphMode.PARAM) {
-                val paramSymbol = if (mode == GraphMode.POLAR) "θ" else "t"
+                val paramTex = if (mode == GraphMode.POLAR) "\\theta \\in" else "t \\in"
+                val paramFallback = if (mode == GraphMode.POLAR) "θ ∈" else "t ∈"
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1418,8 +1851,17 @@ private fun CurveCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    LatexView(
+                        tex = paramTex,
+                        textSizeSp = 13.5f,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        displayMode = false,
+                        paddingPx = 1,
+                        fallbackText = paramFallback,
+                        scaleWithMathFont = false
+                    )
                     Text(
-                        text = "$paramSymbol ∈ [",
+                        text = "[",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -1486,11 +1928,12 @@ private fun BodeExpressionSection(
             modifier = Modifier.horizontalScroll(rememberScrollState()),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            listOf(
-                ControlSubMode.BODE to strings.controlBode,
-                ControlSubMode.NYQUIST to strings.controlNyquist,
-                ControlSubMode.PHASE to strings.controlPhase
-            ).forEach { (sub, label) ->
+            CONTROL_SUB_MODES.forEach { sub ->
+                val label = when (sub) {
+                    ControlSubMode.BODE -> strings.controlBode
+                    ControlSubMode.NYQUIST -> strings.controlNyquist
+                    ControlSubMode.PHASE -> strings.controlPhase
+                }
                 FilterChip(
                     selected = state.controlSubMode == sub,
                     onClick = { onSelectSubMode(sub) },
@@ -1502,32 +1945,71 @@ private fun BodeExpressionSection(
         if (state.controlSubMode == ControlSubMode.PHASE) {
             ControlInputRow(
                 label = "dx/dt =",
+                labelLatex = "\\frac{dx}{dt} =",
                 value = state.phaseDx,
                 isActive = state.keypadVisible && state.editingField == GraphEditField.PHASE_DX,
                 onClick = { onEditField(GraphEditField.PHASE_DX) }
             )
             ControlInputRow(
                 label = "dy/dt =",
+                labelLatex = "\\frac{dy}{dt} =",
                 value = state.phaseDy,
                 isActive = state.keypadVisible && state.editingField == GraphEditField.PHASE_DY,
                 onClick = { onEditField(GraphEditField.PHASE_DY) }
             )
         } else {
+            Text(
+                text = strings.bodeCoeffFormatHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
             ControlInputRow(
                 label = if (isPt) "Num(s) [coefs]:" else "Num(s) [coeffs]:",
+                labelLatex = "\\mathrm{Num}(s) =",
+                hint = strings.bodeNumHint,
                 value = state.bodeNum,
                 isActive = state.keypadVisible && state.editingField == GraphEditField.BODE_NUM,
                 onClick = { onEditField(GraphEditField.BODE_NUM) }
             )
             ControlInputRow(
                 label = if (isPt) "Den(s) [coefs]:" else "Den(s) [coeffs]:",
+                labelLatex = "\\mathrm{Den}(s) =",
+                hint = strings.bodeDenHint,
                 value = state.bodeDen,
                 isActive = state.keypadVisible && state.editingField == GraphEditField.BODE_DEN,
                 onClick = { onEditField(GraphEditField.BODE_DEN) }
             )
+            val transferLatex = remember(state.bodeNum, state.bodeDen) {
+                GraphExprHelper.formatTransferFunctionLatex(state.bodeNum, state.bodeDen)
+            }
+            if (transferLatex != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        LatexView(
+                            tex = transferLatex,
+                            textSizeSp = 15f,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            displayMode = false,
+                            paddingPx = 1,
+                            scaleWithMathFont = false
+                        )
+                    }
+                }
+            }
         }
 
-        state.controlResult?.error?.let { err ->
+        state.controlError?.let { err ->
             Text(
                 text = err,
                 style = MaterialTheme.typography.labelSmall,
@@ -1542,7 +2024,9 @@ private fun ControlInputRow(
     label: String,
     value: String,
     isActive: Boolean,
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    labelLatex: String? = null,
+    hint: String? = null
 ) {
     Surface(
         onClick = onClick,
@@ -1552,7 +2036,9 @@ private fun ControlInputRow(
         } else {
             MaterialTheme.colorScheme.surface
         },
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .sizeIn(minHeight = 48.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1560,17 +2046,41 @@ private fun ControlInputRow(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            if (labelLatex != null) {
+                LatexView(
+                    tex = labelLatex,
+                    textSizeSp = 13.5f,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    displayMode = false,
+                    spokenDescription = label,
+                    paddingPx = 1,
+                    fallbackText = label,
+                    scaleWithMathFont = false
+                )
+            } else {
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
             Spacer(Modifier.width(8.dp))
-            Text(
-                text = value.ifBlank { "—" },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = value.ifBlank { "—" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (!hint.isNullOrBlank()) {
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
@@ -1581,6 +2091,9 @@ private fun DomainPill(
     isActive: Boolean,
     onClick: () -> Unit
 ) {
+    val containsSymbol = remember(text) {
+        text.any { it == 'π' || it == 'θ' || it == 'τ' || it == '/' || it == '^' }
+    }
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(50),
@@ -1589,27 +2102,51 @@ private fun DomainPill(
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         },
-        modifier = if (isActive) {
-            Modifier.border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.primary,
-                shape = RoundedCornerShape(50)
-            )
-        } else {
-            Modifier
-        }
+        modifier = Modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .let { base ->
+                if (isActive) {
+                    base.border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(50)
+                    )
+                } else {
+                    base
+                }
+            }
     ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-            color = if (isActive) {
-                MaterialTheme.colorScheme.onPrimaryContainer
+        val contentColor = if (isActive) {
+            MaterialTheme.colorScheme.onPrimaryContainer
+        } else {
+            MaterialTheme.colorScheme.onSurface
+        }
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (containsSymbol) {
+                val tex = remember(text) {
+                    GraphExprHelper.boundDisplayToLatex(text)
+                }
+                LatexView(
+                    tex = tex,
+                    textSizeSp = 13f,
+                    color = contentColor,
+                    displayMode = false,
+                    paddingPx = 1,
+                    fallbackText = text,
+                    scaleWithMathFont = false
+                )
             } else {
-                MaterialTheme.colorScheme.onSurface
-            },
-            maxLines = 1,
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-        )
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = contentColor,
+                    maxLines = 1
+                )
+            }
+        }
     }
 }
 
@@ -1634,16 +2171,14 @@ private fun Domain3dRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Text(
-                text = "x",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "∈",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            LatexView(
+                tex = "x \\in",
+                textSizeSp = 13.5f,
+                color = MaterialTheme.colorScheme.primary,
+                displayMode = false,
+                paddingPx = 1,
+                fallbackText = "x ∈",
+                scaleWithMathFont = false
             )
             DomainPill(
                 text = GraphExprHelper.formatBoundDisplay(xMinRaw, "-3"),
@@ -1668,16 +2203,14 @@ private fun Domain3dRow(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
-            Text(
-                text = "y",
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary
-            )
-            Text(
-                text = "∈",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            LatexView(
+                tex = "y \\in",
+                textSizeSp = 13.5f,
+                color = MaterialTheme.colorScheme.primary,
+                displayMode = false,
+                paddingPx = 1,
+                fallbackText = "y ∈",
+                scaleWithMathFont = false
             )
             DomainPill(
                 text = GraphExprHelper.formatBoundDisplay(yMinRaw, "-3"),
@@ -1711,6 +2244,16 @@ internal sealed interface InlineNumericKey {
     data object Pi : InlineNumericKey
     data object Slash : InlineNumericKey
     data object Backspace : InlineNumericKey
+}
+
+internal fun mapRawInlineNumericKey(rawKey: String): InlineNumericKey? = when {
+    rawKey == "DEL" -> InlineNumericKey.Backspace
+    rawKey == "π" -> InlineNumericKey.Pi
+    rawKey == "/" -> InlineNumericKey.Slash
+    rawKey == "-" -> InlineNumericKey.Minus
+    rawKey == "." || rawKey == "," -> InlineNumericKey.Dot
+    rawKey.length == 1 && rawKey[0].isDigit() -> InlineNumericKey.Digit(rawKey[0])
+    else -> null
 }
 
 internal fun applyInlineNumericKey(current: String, key: InlineNumericKey): String = when (key) {

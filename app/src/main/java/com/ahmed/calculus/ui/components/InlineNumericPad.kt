@@ -130,6 +130,17 @@ fun InlineNumericPad(
                                         tint = contentColor,
                                         modifier = Modifier.size(if (layout == InlineNumericPadLayout.GRAPH) 20.dp else 18.dp)
                                     )
+                                } else if (key == "π") {
+                                    LatexView(
+                                        tex = "\\pi",
+                                        textSizeSp = 17f,
+                                        color = contentColor,
+                                        displayMode = false,
+                                        spokenDescription = keySpoken,
+                                        paddingPx = 1,
+                                        fallbackText = key,
+                                        scaleWithMathFont = false
+                                    )
                                 } else {
                                     Text(
                                         text = if (isAction) actionLabel else key,

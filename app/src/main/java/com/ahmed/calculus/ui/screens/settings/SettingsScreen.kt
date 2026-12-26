@@ -53,6 +53,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -70,6 +71,8 @@ import com.ahmed.calculus.core.settings.SeedPalette
 import com.ahmed.calculus.core.settings.SettingsRepository
 import com.ahmed.calculus.core.settings.ThemeMode
 import com.ahmed.calculus.core.sympy.SympyBridge
+import com.ahmed.calculus.ui.UiTestTags
+import com.ahmed.calculus.ui.components.LatexView
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -123,7 +126,9 @@ fun SettingsScreen(
     }
 
     Surface(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .testTag(UiTestTags.SCREEN_SETTINGS),
         color = MaterialTheme.colorScheme.background,
         contentColor = MaterialTheme.colorScheme.onBackground
     ) {
@@ -153,7 +158,10 @@ fun SettingsScreen(
                     style = MaterialTheme.typography.headlineSmall
                 )
             }
-            IconButton(onClick = onOpenDrawer) {
+            IconButton(
+                onClick = onOpenDrawer,
+                modifier = Modifier.testTag(UiTestTags.NAV_DRAWER_BUTTON)
+            ) {
                 Icon(
                     imageVector = Icons.Rounded.Menu,
                     contentDescription = strings.openNavigationDrawer
@@ -195,9 +203,11 @@ fun SettingsScreen(
                     }
 
                     val canUseDynamicColor = settings.themeMode.supportsDynamicColor
-                    val canUseSeedPalette = settings.themeMode.supportsSeedPalette
+                    val canSelectSeedPalette = settings.themeMode.supportsSeedPalette
+                    val dynamicColorActive = settings.isDynamicColorActive(dynamicSupported)
+                    val seedPaletteActive = settings.isSeedPaletteActive(dynamicSupported)
 
-                    if (!canUseDynamicColor || !canUseSeedPalette) {
+                    if (!canUseDynamicColor || !canSelectSeedPalette) {
                         Text(
                             text = strings.settingsDarkEmeraldPaletteNote,
                             style = MaterialTheme.typography.bodySmall,
@@ -246,12 +256,19 @@ fun SettingsScreen(
                     Text(
                         text = strings.settingsPalette,
                         style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.alpha(if (canUseSeedPalette) 1f else 0.45f)
+                        modifier = Modifier.alpha(if (seedPaletteActive) 1f else 0.45f)
                     )
+                    if (dynamicColorActive) {
+                        Text(
+                            text = strings.settingsDynamicColorPaletteNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .alpha(if (canUseSeedPalette) 1f else 0.45f)
+                            .alpha(if (seedPaletteActive) 1f else 0.45f)
                             .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -262,7 +279,7 @@ fun SettingsScreen(
                             SeedPalette.AMBER to strings.paletteAmber
                         )
                         for ((palette, label) in palettes) {
-                            val selected = settings.seedPalette == palette
+                            val selected = seedPaletteActive && settings.seedPalette == palette
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
@@ -270,7 +287,7 @@ fun SettingsScreen(
                                     .clip(RoundedCornerShape(14.dp))
                                     .selectable(
                                         selected = selected,
-                                        enabled = canUseSeedPalette,
+                                        enabled = canSelectSeedPalette,
                                         role = Role.RadioButton,
                                         onClick = {
                                             scope.launch {
@@ -480,19 +497,24 @@ fun SettingsScreen(
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
-                            val trigSample = when (settings.angleMode) {
-                                AngleMode.DEG -> "sin(45°)"
-                                AngleMode.RAD -> "sin(π/4)"
-                                AngleMode.GRAD -> "sin(50 grad)"
+                            val (trigSample, trigSampleTex) = when (settings.angleMode) {
+                                AngleMode.DEG -> "sin(45°)" to "\\sin(45^{\\circ})"
+                                AngleMode.RAD -> "sin(π/4)" to "\\sin\\left(\\frac{\\pi}{4}\\right)"
+                                AngleMode.GRAD -> "sin(50 grad)" to "\\sin(50\\,\\mathrm{grad})"
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = trigSample,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                LatexView(
+                                    tex = trigSampleTex,
+                                    textSizeSp = 15f,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    displayMode = false,
+                                    paddingPx = 1,
+                                    fallbackText = trigSample,
+                                    scaleWithMathFont = false
                                 )
                                 Text(
                                     text = previewPair.first,

@@ -10,7 +10,6 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.withFrameNanos
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.settings.AppSettings
@@ -23,6 +22,8 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 private class AppRuntime(private val appContext: Context) {
@@ -46,7 +47,14 @@ private class AppRuntime(private val appContext: Context) {
         if (!prewarmStarted.compareAndSet(false, true)) return
         JLatexMathInitializer.initAsync(appContext)
         translatorDeferred.start()
-        sympyBridge.ensureStarted()
+        ioScope.launch {
+            delay(SYMPY_PREWARM_DELAY_MS)
+            sympyBridge.ensureStarted()
+        }
+    }
+
+    private companion object {
+        const val SYMPY_PREWARM_DELAY_MS = 1_500L
     }
 }
 
@@ -62,11 +70,6 @@ class MainActivity : ComponentActivity() {
             val settings by runtime.settingsRepository.settings.collectAsState(
                 initial = AppSettings()
             )
-
-            LaunchedEffect(Unit) {
-                withFrameNanos { }
-                JLatexMathInitializer.initAsync(applicationContext)
-            }
 
             LaunchedEffect(settings.keepScreenOn) {
                 if (settings.keepScreenOn) {

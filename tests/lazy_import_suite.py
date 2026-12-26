@@ -8,19 +8,21 @@ LAZY_MODULES = ('odes', 'adv', 'ctrl', 'trans', 'units')
 
 
 def main():
-    for mod in LAZY_MODULES:
+    for mod in LAZY_MODULES + ('pedagogy',):
         assert mod not in sys.modules, 'Pre-existing module in sys.modules: %s' % mod
 
     import api
 
-    loaded = [m for m in LAZY_MODULES if m in sys.modules]
+    loaded = [m for m in LAZY_MODULES + ('pedagogy',) if m in sys.modules]
     assert not loaded, 'Modules eagerly imported with api: %s' % loaded
     assert not hasattr(api, 'warmup'), 'api.warmup should be removed'
 
-    # Basic calculus routes must not trigger lazy domain module imports
+    # Basic calculus routes must not trigger lazy domain module imports,
+    # while finalize() loads pedagogy lazily on the first solve.
     for expr in ('diff x^3', 'integral x^2 dx', '2 + 3 * 4'):
         res = json.loads(api.run('smart', expr, '', '', ''))
         assert res.get('ok'), 'Expected ok for %s: %s' % (expr, res)
+    assert 'pedagogy' in sys.modules, 'pedagogy should load lazily on first finalize()'
     loaded = [m for m in LAZY_MODULES if m in sys.modules]
     assert not loaded, 'Basic routes triggered lazy imports: %s' % loaded
 

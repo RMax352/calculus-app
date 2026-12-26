@@ -34,6 +34,16 @@ data class UiStrings(
     val controlBode: String,
     val controlNyquist: String,
     val controlPhase: String,
+    val bodeCoeffFormatHint: String,
+    val bodeNumHint: String,
+    val bodeDenHint: String,
+    val bodeErrorEmptyNum: String,
+    val bodeErrorEmptyDen: String,
+    val bodeErrorInvalidNum: (String) -> String,
+    val bodeErrorInvalidDen: (String) -> String,
+    val bodeErrorNonFiniteNum: (String) -> String,
+    val bodeErrorNonFiniteDen: (String) -> String,
+    val bodeErrorZeroDen: String,
     val addFunction: String,
     val derivativeToggle: String,
     val integralToggle: String,
@@ -52,6 +62,7 @@ data class UiStrings(
     val graphExportError: String,
     val dismiss: String,
     val graph3dErrorBadge: String,
+    val graph3dInvalidDomainError: String,
     val toolsTitle: String,
     val compute: String,
     val swapOrder: String,
@@ -66,6 +77,13 @@ data class UiStrings(
     val practiceCheckAnswer: String,
     val practiceCorrect: String,
     val practiceIncorrect: String,
+    val practiceHint: String,
+    val practiceShowAnswer: String,
+    val practiceViewSteps: String,
+    val practiceExpectedAnswer: String,
+    val practiceSyntaxError: String,
+    val practiceSyntaxErrorDetail: String,
+    val practiceCommaHint: String,
     val libraryTitle: String,
     val tabHistory: String,
     val tabFavorites: String,
@@ -123,6 +141,7 @@ data class UiStrings(
     val settingsAbout: String,
     val settingsAboutOffline: String,
     val settingsDarkEmeraldPaletteNote: String,
+    val settingsDynamicColorPaletteNote: String,
     val pdfExportError: String,
     val keypadBackspaceDesc: String,
     val keypadCursorLeftDesc: String,
@@ -153,7 +172,16 @@ data class UiStrings(
     val expandedState: String,
     val collapsedState: String,
     val backspace: String,
-    val keyLabelSpoken: (String) -> String
+    val keyLabelSpoken: (String) -> String,
+    val graphSummary2d: (modeLabel: String, visibleCount: Int, xMin: String, xMax: String, yMin: String, yMax: String) -> String,
+    val graphSummary3d: (xMin: String, xMax: String, yMin: String, yMax: String, zSummary: String?) -> String,
+    val graphSummary3dZRange: (zMin: String, zMax: String) -> String,
+    val graphSummary3dZConstant: (zVal: String) -> String,
+    val graphSummaryBode: (num: String, den: String, detail: String?) -> String,
+    val graphSummaryBodeFreqRange: (fMin: String, fMax: String) -> String,
+    val graphSummaryNyquist: (num: String, den: String, pointCount: Int?) -> String,
+    val graphSummaryPhase: (dx: String, dy: String, xMin: String, xMax: String, yMin: String, yMax: String) -> String,
+    val graphSummaryControlError: String
 )
 
 object AppStrings {
@@ -191,6 +219,16 @@ object AppStrings {
         controlBode = "Bode",
         controlNyquist = "Nyquist",
         controlPhase = "Retrato de Fase",
+        bodeCoeffFormatHint = "Coeficientes decrescentes de s separados por vírgula (ex.: 1, 2, 1)",
+        bodeNumHint = "coefs (ex.: 1)",
+        bodeDenHint = "coefs (ex.: 1, 2, 1)",
+        bodeErrorEmptyNum = "Num(s) vazio. Informe coeficientes numéricos separados por vírgula (ex.: 1, 0).",
+        bodeErrorEmptyDen = "Den(s) vazio. Informe coeficientes numéricos separados por vírgula (ex.: 1, 2, 1).",
+        bodeErrorInvalidNum = { token -> "Coeficiente inválido em Num(s): \"$token\". Use apenas números separados por vírgula." },
+        bodeErrorInvalidDen = { token -> "Coeficiente inválido em Den(s): \"$token\". Use apenas números separados por vírgula." },
+        bodeErrorNonFiniteNum = { token -> "Coeficiente não finito em Num(s): \"$token\"." },
+        bodeErrorNonFiniteDen = { token -> "Coeficiente não finito em Den(s): \"$token\"." },
+        bodeErrorZeroDen = "Den(s) não pode ter todos os coeficientes iguais a zero.",
         addFunction = "Adicionar função",
         derivativeToggle = "f'",
         integralToggle = "∫",
@@ -209,6 +247,7 @@ object AppStrings {
         graphExportError = "Falha ao exportar gráfico PNG",
         dismiss = "Dispensar",
         graph3dErrorBadge = "Erro na expressão 3D",
+        graph3dInvalidDomainError = "Domínio inválido: é necessário xMín < xMáx e yMín < yMáx.",
         toolsTitle = "Ferramentas",
         compute = "Calcular",
         swapOrder = "Trocar ordem",
@@ -223,6 +262,13 @@ object AppStrings {
         practiceCheckAnswer = "Verificar",
         practiceCorrect = "Correto",
         practiceIncorrect = "Incorreto",
+        practiceHint = "Dica",
+        practiceShowAnswer = "Mostrar resposta",
+        practiceViewSteps = "Ver passos",
+        practiceExpectedAnswer = "Resposta esperada",
+        practiceSyntaxError = "Erro de sintaxe",
+        practiceSyntaxErrorDetail = "Revise a sintaxe da expressão e tente novamente.",
+        practiceCommaHint = "Separe múltiplas raízes com vírgula (ex.: -2, 3)",
         libraryTitle = "Biblioteca",
         tabHistory = "Histórico",
         tabFavorites = "Favoritos",
@@ -292,6 +338,7 @@ object AppStrings {
         settingsAbout = "Sobre",
         settingsAboutOffline = "100% Offline — zero permissões de rede, zero telemetria. Motores locais Rust + SymPy.",
         settingsDarkEmeraldPaletteNote = "Esmeralda Escuro usa uma paleta fixa; Cor Dinâmica e Paleta de Cores ficam desativadas.",
+        settingsDynamicColorPaletteNote = "A Cor Dinâmica está ativa. Toque em uma paleta para mudar para essa cor fixa.",
         pdfExportError = "Não foi possível exportar o PDF.",
         keypadBackspaceDesc = "Apagar",
         keypadCursorLeftDesc = "Mover cursor para a esquerda",
@@ -321,7 +368,34 @@ object AppStrings {
         expandedState = "Expandido",
         collapsedState = "Recolhido",
         backspace = "Apagar",
-        keyLabelSpoken = { label -> spokenKeyPt(label) }
+        keyLabelSpoken = { label -> spokenKeyPt(label) },
+        graphSummary2d = { modeLabel, visibleCount, xMin, xMax, yMin, yMax ->
+            val curveWord = if (visibleCount == 1) "curva visível" else "curvas visíveis"
+            "Gráfico $modeLabel, $visibleCount $curveWord, x de $xMin até $xMax, y de $yMin até $yMax"
+        },
+        graphSummary3d = { xMin, xMax, yMin, yMax, zSummary ->
+            val base = "Gráfico de superfície 3D, x de $xMin até $xMax, y de $yMin até $yMax"
+            if (zSummary.isNullOrBlank()) base else "$base, $zSummary"
+        },
+        graphSummary3dZRange = { zMin, zMax -> "z de $zMin até $zMax" },
+        graphSummary3dZConstant = { zVal -> "z constante igual a $zVal" },
+        graphSummaryBode = { num, den, detail ->
+            val base = "Diagrama de Bode, numerador $num, denominador $den"
+            if (detail.isNullOrBlank()) base else "$base, $detail"
+        },
+        graphSummaryBodeFreqRange = { fMin, fMax -> "frequência de $fMin até $fMax rad/s" },
+        graphSummaryNyquist = { num, den, pointCount ->
+            val base = "Diagrama de Nyquist, numerador $num, denominador $den"
+            when {
+                pointCount == null -> base
+                pointCount == 1 -> "$base, 1 ponto"
+                else -> "$base, $pointCount pontos"
+            }
+        },
+        graphSummaryPhase = { dx, dy, xMin, xMax, yMin, yMax ->
+            "Retrato de Fase, dx/dt igual a $dx, dy/dt igual a $dy, x de $xMin até $xMax, y de $yMin até $yMax"
+        },
+        graphSummaryControlError = "erro nos parâmetros de controle"
     )
 
     val En = UiStrings(
@@ -358,6 +432,16 @@ object AppStrings {
         controlBode = "Bode",
         controlNyquist = "Nyquist",
         controlPhase = "Phase Portrait",
+        bodeCoeffFormatHint = "Descending s-coefficients separated by commas (e.g. 1, 2, 1)",
+        bodeNumHint = "coeffs (e.g. 1)",
+        bodeDenHint = "coeffs (e.g. 1, 2, 1)",
+        bodeErrorEmptyNum = "Num(s) is empty. Enter comma-separated numeric coefficients (e.g. 1, 0).",
+        bodeErrorEmptyDen = "Den(s) is empty. Enter comma-separated numeric coefficients (e.g. 1, 2, 1).",
+        bodeErrorInvalidNum = { token -> "Invalid coefficient in Num(s): \"$token\". Use comma-separated numbers only." },
+        bodeErrorInvalidDen = { token -> "Invalid coefficient in Den(s): \"$token\". Use comma-separated numbers only." },
+        bodeErrorNonFiniteNum = { token -> "Non-finite coefficient in Num(s): \"$token\"." },
+        bodeErrorNonFiniteDen = { token -> "Non-finite coefficient in Den(s): \"$token\"." },
+        bodeErrorZeroDen = "Den(s) cannot have all zero coefficients.",
         addFunction = "Add function",
         derivativeToggle = "f'",
         integralToggle = "∫",
@@ -376,6 +460,7 @@ object AppStrings {
         graphExportError = "Failed to export graph PNG",
         dismiss = "Dismiss",
         graph3dErrorBadge = "3D expression error",
+        graph3dInvalidDomainError = "Invalid domain: require xMin < xMax and yMin < yMax.",
         toolsTitle = "Tools",
         compute = "Compute",
         swapOrder = "Swap order",
@@ -390,6 +475,13 @@ object AppStrings {
         practiceCheckAnswer = "Check",
         practiceCorrect = "Correct",
         practiceIncorrect = "Incorrect",
+        practiceHint = "Hint",
+        practiceShowAnswer = "Show answer",
+        practiceViewSteps = "View steps",
+        practiceExpectedAnswer = "Expected answer",
+        practiceSyntaxError = "Syntax error",
+        practiceSyntaxErrorDetail = "Check your expression syntax and try again.",
+        practiceCommaHint = "Separate multiple roots with commas (e.g. -2, 3)",
         libraryTitle = "Library",
         tabHistory = "History",
         tabFavorites = "Favorites",
@@ -459,6 +551,7 @@ object AppStrings {
         settingsAbout = "About",
         settingsAboutOffline = "100% Offline — zero network permissions, zero telemetry. Local Rust + SymPy engines.",
         settingsDarkEmeraldPaletteNote = "Dark Emerald uses a fixed palette; Dynamic Color and Seed Palette are disabled.",
+        settingsDynamicColorPaletteNote = "Dynamic Color is active. Tap a palette to switch to that fixed color.",
         pdfExportError = "Could not export PDF.",
         keypadBackspaceDesc = "Backspace",
         keypadCursorLeftDesc = "Move cursor left",
@@ -488,7 +581,34 @@ object AppStrings {
         expandedState = "Expanded",
         collapsedState = "Collapsed",
         backspace = "Backspace",
-        keyLabelSpoken = { label -> spokenKeyEn(label) }
+        keyLabelSpoken = { label -> spokenKeyEn(label) },
+        graphSummary2d = { modeLabel, visibleCount, xMin, xMax, yMin, yMax ->
+            val curveWord = if (visibleCount == 1) "visible curve" else "visible curves"
+            "$modeLabel graph, $visibleCount $curveWord, x from $xMin to $xMax, y from $yMin to $yMax"
+        },
+        graphSummary3d = { xMin, xMax, yMin, yMax, zSummary ->
+            val base = "3D surface graph, x from $xMin to $xMax, y from $yMin to $yMax"
+            if (zSummary.isNullOrBlank()) base else "$base, $zSummary"
+        },
+        graphSummary3dZRange = { zMin, zMax -> "z from $zMin to $zMax" },
+        graphSummary3dZConstant = { zVal -> "constant z equal to $zVal" },
+        graphSummaryBode = { num, den, detail ->
+            val base = "Bode plot, numerator $num, denominator $den"
+            if (detail.isNullOrBlank()) base else "$base, $detail"
+        },
+        graphSummaryBodeFreqRange = { fMin, fMax -> "frequency from $fMin to $fMax rad/s" },
+        graphSummaryNyquist = { num, den, pointCount ->
+            val base = "Nyquist plot, numerator $num, denominator $den"
+            when {
+                pointCount == null -> base
+                pointCount == 1 -> "$base, 1 point"
+                else -> "$base, $pointCount points"
+            }
+        },
+        graphSummaryPhase = { dx, dy, xMin, xMax, yMin, yMax ->
+            "Phase Portrait, dx/dt equals $dx, dy/dt equals $dy, x from $xMin to $xMax, y from $yMin to $yMax"
+        },
+        graphSummaryControlError = "control plot error"
     )
 
     private fun spokenKeyPt(label: String): String = when (label) {
@@ -512,6 +632,7 @@ object AppStrings {
         "10ˣ" -> "Dez elevado a"
         "√" -> "Raiz quadrada"
         "∛" -> "Raiz cúbica"
+        "ⁿ√" -> "Raiz enésima"
         "π" -> "Pi"
         "e" -> "Constante e"
         "Ans" -> "Resposta anterior"
@@ -567,6 +688,7 @@ object AppStrings {
         "10ˣ" -> "Ten to the power of"
         "√" -> "Square root"
         "∛" -> "Cube root"
+        "ⁿ√" -> "Nth root"
         "π" -> "Pi"
         "e" -> "Constant e"
         "Ans" -> "Previous answer"

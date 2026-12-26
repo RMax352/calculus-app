@@ -3,6 +3,7 @@
     "fast": [
       {"path": "tests/run_ci_suites_suite.py", "timeout": 60},
       {"path": "tests/runtime_utils_suite.py", "timeout": 60},
+      {"path": "tests/finalize_context_suite.py", "timeout": 60},
       {"path": "tests/pedagogy_suite.py", "timeout": 120},
       {"path": "tests/words_suite.py", "timeout": 120},
       {"path": "tests/why_typeset_suite.py", "timeout": 60},

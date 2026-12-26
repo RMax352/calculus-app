@@ -186,6 +186,52 @@ class TestDoitBudgetAndDeadCode(unittest.TestCase):
             logger.removeHandler(handler)
             logger.setLevel(prev_level)
 
+    def test_doit_budget_reraises_unexpected_base_exception(self):
+        class _CustomBase(BaseException):
+            pass
+
+        class _FatalExpr:
+            def doit(self):
+                raise _CustomBase("fatal")
+
+        with self.assertRaises(_CustomBase):
+            api._doit_budget(_FatalExpr(), secs=1)
+
+    def test_doit_budget_interrupted_by_cancel_all(self):
+        import threading
+        import time
+
+        started = threading.Event()
+        out = {}
+
+        class _SlowExpr:
+            def doit(self):
+                started.set()
+                t0 = time.time()
+                while time.time() - t0 < 5.0:
+                    time.sleep(0.02)
+                return "done"
+
+        expr = _SlowExpr()
+
+        def worker():
+            out["res"] = api._doit_budget(expr, secs=5.0)
+
+        th = threading.Thread(target=worker, daemon=True)
+        th.start()
+        self.assertTrue(started.wait(2.0))
+        t0 = time.time()
+        killed = api.cancel_all()
+        th.join(2.0)
+        elapsed = time.time() - t0
+
+        self.assertFalse(th.is_alive())
+        self.assertGreaterEqual(killed, 1)
+        self.assertLess(elapsed, 1.5)
+        self.assertIs(out.get("res"), expr)
+        with E._CAPPED_LOCK:
+            self.assertEqual([t for t in E._CAPPED if t.is_alive()], [])
+
     def test_unreachable_functions_removed(self):
         for name in ("_op_count", "_rref_steps", "matrix_op", "_lap_rule", "laplace", "ode_system"):
             self.assertFalse(hasattr(adv, name), msg="Expected adv." + name + " to be removed")
@@ -326,6 +372,199 @@ class TestDeadlinePropagationAndExitGuard(unittest.TestCase):
 
         uncaught_assert = ast.parse("assert 1 == 1\n")
         self.assertTrue(run_ci_suites._has_exit_guard(uncaught_assert))
+
+
+class TestCappedRunnerAndThreadLocalState(unittest.TestCase):
+    def test_run_limited_delegates_to_run_capped(self):
+        import time
+
+        self.assertEqual(E._run_limited(lambda: 42, 1.0), 42)
+
+        def raise_value_error():
+            raise ValueError("nonelem")
+
+        with self.assertRaises(ValueError):
+            E._run_limited(raise_value_error, 1.0)
+
+        def raise_deadline():
+            raise E._Deadline()
+
+        with self.assertRaises(TimeoutError):
+            E._run_limited(raise_deadline, 1.0)
+
+        def slow():
+            while True:
+                time.sleep(0.02)
+
+        with self.assertRaises(TimeoutError):
+            E._run_limited(slow, 0.15)
+
+        E._kill_compute()
+        with E._CAPPED_LOCK:
+            self.assertEqual([t for t in E._CAPPED if t.is_alive()], [])
+
+    def test_run_capped_propagates_and_restores_forcevar(self):
+        import sympy as sp
+
+        x, t = sp.symbols("x t")
+        prev = E.get_forcevar()
+        E.set_forcevar("t")
+        try:
+            def outer():
+                seen_outer = (E.get_forcevar(), E.autovar(x + t))
+                inner_res, inner_err = E._run_capped(
+                    lambda: (E.get_forcevar(), E.autovar(x + t), E.set_forcevar("u"), E.get_forcevar()),
+                    1.0,
+                )
+                return seen_outer, inner_res, inner_err, E.get_forcevar()
+
+            res, err = E._run_capped(outer, 2.0)
+            self.assertIsNone(err)
+            seen_outer, inner_res, inner_err, after_inner = res
+            self.assertEqual(seen_outer, ("t", t))
+            self.assertIsNone(inner_err)
+            self.assertEqual(inner_res[0], "t")
+            self.assertEqual(inner_res[1], t)
+            self.assertEqual(inner_res[3], "u")
+            self.assertEqual(after_inner, "t")
+            self.assertEqual(E.get_forcevar(), "t")
+        finally:
+            E.set_forcevar(prev)
+
+    def test_concurrent_forcevar_and_lasth_isolated(self):
+        import threading
+        import sympy as sp
+
+        self.assertFalse(hasattr(E, "FORCEVAR"))
+        self.assertFalse(hasattr(E, "_LASTH"))
+
+        x, t, y = sp.symbols("x t y")
+        b1 = threading.Barrier(2)
+        b2 = threading.Barrier(2)
+        results = {}
+        errors = []
+
+        def worker(name, var_name, expr, sym):
+            try:
+                E.set_forcevar(var_name)
+                b1.wait(timeout=5.0)
+                fv_before = E.get_forcevar()
+                av = E.autovar(x + t + y)
+                us = E.try_usub(expr, sym)
+                b2.wait(timeout=5.0)
+                last_h = getattr(E._TLS, "last_h", None)
+                fv_after = E.get_forcevar()
+                results[name] = (fv_before, av, us is not None, last_h[1] if last_h else None, fv_after)
+            except BaseException as exc:
+                errors.append((name, repr(exc)))
+            finally:
+                E.set_forcevar(None)
+
+        th_a = threading.Thread(target=worker, args=("A", "t", sp.sin(2 * t + 1), t), daemon=True)
+        th_b = threading.Thread(target=worker, args=("B", "y", sp.cos(3 * y + 2), y), daemon=True)
+        th_a.start()
+        th_b.start()
+        th_a.join(10.0)
+        th_b.join(10.0)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(results["A"], ("t", t, True, 2 * t + 1, "t"))
+        self.assertEqual(results["B"], ("y", y, True, 3 * y + 2, "y"))
+
+
+class TestBoundedWorkerPool(unittest.TestCase):
+    def test_pool_reuses_workers_and_clears_tls_after_deadline(self):
+        import threading
+        import time
+
+        class _TestDeadline(BaseException):
+            pass
+
+        pool = runtime_utils.BoundedWorkerPool("unit", max_workers=2, deadline_exc=_TestDeadline)
+        seen_tids = set()
+        seen_tokens = []
+
+        # 1) Normal tasks reuse bounded threads and observe their request token
+        for i in range(6):
+            res, err, timed_out = pool.run(
+                lambda: (threading.get_ident(), runtime_utils.get_request_token()),
+                timeout=2.0,
+                request_token=100 + i,
+            )
+            self.assertFalse(timed_out)
+            self.assertIsNone(err)
+            seen_tids.add(res[0])
+            seen_tokens.append(res[1])
+        self.assertLessEqual(len(seen_tids), 2)
+        self.assertEqual(seen_tokens, [100 + i for i in range(6)])
+
+        # 2) Timed-out task that unwinds on _TestDeadline returns worker to pool with cleared TLS
+        def slow_interruptible():
+            for _ in range(500):
+                time.sleep(0.01)
+            return "never"
+
+        res, err, timed_out = pool.run(
+            slow_interruptible,
+            timeout=0.05,
+            deadline_exc=_TestDeadline,
+            grace_rounds=2,
+            grace_timeout=0.3,
+            request_token=999,
+        )
+        self.assertTrue(timed_out)
+        self.assertIsNone(res)
+        self.assertLessEqual(pool.worker_count(), 2)
+
+        # Next task without token must NOT see stale token 999
+        res2, err2, timed_out2 = pool.run(
+            lambda: runtime_utils.get_request_token(),
+            timeout=2.0,
+            request_token=None,
+        )
+        self.assertFalse(timed_out2)
+        self.assertIsNone(err2)
+        self.assertIsNone(res2)
+
+    def test_pool_retires_stuck_worker_and_replaces_lazily(self):
+        import threading
+
+        release_stuck = threading.Event()
+
+        class _TestDeadline(BaseException):
+            pass
+
+        pool = runtime_utils.BoundedWorkerPool("retire", max_workers=1, deadline_exc=_TestDeadline)
+
+        def stuck_task():
+            # Simulate a C-extension or uninterruptible wait that ignores _TestDeadline until released
+            while not release_stuck.is_set():
+                try:
+                    release_stuck.wait(0.05)
+                except _TestDeadline:
+                    pass
+            return "done"
+
+        try:
+            res, err, timed_out = pool.run(
+                stuck_task,
+                timeout=0.03,
+                deadline_exc=_TestDeadline,
+                grace_rounds=1,
+                grace_timeout=0.05,
+                request_token=1,
+            )
+            self.assertTrue(timed_out)
+            self.assertEqual(pool.worker_count(), 0)
+
+            # Pool lazily spawns a replacement worker up to max_workers=1
+            res2, err2, timed_out2 = pool.run(lambda: 123, timeout=2.0, request_token=2)
+            self.assertFalse(timed_out2)
+            self.assertIsNone(err2)
+            self.assertEqual(res2, 123)
+            self.assertEqual(pool.worker_count(), 1)
+        finally:
+            release_stuck.set()
 
 
 if __name__ == "__main__":

@@ -55,6 +55,20 @@ fun resolveStepRuleTitle(rawRule: String, index: Int, isPt: Boolean): String {
     }
 }
 
+private val RAW_ASCII_TITLE_EXPR_REGEX = Regex("""^(derivada|derivative|integral|limite|limit)\s+(.+)$""", RegexOption.IGNORE_CASE)
+
+/**
+ * Avoids showing a duplicate raw ASCII expression (e.g. "derivada exp(x)") above
+ * an already-rendered [problemLatex] header in [StepsBottomSheet].
+ */
+fun resolveStepHeaderTitle(rawTitle: String, problemLatex: String): String {
+    val trimmed = rawTitle.trim()
+    if (trimmed.isEmpty() || problemLatex.isBlank()) return trimmed
+    val match = RAW_ASCII_TITLE_EXPR_REGEX.matchEntire(trimmed) ?: return trimmed
+    val verb = match.groupValues[1]
+    return verb.replaceFirstChar { it.uppercaseChar() }
+}
+
 fun resolveStepLaymanText(step: SympyStep, isPt: Boolean): String {
     return step.laymanText
         .ifBlank { if (isPt) step.laymanPt else step.laymanEn }
@@ -64,6 +78,28 @@ fun resolveStepLaymanText(step: SympyStep, isPt: Boolean): String {
 fun resolveStepMicroSteps(step: SympyStep, isPt: Boolean): List<String> {
     val rawList = if (isPt) step.how else step.howEn.ifEmpty { step.how }
     return rawList.map { it.trim() }.filter { it.isNotEmpty() }
+}
+
+fun resolveAnswerLatex(result: SympyResult): String {
+    return result.rootsTex
+        .ifBlank { result.latex }
+        .ifBlank { result.result }
+        .trim()
+}
+
+fun resolveStepFallbackMixedText(step: SympyStep, isPt: Boolean): String {
+    if (step.segs.isNotEmpty()) {
+        val serialized = step.segs.mapNotNull { seg ->
+            if (seg.k == "m") {
+                val math = seg.v.trim().trim('$').trim()
+                if (math.isNotEmpty()) "\$$math\$" else null
+            } else {
+                seg.v.trim().takeIf { it.isNotEmpty() }
+            }
+        }.joinToString(" ")
+        if (serialized.isNotBlank()) return serialized
+    }
+    return (if (isPt) step.t else step.en.ifBlank { step.t }).trim()
 }
 
 fun resolveRenderableSections(result: SympyResult): List<SympySection> {

@@ -153,49 +153,71 @@ object GraphHitTest {
         var bestDist = Double.POSITIVE_INFINITY
         val maxDist = hitRadiusPx.toDouble()
 
+        fun considerSegment(axWorld: Double, ayWorld: Double, bxWorld: Double, byWorld: Double, entry: GraphCurveEntry, curveId: String) {
+            if (!axWorld.isFinite() || !ayWorld.isFinite() || !bxWorld.isFinite() || !byWorld.isFinite()) {
+                return
+            }
+            val ax = worldToScreenX(axWorld, canvasWidthPx, viewport)
+            val ay = worldToScreenY(ayWorld, canvasHeightPx, viewport)
+            val bx = worldToScreenX(bxWorld, canvasWidthPx, viewport)
+            val by = worldToScreenY(byWorld, canvasHeightPx, viewport)
+
+            val dx = bx - ax
+            val dy = by - ay
+            val lenSq = dx * dx + dy * dy
+            val t = if (lenSq > 1e-12f) {
+                (((tapX - ax) * dx + (tapY - ay) * dy) / lenSq).coerceIn(0f, 1f)
+            } else {
+                0f
+            }
+            val px = ax + t * dx
+            val py = ay + t * dy
+            if (px !in -10f..(canvasWidthPx + 10f) || py !in -10f..(canvasHeightPx + 10f)) {
+                return
+            }
+
+            val dist = hypot((px - tapX).toDouble(), (py - tapY).toDouble())
+            if (dist <= maxDist && dist < bestDist - 1e-6) {
+                val wx = axWorld + t.toDouble() * (bxWorld - axWorld)
+                val wy = ayWorld + t.toDouble() * (byWorld - ayWorld)
+                if (wx.isFinite() && wy.isFinite()) {
+                    bestDist = dist
+                    bestPoint = InspectedGraphPoint(
+                        kind = "curve",
+                        x = wx,
+                        y = wy,
+                        colorArgb = entry.colorArgb,
+                        curveIds = listOf(curveId)
+                    )
+                }
+            }
+        }
+
         for (curveData in eval2dResult.curves) {
             val entry = visibleById[curveData.id] ?: continue
-            for (seg in curveData.segments) {
-                if (seg.size < 2) continue
-                for (i in 0 until seg.size - 1) {
-                    val a = seg[i]
-                    val b = seg[i + 1]
-                    if (!a.x.isFinite() || !a.y.isFinite() || !b.x.isFinite() || !b.y.isFinite()) {
-                        continue
+            if (curveData.packedSegments.isNotEmpty()) {
+                for (seg in curveData.packedSegments) {
+                    if (seg.size < 4) continue
+                    var i = 0
+                    while (i + 3 < seg.size) {
+                        considerSegment(
+                            seg[i].toDouble(),
+                            seg[i + 1].toDouble(),
+                            seg[i + 2].toDouble(),
+                            seg[i + 3].toDouble(),
+                            entry,
+                            curveData.id
+                        )
+                        i += 2
                     }
-                    val ax = worldToScreenX(a.x, canvasWidthPx, viewport)
-                    val ay = worldToScreenY(a.y, canvasHeightPx, viewport)
-                    val bx = worldToScreenX(b.x, canvasWidthPx, viewport)
-                    val by = worldToScreenY(b.y, canvasHeightPx, viewport)
-
-                    val dx = bx - ax
-                    val dy = by - ay
-                    val lenSq = dx * dx + dy * dy
-                    val t = if (lenSq > 1e-12f) {
-                        (((tapX - ax) * dx + (tapY - ay) * dy) / lenSq).coerceIn(0f, 1f)
-                    } else {
-                        0f
-                    }
-                    val px = ax + t * dx
-                    val py = ay + t * dy
-                    if (px !in -10f..(canvasWidthPx + 10f) || py !in -10f..(canvasHeightPx + 10f)) {
-                        continue
-                    }
-
-                    val dist = hypot((px - tapX).toDouble(), (py - tapY).toDouble())
-                    if (dist <= maxDist && dist < bestDist - 1e-6) {
-                        val wx = a.x + t.toDouble() * (b.x - a.x)
-                        val wy = a.y + t.toDouble() * (b.y - a.y)
-                        if (wx.isFinite() && wy.isFinite()) {
-                            bestDist = dist
-                            bestPoint = InspectedGraphPoint(
-                                kind = "curve",
-                                x = wx,
-                                y = wy,
-                                colorArgb = entry.colorArgb,
-                                curveIds = listOf(curveData.id)
-                            )
-                        }
+                }
+            } else {
+                for (seg in curveData.segments) {
+                    if (seg.size < 2) continue
+                    for (i in 0 until seg.size - 1) {
+                        val a = seg[i]
+                        val b = seg[i + 1]
+                        considerSegment(a.x, a.y, b.x, b.y, entry, curveData.id)
                     }
                 }
             }

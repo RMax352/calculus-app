@@ -4,6 +4,7 @@ import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
+import com.ahmed.calculus.core.text.SearchNormalizer
 import com.ahmed.calculus.ui.screens.tools.ActiveEditorField
 import com.ahmed.calculus.ui.screens.tools.BeamLoad
 import com.ahmed.calculus.ui.screens.tools.BeamLoadKind
@@ -21,6 +22,7 @@ import com.ahmed.calculus.ui.screens.tools.ToolsViewModel
 import com.ahmed.calculus.ui.screens.tools.UnitCategory
 import com.ahmed.calculus.ui.screens.tools.Vector3dOp
 import com.ahmed.calculus.ui.screens.tools.VectorCalcOp
+import com.ahmed.calculus.ui.screens.tools.computeToolHubCardHeightDp
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -59,6 +61,82 @@ class ToolsCatalogTest {
         }
     }
 
+    private fun assertValidCatalogLatex(context: String, text: String) {
+        assertEquals(
+            "Unbalanced \$ delimiters in $context: $text",
+            0,
+            text.count { it == '$' } % 2
+        )
+        assertFalse(
+            "Escaped prime \\' found in $context: $text",
+            text.contains("\\'")
+        )
+        assertFalse(
+            "Arabic leaked in $context: $text",
+            arabicRegex.containsMatchIn(text)
+        )
+    }
+
+    @Test
+    fun all15ToolsAndAll12PresetLists_haveValidLocalizedLatexAndDisplayFallbacks() {
+        ToolsCatalog.allTools.forEach { tool ->
+            assertValidCatalogLatex("${tool.id}.subtitleLatexPt", tool.subtitleLatexPt)
+            assertValidCatalogLatex("${tool.id}.subtitleLatexEn", tool.subtitleLatexEn)
+            val displayPt = tool.subtitleDisplay(isPt = true)
+            val displayEn = tool.subtitleDisplay(isPt = false)
+            assertTrue("PT subtitleDisplay blank for ${tool.id}", displayPt.isNotBlank())
+            assertTrue("EN subtitleDisplay blank for ${tool.id}", displayEn.isNotBlank())
+            assertEquals(tool.subtitleLatexPt.ifBlank { tool.subtitlePt }, displayPt)
+            assertEquals(tool.subtitleLatexEn.ifBlank { tool.subtitleEn }, displayEn)
+            assertValidCatalogLatex("${tool.id}.subtitleDisplay(pt)", displayPt)
+            assertValidCatalogLatex("${tool.id}.subtitleDisplay(en)", displayEn)
+        }
+
+        val exprPresetLists = listOf(
+            "analyzePresets" to ToolsCatalog.analyzePresets,
+            "taylorPresets" to ToolsCatalog.taylorPresets,
+            "fourierPresets" to ToolsCatalog.fourierPresets,
+            "tangentPresets" to ToolsCatalog.tangentPresets,
+            "areaPresets" to ToolsCatalog.areaPresets,
+            "complexPresets" to ToolsCatalog.complexPresets,
+            "statsPresets" to ToolsCatalog.statsPresets
+        )
+        val allPresetEntries: List<Pair<String, List<Array<String>>>> = exprPresetLists.map { (name, list) ->
+            name to list.map { arrayOf(it.labelPt, it.labelEn, it.labelLatexPt, it.labelLatexEn, it.displayLabel(true), it.displayLabel(false)) }
+        } + listOf(
+            "beamPresets" to ToolsCatalog.beamPresets.map { arrayOf(it.labelPt, it.labelEn, it.labelLatexPt, it.labelLatexEn, it.displayLabel(true), it.displayLabel(false)) },
+            "forcesPresets" to ToolsCatalog.forcesPresets.map { arrayOf(it.labelPt, it.labelEn, it.labelLatexPt, it.labelLatexEn, it.displayLabel(true), it.displayLabel(false)) },
+            "suvatPresets" to ToolsCatalog.suvatPresets.map { arrayOf(it.labelPt, it.labelEn, it.labelLatexPt, it.labelLatexEn, it.displayLabel(true), it.displayLabel(false)) },
+            "projectilePresets" to ToolsCatalog.projectilePresets.map { arrayOf(it.labelPt, it.labelEn, it.labelLatexPt, it.labelLatexEn, it.displayLabel(true), it.displayLabel(false)) },
+            "unitPresets" to ToolsCatalog.unitPresets.map { arrayOf(it.labelPt, it.labelEn, it.labelLatexPt, it.labelLatexEn, it.displayLabel(true), it.displayLabel(false)) }
+        )
+
+        assertEquals(12, allPresetEntries.size)
+        for ((listName, presets) in allPresetEntries) {
+            assertTrue("$listName must not be empty", presets.isNotEmpty())
+            presets.forEachIndexed { idx, fields ->
+                val labelPt = fields[0]
+                val labelEn = fields[1]
+                val latexPt = fields[2]
+                val latexEn = fields[3]
+                val displayPt = fields[4]
+                val displayEn = fields[5]
+                assertTrue("$listName[$idx].labelPt blank", labelPt.isNotBlank())
+                assertTrue("$listName[$idx].labelEn blank", labelEn.isNotBlank())
+                assertTrue("$listName[$idx].displayLabel(pt) blank", displayPt.isNotBlank())
+                assertTrue("$listName[$idx].displayLabel(en) blank", displayEn.isNotBlank())
+                assertEquals(latexPt.ifBlank { labelPt }, displayPt)
+                assertEquals(latexEn.ifBlank { labelEn }, displayEn)
+                assertValidCatalogLatex("$listName[$idx].labelPt", labelPt)
+                assertValidCatalogLatex("$listName[$idx].labelEn", labelEn)
+                assertValidCatalogLatex("$listName[$idx].labelLatexPt", latexPt)
+                assertValidCatalogLatex("$listName[$idx].labelLatexEn", latexEn)
+                assertValidCatalogLatex("$listName[$idx].displayLabel(pt)", displayPt)
+                assertValidCatalogLatex("$listName[$idx].displayLabel(en)", displayEn)
+            }
+        }
+    }
+
     @Test
     fun searchMatchesPtBrEnAndAccentInsensitiveKeywords() {
         assertEquals(15, ToolsCatalog.search("", isPt = true).size)
@@ -75,6 +153,16 @@ class ToolsCatalogTest {
         assertTrue(ToolsCatalog.search("suvat", isPt = true).any { it.id == ToolId.KINEMATICS })
         assertTrue(ToolsCatalog.search("inflexão", isPt = true).any { it.id == ToolId.FUNC_ANALYZE })
         assertTrue(ToolsCatalog.search("autovalores", isPt = true).any { it.id == ToolId.MATRIX })
+
+        // Shared NFD normalizer & multi-token accent-insensitive matching
+        assertEquals(
+            SearchNormalizer.normalize("  Integração  de  Potência  "),
+            ToolsCatalog.normalizeQuery("  Integração  de  Potência  ")
+        )
+        assertEquals("integracao", ToolsCatalog.normalizeQuery("Integração"))
+        assertTrue(ToolsCatalog.search("estatistica media", isPt = true).any { it.id == ToolId.STATS })
+        assertTrue(ToolsCatalog.search("conversor potencia", isPt = true).any { it.id == ToolId.UNITS })
+        assertTrue(ToolsCatalog.search("calculo avancado serie", isPt = true).any { it.id == ToolId.TAYLOR_FOURIER })
 
         assertTrue(ToolsCatalog.search("zzzzzz_nonexistent_tool", isPt = true).isEmpty())
     }
@@ -501,5 +589,87 @@ class ToolsCatalogTest {
         )
         assertNull(vm.uiState.value.practiceError)
         assertEquals("x^2", vm.uiState.value.practiceProblemExpr)
+    }
+
+    @Test
+    fun toolHubCardHeightScalesWithMathAndSystemFontScalesWithoutClipping() {
+        val compact = computeToolHubCardHeightDp(
+            cardPaddingDp = 14f,
+            titleLineHeightSp = 20f * 0.85f,
+            subtitleLineHeightSp = 17f * 0.85f,
+            mathFontScale = 0.85f,
+            systemFontScale = 0.85f
+        )
+        val default = computeToolHubCardHeightDp(
+            cardPaddingDp = 14f,
+            titleLineHeightSp = 20f,
+            subtitleLineHeightSp = 17f,
+            mathFontScale = 1.0f,
+            systemFontScale = 1.0f
+        )
+        val largeMath = computeToolHubCardHeightDp(
+            cardPaddingDp = 14f,
+            titleLineHeightSp = 20f * 1.30f,
+            subtitleLineHeightSp = 17f * 1.30f,
+            mathFontScale = 1.30f,
+            systemFontScale = 1.0f
+        )
+        val largeSystem = computeToolHubCardHeightDp(
+            cardPaddingDp = 14f,
+            titleLineHeightSp = 20f * 1.30f,
+            subtitleLineHeightSp = 17f * 1.30f,
+            mathFontScale = 1.30f,
+            systemFontScale = 1.5f
+        )
+
+        assertTrue("Compact height must respect 126dp floor: $compact", compact >= 126f)
+        assertTrue("Default height ($default) must exceed compact ($compact)", default > compact)
+        assertTrue("Large math height ($largeMath) must exceed default ($default)", largeMath > default)
+        assertTrue("Large system font height ($largeSystem) must exceed large math ($largeMath)", largeSystem > largeMath)
+
+        // Verify non-clipping room: 28dp padding + 38dp icon + 10dp spacer + 2dp gap + 1 title line + 2 subtitle lines
+        val minRequiredDefault = 28f + 38f + 10f + 2f + 20f + 2f * 17f
+        assertTrue("Default height ($default) must fit title + 2-line subtitle ($minRequiredDefault)", default >= minRequiredDefault)
+        val minRequiredLargeSystem = 28f + 38f + 10f + 2f + (20f * 1.30f * 1.5f) + 2f * (17f * 1.30f * 1.5f)
+        assertTrue("Large system height ($largeSystem) must fit scaled content ($minRequiredLargeSystem)", largeSystem >= minRequiredLargeSystem)
+    }
+
+    @Test
+    fun toolsHubGridKeysAreUniqueAcrossHeadersAndTools() {
+        val keys = mutableListOf("search", "empty")
+        ToolCategory.entries.forEach { cat -> keys.add("header_${cat.name}") }
+        ToolsCatalog.allTools.forEach { tool -> keys.add(tool.id.name) }
+        assertEquals("All LazyVerticalGrid item keys must be unique", keys.size, keys.toSet().size)
+    }
+
+    @Test
+    fun practiceHintRevealAndStepsPayloadBuildersMatchApiContracts() {
+        val hint = ToolsPayloadBuilder.buildPracticeHint("diff", "x^2*sin(x)")
+        assertEquals("practice_hint", hint.kind)
+        assertEquals("diff", hint.a)
+        assertEquals("x^2*sin(x)", hint.b)
+
+        val reveal = ToolsPayloadBuilder.buildPracticeReveal("solve", "x**2 - 1")
+        assertEquals("practice_reveal", reveal.kind)
+        assertEquals("solve", reveal.a)
+        assertEquals("x**2 - 1", reveal.b)
+
+        val diffSteps = ToolsPayloadBuilder.buildPracticeSteps("diff", "3*x^2")
+        assertEquals("diff", diffSteps.kind)
+        assertEquals("3*x^2", diffSteps.a)
+        assertEquals("1", diffSteps.b)
+
+        val intSteps = ToolsPayloadBuilder.buildPracticeSteps("int", "x*e^x")
+        assertEquals("int", intSteps.kind)
+        assertEquals("x*e^x", intSteps.a)
+
+        val limSteps = ToolsPayloadBuilder.buildPracticeSteps("limit", "(x^2-4)/(x-2)@2")
+        assertEquals("limit", limSteps.kind)
+        assertEquals("(x^2-4)/(x-2)", limSteps.a)
+        assertEquals("2", limSteps.b)
+
+        val solveSteps = ToolsPayloadBuilder.buildPracticeSteps("solve", "x**2 - x - 6")
+        assertEquals("solve", solveSteps.kind)
+        assertEquals("x**2 - x - 6 = 0", solveSteps.a)
     }
 }

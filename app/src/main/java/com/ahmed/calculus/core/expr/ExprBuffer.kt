@@ -41,6 +41,7 @@ class ExprBuffer {
             is MathKeyToken.Function -> insertFunction(token.name)
             is MathKeyToken.Fraction -> insertFraction()
             is MathKeyToken.Power -> insertPower()
+            is MathKeyToken.PowerWithExponent -> insertPowerWithExponent(token.exponent)
             is MathKeyToken.Sqrt -> insertSqrt(token.withIndex)
             is MathKeyToken.Derivative -> insertDeriv(token.variable)
             is MathKeyToken.Integral -> insertIntegral(token.definite, token.variable)
@@ -153,6 +154,34 @@ class ExprBuffer {
                 val pow = MathNode.Pow(baseSlot, expSlot)
                 slot.nodes.add(startIdx, pow)
                 cursor = Cursor(expSlot.id, 0)
+                return
+            }
+        }
+        val pow = MathNode.Pow(baseSlot, expSlot)
+        slot.nodes.add(idx, pow)
+        cursor = Cursor(baseSlot.id, 0)
+    }
+
+    fun insertPowerWithExponent(exponent: String, absorbLeft: Boolean = true) {
+        val cleanExp = exponent.trim()
+        require(cleanExp.isNotEmpty() && cleanExp.all { it in '0'..'9' || it == '.' }) {
+            "Invalid preset exponent: $exponent"
+        }
+        val slot = currentSlot()
+        val idx = cursor.index.coerceIn(0, slot.nodes.size)
+        val baseSlot = newSlot()
+        val expSlot = newSlot()
+        for (ch in cleanExp) {
+            expSlot.nodes.add(MathNode.Digit(ch))
+        }
+        if (absorbLeft && idx > 0) {
+            val absorbed = extractPrecedingOperand(slot, idx)
+            if (absorbed != null) {
+                val (startIdx, nodes) = absorbed
+                baseSlot.nodes.addAll(stripOuterParens(nodes))
+                val pow = MathNode.Pow(baseSlot, expSlot)
+                slot.nodes.add(startIdx, pow)
+                cursor = Cursor(slot.id, startIdx + 1)
                 return
             }
         }
@@ -370,6 +399,56 @@ class ExprBuffer {
 
     fun moveDown(): Boolean = moveVertical(up = false)
 
+    /**
+     * Deterministic normalized horizontal cursor progress in `0f..1f` computed via
+     * left-to-right AST leaf/slot traversal up to [cursor].
+     */
+    fun cursorProgress(): Float {
+        if (root.nodes.isEmpty()) return 0f
+        var totalUnits = 0
+        var cursorUnits: Int? = null
+
+        fun walkSlot(slot: Slot) {
+            if (slot.nodes.isEmpty()) {
+                if (cursor.slotId == slot.id) {
+                    cursorUnits = totalUnits
+                }
+                totalUnits += 1
+                return
+            }
+            for (i in slot.nodes.indices) {
+                if (cursor.slotId == slot.id && cursor.index == i) {
+                    cursorUnits = totalUnits
+                }
+                val node = slot.nodes[i]
+                val children = node.childSlots()
+                if (children.isEmpty()) {
+                    totalUnits += 1
+                } else {
+                    // Opening structural boundary
+                    totalUnits += 1
+                    for (cIdx in children.indices) {
+                        walkSlot(children[cIdx])
+                        if (cIdx < children.lastIndex) {
+                            // Separator between sibling child slots
+                            totalUnits += 1
+                        }
+                    }
+                    // Closing structural boundary
+                    totalUnits += 1
+                }
+            }
+            if (cursor.slotId == slot.id && cursor.index >= slot.nodes.size) {
+                cursorUnits = totalUnits
+            }
+        }
+
+        walkSlot(root)
+        if (totalUnits <= 0) return 0f
+        val found = cursorUnits ?: totalUnits
+        return (found.toFloat() / totalUnits.toFloat()).coerceIn(0f, 1f)
+    }
+
     private fun moveVertical(up: Boolean): Boolean {
         var curId = currentSlot().id
         while (true) {
@@ -516,7 +595,7 @@ class ExprBuffer {
         if (trimmed.isEmpty()) return
 
         // Top-level calculus phrases: d/dx (...), integral ... dx, lim x->a ..., sum n from a to b of ...
-        Regex("""^\s*d\s*/\s*d([a-zA-Z])\s*(?:\((.+)\)|(.+))\s*$""", RegexOption.DOT_MATCHES_ALL)
+        MathExprSyntax.DERIVATIVE_CMD_REGEX
             .matchEntire(trimmed)?.let { m ->
                 val v = m.groupValues[1]
                 val body = (m.groupValues[2].ifEmpty { m.groupValues[3] }).trim()
@@ -527,7 +606,7 @@ class ExprBuffer {
                 return
             }
 
-        Regex("""^\s*integral\s+from\s+(.+?)\s+to\s+(.+?)\s+(?:of\s+)?(.+?)\s*d([a-zA-Z])\s*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        MathExprSyntax.DEFINITE_INTEGRAL_CMD_REGEX
             .matchEntire(trimmed)?.let { m ->
                 val loSlot = newSlot()
                 val hiSlot = newSlot()
@@ -540,7 +619,7 @@ class ExprBuffer {
                 return
             }
 
-        Regex("""^\s*integral\s+(.+?)\s*d([a-zA-Z])\s*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        MathExprSyntax.INDEFINITE_INTEGRAL_CMD_REGEX
             .matchEntire(trimmed)?.let { m ->
                 val bodySlot = newSlot()
                 parseIntoSlot(m.groupValues[1].trim(), bodySlot)
@@ -549,7 +628,7 @@ class ExprBuffer {
                 return
             }
 
-        Regex("""^\s*lim\s+([a-zA-Z])\s*(?:->|→)\s*(\S+)\s+(.+)\s*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        MathExprSyntax.LIMIT_CMD_REGEX
             .matchEntire(trimmed)?.let { m ->
                 val targetSlot = newSlot()
                 val bodySlot = newSlot()
@@ -560,7 +639,7 @@ class ExprBuffer {
                 return
             }
 
-        Regex("""^\s*sum\s+([a-zA-Z])\s+from\s+(.+?)\s+to\s+(.+?)\s+of\s+(.+)\s*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        MathExprSyntax.SUM_CMD_REGEX
             .matchEntire(trimmed)?.let { m ->
                 val loSlot = newSlot()
                 val hiSlot = newSlot()
@@ -573,10 +652,7 @@ class ExprBuffer {
                 return
             }
 
-        Regex(
-            """^\s*(factor|expand|ilaplace|laplace|det|inv|simplify|solve)\s+(.+)\s*$""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-        ).matchEntire(trimmed)?.let { m ->
+        MathExprSyntax.SYMBOLIC_CMD_REGEX.matchEntire(trimmed)?.let { m ->
             val cmdName = m.groupValues[1].lowercase()
             val bodySlot = newSlot()
             parseIntoSlot(m.groupValues[2].trim(), bodySlot)
@@ -1416,5 +1492,31 @@ class ExprBuffer {
 
     companion object {
         private val KNOWN_FUNCS: Set<String> = MathFunctionRegistry.KNOWN_FUNCS
+
+        fun toLatexDisplay(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return "\\square"
+            return runCatching {
+                val buf = ExprBuffer()
+                buf.setExpression(trimmed)
+                buf.toLatex(showCursor = false).ifBlank { "\\square" }
+            }.getOrElse { trimmed }
+        }
+
+        fun toDisplayLatexAndSpoken(raw: String, isPortuguese: Boolean): Pair<String, String> {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) {
+                return "\\square" to MathSpeechFormatter.fromLatex("\\square", isPortuguese)
+            }
+            return runCatching {
+                val buf = ExprBuffer()
+                buf.setExpression(trimmed)
+                val latex = buf.toLatex(showCursor = false).ifBlank { "\\square" }
+                val spoken = buf.toSpokenText(isPortuguese)
+                latex to spoken
+            }.getOrElse {
+                trimmed to MathSpeechFormatter.fromLatex(trimmed, isPortuguese)
+            }
+        }
     }
 }

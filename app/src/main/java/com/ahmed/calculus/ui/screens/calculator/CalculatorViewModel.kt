@@ -37,6 +37,7 @@ data class CalculatorUiState(
     val exprSpoken: String = "",
     val exprRaw: String = "",
     val isEmpty: Boolean = true,
+    val cursorProgress: Float = 1f,
     val liveScalar: String = "",
     val sympyResult: SympyResult? = null,
     val isSolving: Boolean = false,
@@ -103,6 +104,7 @@ class CalculatorViewModel internal constructor(
     private var liveEvalJob: Job? = null
     private var solveJob: Job? = null
     private var overviewJob: Job? = null
+    private var solveGeneration: Long = 0L
 
     private val _uiState = MutableStateFlow(
         CalculatorUiState(
@@ -166,6 +168,7 @@ class CalculatorViewModel internal constructor(
             exprSpoken = exprBuffer.toSpokenText(isPt),
             exprRaw = "",
             isEmpty = true,
+            cursorProgress = exprBuffer.cursorProgress(),
             liveScalar = "",
             sympyResult = null,
             isSolving = false,
@@ -221,6 +224,7 @@ class CalculatorViewModel internal constructor(
         liveEvalJob?.cancel()
         cancelActiveSolve()
         overviewJob?.cancel()
+        val generation = ++solveGeneration
         solveJob = coroutineScope.launch {
             // Immediate Rust evaluation first when scalar-compatible
             val immediateScalar = evaluateRustScalarOrNull(
@@ -228,6 +232,7 @@ class CalculatorViewModel internal constructor(
                 ansValue = ansSnap,
                 settings = settingsSnap
             )
+            if (generation != solveGeneration) return@launch
 
             if (immediateScalar != null && immediateScalar.ok) {
                 _uiState.update {
@@ -246,6 +251,7 @@ class CalculatorViewModel internal constructor(
                 a = cmd,
                 lang = settingsSnap.language.code
             )
+            if (generation != solveGeneration) return@launch
 
             val displayResult = res.result.ifBlank {
                 if (immediateScalar?.ok == true) immediateScalar.formatted else ""
@@ -266,7 +272,8 @@ class CalculatorViewModel internal constructor(
                 fetchOverviewSections(
                     ovArg = res.ovArg.ifBlank { cmd },
                     ovN = res.ovN,
-                    lang = settingsSnap.language.code
+                    lang = settingsSnap.language.code,
+                    generation = generation
                 )
             }
 
@@ -303,6 +310,7 @@ class CalculatorViewModel internal constructor(
         val settingsSnap = currentSettings
         cancelActiveSolve()
         overviewJob?.cancel()
+        val generation = ++solveGeneration
         solveJob = coroutineScope.launch {
             _uiState.update { it.copy(isSolving = true) }
             val res = sympyBridge.run(
@@ -312,6 +320,7 @@ class CalculatorViewModel internal constructor(
                 c = item.c,
                 lang = settingsSnap.language.code
             )
+            if (generation != solveGeneration) return@launch
             val graphHandoff = inferGraphHandoff(item.a.ifBlank { _uiState.value.exprRaw }, res)
             _uiState.update {
                 it.copy(
@@ -325,13 +334,14 @@ class CalculatorViewModel internal constructor(
                 fetchOverviewSections(
                     ovArg = res.ovArg.ifBlank { item.a.ifBlank { _uiState.value.exprRaw } },
                     ovN = res.ovN,
-                    lang = settingsSnap.language.code
+                    lang = settingsSnap.language.code,
+                    generation = generation
                 )
             }
         }
     }
 
-    private fun fetchOverviewSections(ovArg: String, ovN: Int, lang: String) {
+    private fun fetchOverviewSections(ovArg: String, ovN: Int, lang: String, generation: Long) {
         if (ovArg.isBlank()) return
         overviewJob?.cancel()
         overviewJob = coroutineScope.launch {
@@ -344,6 +354,7 @@ class CalculatorViewModel internal constructor(
                     lang = lang,
                     timeoutSeconds = 10
                 )
+                if (generation != solveGeneration) return@launch
                 if (secRes.ok && !secRes.error && secRes.sections.isNotEmpty()) {
                     _uiState.update { state ->
                         val current = state.sympyResult ?: return@update state
@@ -359,6 +370,7 @@ class CalculatorViewModel internal constructor(
                     }
                 }
             }
+            if (generation != solveGeneration) return@launch
             _uiState.update { state ->
                 val current = state.sympyResult ?: return@update state
                 val activeArg = current.ovArg.ifBlank { current.input }
@@ -372,6 +384,7 @@ class CalculatorViewModel internal constructor(
     }
 
     private fun cancelActiveSolve() {
+        solveGeneration++
         val wasActive = solveJob?.isCompleted == false || overviewJob?.isCompleted == false
         solveJob?.cancel()
         solveJob = null
@@ -389,11 +402,12 @@ class CalculatorViewModel internal constructor(
 
     private fun syncBufferState(clearSympyResult: Boolean, closeHistory: Boolean = false) {
         if (clearSympyResult) {
-            overviewJob?.cancel()
+            cancelActiveSolve()
         }
         val raw = exprBuffer.toSympyCmd()
         val isEmpty = exprBuffer.isEmpty()
         val latex = if (isEmpty) "" else exprBuffer.toLatex(showCursor = true)
+        val cursorProgress = exprBuffer.cursorProgress()
         val isPt = currentSettings.language.code.trim().lowercase().startsWith("pt")
         val spoken = exprBuffer.toSpokenText(isPt)
         val graphHandoff = inferGraphHandoff(raw, null)
@@ -403,7 +417,9 @@ class CalculatorViewModel internal constructor(
                 exprSpoken = spoken,
                 exprRaw = raw,
                 isEmpty = isEmpty,
+                cursorProgress = cursorProgress,
                 sympyResult = if (clearSympyResult) null else state.sympyResult,
+                isSolving = if (clearSympyResult) false else state.isSolving,
                 showStepsSheet = if (clearSympyResult) false else state.showStepsSheet,
                 showInlineHistory = if (closeHistory) false else state.showInlineHistory,
                 graphableExpr = graphHandoff?.primaryExpression,

@@ -1,8 +1,10 @@
 package com.ahmed.calculus.ui.screens.graph
 
+import androidx.compose.ui.unit.dp
 import com.ahmed.calculus.core.i18n.AppStrings
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.PI
@@ -147,11 +149,13 @@ class GraphParamTest {
 
         val ptLabels = listOf(
             pt.paramBounds, pt.paramMin, pt.paramMax, pt.paramStep, pt.paramValue,
-            pt.apply, pt.paramBoundsErrorRange, pt.paramBoundsErrorStep, pt.paramBoundsErrorNumber
+            pt.apply, pt.paramBoundsErrorRange, pt.paramBoundsErrorStep, pt.paramBoundsErrorNumber,
+            pt.graph3dInvalidDomainError
         )
         val enLabels = listOf(
             en.paramBounds, en.paramMin, en.paramMax, en.paramStep, en.paramValue,
-            en.apply, en.paramBoundsErrorRange, en.paramBoundsErrorStep, en.paramBoundsErrorNumber
+            en.apply, en.paramBoundsErrorRange, en.paramBoundsErrorStep, en.paramBoundsErrorNumber,
+            en.graph3dInvalidDomainError
         )
 
         assertEquals("Limites", pt.paramBounds)
@@ -168,5 +172,61 @@ class GraphParamTest {
             assertTrue(label.isNotBlank())
             assertFalse("Unexpected Arabic text in: $label", arabicRegex.containsMatchIn(label))
         }
+    }
+
+    @Test
+    fun portraitPanelMaxHeight_preservesMinimumCanvasHeightWhenKeypadVisible() {
+        for (heightDp in listOf(480, 600, 720, 840)) {
+            val available = heightDp.dp
+            val maxPanel = computePortraitPanelMaxHeight(availableHeight = available, keypadVisible = true)
+            val remainingCanvas = available - maxPanel
+            assertTrue(
+                "Expected >= 140.dp canvas height for $available, got $remainingCanvas",
+                remainingCanvas >= 140.dp
+            )
+            assertTrue(
+                "Expected panel max <= available height",
+                maxPanel < available
+            )
+        }
+    }
+
+    @Test
+    fun inlineNumericPadKeyMapping_editsParamBoundsWithoutSystemKeyboard() {
+        var minText = "-5"
+        for (raw in listOf("DEL", "DEL", "-", "π")) {
+            val key = mapRawInlineNumericKey(raw)!!
+            minText = applyInlineNumericKey(minText, key)
+        }
+        assertEquals("-π", minText)
+
+        var maxText = "5"
+        for (raw in listOf("DEL", "π")) {
+            val key = mapRawInlineNumericKey(raw)!!
+            maxText = applyInlineNumericKey(maxText, key)
+        }
+        assertEquals("π", maxText)
+
+        var stepText = "0"
+        for (raw in listOf(",", "5")) {
+            val key = mapRawInlineNumericKey(raw)!!
+            stepText = applyInlineNumericKey(stepText, key)
+        }
+        assertEquals("0.5", stepText)
+
+        assertNull(mapRawInlineNumericKey("UNKNOWN"))
+
+        val validation = ParamConfig.parseAndValidate(
+            minText = minText,
+            maxText = maxText,
+            stepText = stepText,
+            valueText = "0"
+        )
+        assertTrue(validation is ParamBoundsValidation.Valid)
+        val cfg = (validation as ParamBoundsValidation.Valid).config
+        assertEquals(-PI, cfg.min, 1e-9)
+        assertEquals(PI, cfg.max, 1e-9)
+        assertEquals(0.5, cfg.step, 1e-9)
+        assertEquals(0.0, cfg.value, 1e-9)
     }
 }

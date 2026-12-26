@@ -4,8 +4,12 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageBitmapConfig
 import androidx.compose.ui.graphics.colorspace.ColorSpace
 import androidx.compose.ui.graphics.colorspace.ColorSpaces
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import com.ahmed.calculus.core.export.InlineLatexSegment
 import com.ahmed.calculus.core.export.splitInlineLatex
+import com.ahmed.calculus.ui.theme.buildCalculusTypography
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -63,7 +67,18 @@ class LatexViewTest {
         assertEquals(LatexCacheKey("x^2", 8, 0xFF112233.toInt(), true), smallKey)
 
         val largeKey = LatexBitmapCache.buildKey("x", 999.9f, 0xFF000000.toInt(), false)
-        assertEquals(LatexCacheKey("x", 240, 0xFF000000.toInt(), false), largeKey)
+        assertEquals(LatexCacheKey("x", 240, 0xFF000000.toInt(), false, paddingPx = 4), largeKey)
+
+        val compactKey = LatexBitmapCache.buildKey("\\frac{d}{dx}", 13f, 0xFFFFFFFF.toInt(), false, paddingPx = 1)
+        assertEquals(LatexCacheKey("\\frac{d}{dx}", 13, 0xFFFFFFFF.toInt(), false, paddingPx = 1), compactKey)
+        assertEquals(
+            LatexCacheKey("x", 16, 0xFFFFFFFF.toInt(), false, paddingPx = 0),
+            LatexBitmapCache.buildKey("x", 16f, 0xFFFFFFFF.toInt(), false, paddingPx = -3)
+        )
+        assertEquals(
+            LatexCacheKey("x", 16, 0xFFFFFFFF.toInt(), false, paddingPx = 16),
+            LatexBitmapCache.buildKey("x", 16f, 0xFFFFFFFF.toInt(), false, paddingPx = 99)
+        )
     }
 
     @Test
@@ -295,6 +310,215 @@ class LatexViewTest {
                 )
             ),
             mixedBlocks[2]
+        )
+    }
+
+    @Test
+    fun resolveMixedLatexTextStyle_preservesBodyLargeWithoutDoubleScalingAndKeeps14spDefault() {
+        val defaultStyle = TextStyle(fontSize = 14.sp)
+        val scaledTypography = buildCalculusTypography(fontScale = 1.30f)
+
+        // DidacticStepCard passes textStyle = MaterialTheme.typography.bodyLarge without textSizeSp
+        val didacticStyle = resolveMixedLatexTextStyle(
+            textSizeSp = null,
+            textStyle = scaledTypography.bodyLarge,
+            defaultStyle = defaultStyle,
+            mathFontScale = 1.30f
+        )
+        assertEquals((16f * 1.30f).sp, didacticStyle.fontSize)
+        assertEquals((22f * 1.30f).sp, didacticStyle.lineHeight)
+
+        // Callers omitting both textStyle and textSizeSp keep the 14f * mathFontScale default
+        val implicitDefault = resolveMixedLatexTextStyle(
+            textSizeSp = null,
+            textStyle = null,
+            defaultStyle = defaultStyle,
+            mathFontScale = 1.15f
+        )
+        assertEquals((14f * 1.15f).sp, implicitDefault.fontSize)
+
+        // Callers passing explicit textSizeSp continue to apply textSizeSp * mathFontScale
+        val explicitSize = resolveMixedLatexTextStyle(
+            textSizeSp = 13f,
+            textStyle = scaledTypography.labelLarge,
+            defaultStyle = defaultStyle,
+            mathFontScale = 1.15f
+        )
+        assertEquals((13f * 1.15f).sp, explicitSize.fontSize)
+        assertEquals(FontWeight.SemiBold, explicitSize.fontWeight)
+
+        // Callers passing a TextStyle with Unspecified fontSize fall back to 14f * mathFontScale
+        val unspecifiedStyle = resolveMixedLatexTextStyle(
+            textSizeSp = null,
+            textStyle = TextStyle(fontWeight = FontWeight.Medium),
+            defaultStyle = defaultStyle,
+            mathFontScale = 1.20f
+        )
+        assertEquals((14f * 1.20f).sp, unspecifiedStyle.fontSize)
+        assertEquals(FontWeight.Medium, unspecifiedStyle.fontWeight)
+    }
+
+    @Test
+    fun resolveInlineParagraphMaxWidthPx_usesBoundedWidthAndFallsBackToInfinity() {
+        assertEquals(720f, resolveInlineParagraphMaxWidthPx(hasBoundedWidth = true, maxWidthConstraintPx = 720), 1e-3f)
+        assertEquals(1f, resolveInlineParagraphMaxWidthPx(hasBoundedWidth = true, maxWidthConstraintPx = 1), 1e-3f)
+        assertEquals(
+            Float.POSITIVE_INFINITY,
+            resolveInlineParagraphMaxWidthPx(hasBoundedWidth = false, maxWidthConstraintPx = Int.MAX_VALUE),
+            0f
+        )
+        assertEquals(
+            Float.POSITIVE_INFINITY,
+            resolveInlineParagraphMaxWidthPx(hasBoundedWidth = true, maxWidthConstraintPx = 0),
+            0f
+        )
+    }
+
+    @Test
+    fun resolveInlineMathBitmaps_skipsRedundantStateWriteOnFullCacheHit() = runBlocking {
+        val cachedA = FakeImageBitmap(40, 18)
+        val cachedB = FakeImageBitmap(52, 20)
+        val initialCached: Map<Int, ImageBitmap> = mapOf(1 to cachedA, 3 to cachedB)
+        val writes = mutableListOf<Map<Int, ImageBitmap?>>()
+        var renderCalls = 0
+
+        resolveInlineMathBitmaps(
+            isReady = true,
+            inlineMathEntries = listOf(1 to "x^2", 3 to "\\nabla f"),
+            initialCached = initialCached,
+            currentValue = initialCached,
+            onValueUpdate = { writes.add(it) },
+            renderMissing = {
+                renderCalls++
+                emptyMap()
+            }
+        )
+
+        assertEquals("Full cache hit must perform zero state writes", 0, writes.size)
+        assertEquals("Full cache hit must not invoke renderer", 0, renderCalls)
+    }
+
+    @Test
+    fun resolveInlineMathBitmaps_rendersOnlyMissingEntriesAndResetsStaleKeyState() = runBlocking {
+        val cachedA = FakeImageBitmap(40, 18)
+        val renderedB = FakeImageBitmap(60, 22)
+        val initialCached: Map<Int, ImageBitmap> = mapOf(1 to cachedA)
+        val writes = mutableListOf<Map<Int, ImageBitmap?>>()
+        var requestedMissing: List<Pair<Int, String>> = emptyList()
+
+        // Initial composition with 1 cached and 1 missing -> single write after render
+        resolveInlineMathBitmaps(
+            isReady = true,
+            inlineMathEntries = listOf(1 to "x^2", 3 to "\\int f(x)dx"),
+            initialCached = initialCached,
+            currentValue = initialCached,
+            onValueUpdate = { writes.add(it) },
+            renderMissing = { missing ->
+                requestedMissing = missing
+                mapOf(3 to renderedB)
+            }
+        )
+
+        assertEquals(listOf(3 to "\\int f(x)dx"), requestedMissing)
+        assertEquals(1, writes.size)
+        assertEquals(mapOf<Int, ImageBitmap?>(1 to cachedA, 3 to renderedB), writes[0])
+
+        // Key change where currentValue holds stale map from previous key, all new entries cached -> 1 reset write
+        val staleValue: Map<Int, ImageBitmap?> = mapOf(99 to FakeImageBitmap(10, 10))
+        val keyChangeWrites = mutableListOf<Map<Int, ImageBitmap?>>()
+        var keyChangeRenders = 0
+
+        resolveInlineMathBitmaps(
+            isReady = true,
+            inlineMathEntries = listOf(1 to "x^2"),
+            initialCached = initialCached,
+            currentValue = staleValue,
+            onValueUpdate = { keyChangeWrites.add(it) },
+            renderMissing = {
+                keyChangeRenders++
+                emptyMap()
+            }
+        )
+
+        assertEquals(1, keyChangeWrites.size)
+        assertEquals(initialCached, keyChangeWrites[0])
+        assertEquals(0, keyChangeRenders)
+    }
+
+    @Test
+    fun computeEditorScrollTargetPx_keepsCursorVisibleWithoutSnappingToMaxValue() {
+        val viewportWidth = 400
+        val contentWidth = 1200
+        val maxScroll = 800
+        val margin = 48
+
+        // Cursor already inside visible window at right edge: moving slightly left does NOT snap back
+        assertNull(
+            computeEditorScrollTargetPx(
+                cursorProgress = 0.85f,
+                currentScrollPx = 800,
+                maxScrollPx = maxScroll,
+                viewportWidthPx = viewportWidth,
+                contentWidthPx = contentWidth,
+                marginPx = margin
+            )
+        )
+
+        // Cursor moves left past visibleLeft (800 + 48 = 848): scrolls left to reveal cursor with margin
+        val scrollLeft = computeEditorScrollTargetPx(
+            cursorProgress = 0.5f, // cursorX = 600
+            currentScrollPx = 800,
+            maxScrollPx = maxScroll,
+            viewportWidthPx = viewportWidth,
+            contentWidthPx = contentWidth,
+            marginPx = margin
+        )
+        assertEquals(552, scrollLeft)
+
+        // Cursor at start (0f) scrolls all the way to 0
+        val scrollStart = computeEditorScrollTargetPx(
+            cursorProgress = 0f,
+            currentScrollPx = 552,
+            maxScrollPx = maxScroll,
+            viewportWidthPx = viewportWidth,
+            contentWidthPx = contentWidth,
+            marginPx = margin
+        )
+        assertEquals(0, scrollStart)
+
+        // Editing near the start of a long expression stays at scroll 0 instead of jumping to maxScroll
+        assertNull(
+            computeEditorScrollTargetPx(
+                cursorProgress = 0.08f, // cursorX = 96, within [48, 352]
+                currentScrollPx = 0,
+                maxScrollPx = maxScroll,
+                viewportWidthPx = viewportWidth,
+                contentWidthPx = contentWidth,
+                marginPx = margin
+            )
+        )
+
+        // Typing at the far right edge (1f) scrolls right to maxScroll
+        val scrollEnd = computeEditorScrollTargetPx(
+            cursorProgress = 1f,
+            currentScrollPx = 700,
+            maxScrollPx = maxScroll,
+            viewportWidthPx = viewportWidth,
+            contentWidthPx = contentWidth,
+            marginPx = margin
+        )
+        assertEquals(maxScroll, scrollEnd)
+
+        // Content fits within viewport (maxScroll == 0): no-op when already at 0
+        assertNull(
+            computeEditorScrollTargetPx(
+                cursorProgress = 0.5f,
+                currentScrollPx = 0,
+                maxScrollPx = 0,
+                viewportWidthPx = viewportWidth,
+                contentWidthPx = 300,
+                marginPx = margin
+            )
         )
     }
 }

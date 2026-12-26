@@ -6,7 +6,7 @@ import re
 import sympy as sp
 import engine as E
 from engine import P, PR
-from runtime_utils import get_logger, log_suppressed
+from runtime_utils import fixtex as _rt_fixtex, get_logger, log_suppressed
 
 _LOG = get_logger("pedagogy")
 
@@ -103,56 +103,56 @@ RULE_PEDAGOGY = {
     ),
     'Constant rule': (
         r'\frac{d}{dx}\left(c\right) = 0',
-        'Um número constante não varia quando x muda, portanto sua taxa de variação é zero.',
-        'A constant number does not change as x varies, so its rate of change is zero.',
+        'Um número constante não varia quando $x$ muda, portanto sua taxa de variação é zero.',
+        'A constant number does not change as $x$ varies, so its rate of change is zero.',
     ),
     'Power rule': (
-        r'\frac{d}{dx}\left(u^{n}\right) = n\cdot u^{n-1}\cdot u\'',
+        r"\frac{d}{dx}\left(u^{n}\right) = n\cdot u^{n-1}\cdot u'",
         'Descemos o expoente multiplicando na frente e diminuímos uma unidade no expoente original.',
         'Bring the exponent down in front as a multiplier and subtract one from the original exponent.',
     ),
     'Constant multiple rule': (
-        r'\frac{d}{dx}\left(c\cdot f(x)\right) = c\cdot f\'(x)',
+        r"\frac{d}{dx}\left(c\cdot f(x)\right) = c\cdot f'(x)",
         'Uma constante que multiplica toda a função pode sair para fora da operação sem alterar o cálculo.',
         'A constant factor multiplying a function can be pulled out in front while we work on the variable part.',
     ),
     'Sum rule': (
-        r'\frac{d}{dx}\left(f + g\right) = f\' + g\'',
+        r"\frac{d}{dx}\left(f + g\right) = f' + g'",
         'Em uma soma ou subtração de termos, podemos derivar cada parcela separadamente e somar os resultados.',
         'In a sum or difference of terms, differentiate each term on its own and combine the results.',
     ),
     'Product rule': (
-        r'\frac{d}{dx}\left(u\cdot v\right) = u\'\cdot v + u\cdot v\'',
+        r"\frac{d}{dx}\left(u\cdot v\right) = u'\cdot v + u\cdot v'",
         'Quando duas funções estão multiplicadas, derivamos uma de cada vez mantendo a outra intacta e somamos as duas parcelas.',
         'When two functions are multiplied together, differentiate one factor at a time while keeping the other intact, then add both terms.',
     ),
     'Quotient rule': (
-        r'\frac{d}{dx}\left(\frac{u}{v}\right) = \frac{u\'\cdot v - u\cdot v\'}{v^{2}}',
+        r"\frac{d}{dx}\left(\frac{u}{v}\right) = \frac{u'\cdot v - u\cdot v'}{v^{2}}",
         'Na divisão de duas funções, fazemos a derivada do numerador vezes o denominador menos o numerador vezes a derivada do denominador, tudo dividido pelo quadrado do denominador.',
         'For a fraction of two functions, take the derivative of the top times the bottom minus the top times the derivative of the bottom, all over the bottom squared.',
     ),
     'Chain rule': (
-        r'\frac{d}{dx}\left(f(u)\right) = f\'(u)\cdot u\'',
+        r"\frac{d}{dx}\left(f(u)\right) = f'(u)\cdot u'",
         'Quando há uma função dentro de outra, derivamos a camada externa primeiro e multiplicamos pela derivada do que está dentro.',
         'When one function sits inside another, differentiate the outer layer first and multiply by the derivative of the inside.',
     ),
     'Exponential rule': (
-        r'\frac{d}{dx}\left(e^{u}\right) = e^{u}\cdot u\'',
+        r"\frac{d}{dx}\left(e^{u}\right) = e^{u}\cdot u'",
         'A função exponencial repete a si mesma ao ser derivada, multiplicada pela derivada do seu expoente.',
         'The exponential function repeats itself when differentiated, multiplied by the derivative of its exponent.',
     ),
     'Logarithm rule': (
-        r'\frac{d}{dx}\left(\ln u\right) = \frac{u\'}{u}',
+        r"\frac{d}{dx}\left(\ln u\right) = \frac{u'}{u}",
         'A derivada do logaritmo natural coloca a derivada do argumento no numerador e o próprio argumento no denominador.',
         'The derivative of the natural logarithm places the derivative of the inside over the inside expression itself.',
     ),
     'Trig derivative': (
-        r'\frac{d}{dx}\left(\sin u\right) = \cos(u)\cdot u\'',
+        r"\frac{d}{dx}\left(\sin u\right) = \cos(u)\cdot u'",
         'Aplicamos a derivada trigonométrica correspondente e multiplicamos pela derivada do ângulo interno.',
         'Apply the matching trigonometric derivative rule and multiply by the derivative of the inner angle.',
     ),
     'Inverse trig derivative': (
-        r'\frac{d}{dx}\left(\arctan u\right) = \frac{u\'}{1 + u^{2}}',
+        r"\frac{d}{dx}\left(\arctan u\right) = \frac{u'}{1 + u^{2}}",
         'Usamos a identidade algébrica da função trigonométrica inversa multiplicada pela derivada do argumento interno.',
         'Use the algebraic derivative identity for the inverse trigonometric function multiplied by the derivative of its inner argument.',
     ),
@@ -178,8 +178,8 @@ RULE_PEDAGOGY = {
     ),
     'Constant integration rule': (
         r'\int c\,dx = c\cdot x + C',
-        'Integrar uma constante acumula uma taxa fixa ao longo de x, resultando na constante multiplicada pela variável.',
-        'Integrating a constant accumulates a steady rate along x, giving the constant times the variable.',
+        'Integrar uma constante acumula uma taxa fixa ao longo de $x$, resultando na constante multiplicada pela variável.',
+        'Integrating a constant accumulates a steady rate along $x$, giving the constant times the variable.',
     ),
     'Power integration rule': (
         r'\int x^{n}\,dx = \frac{x^{n+1}}{n+1} + C',
@@ -207,19 +207,19 @@ RULE_PEDAGOGY = {
         'This expression matches a standard direct integration formula, allowing us to write down its antiderivative right away.',
     ),
     'u-substitution': (
-        r'\int f(g(x))\,g\'(x)\,dx = \int f(u)\,du',
-        'Chamamos a expressão interna de u para absorver sua derivada du e transformar a integral em um formato muito mais simples.',
-        'Rename the inner expression u so its derivative du is absorbed, turning the integral into a much simpler familiar form.',
+        r"\int f(g(x))\,g'(x)\,dx = \int f(u)\,du",
+        'Chamamos a expressão interna de $u$ para absorver sua derivada $du$ e transformar a integral em um formato muito mais simples.',
+        'Rename the inner expression $u$ so its derivative $du$ is absorbed, turning the integral into a much simpler familiar form.',
     ),
     'Integration by parts': (
         r'\int u\,dv = u\cdot v - \int v\,du',
-        'Na integração por partes, escolhemos como u o fator que simplifica ao ser derivado e como dv o fator fácil de integrar.',
-        'In integration by parts, pick u as the factor that gets simpler when differentiated and dv as the factor that is easy to integrate.',
+        'Na integração por partes, escolhemos como $u$ o fator que simplifica ao ser derivado e como $dv$ o fator fácil de integrar.',
+        'In integration by parts, pick $u$ as the factor that gets simpler when differentiated and $dv$ as the factor that is easy to integrate.',
     ),
     'Compute parts differentials': (
-        r'du = u\'\,dx,\quad v = \int dv',
-        'Derivamos u para obter du e integramos dv para encontrar v antes de substituir na fórmula por partes.',
-        'Differentiate u to obtain du and integrate dv to find v before plugging them into the by-parts formula.',
+        r"du = u'\,dx,\quad v = \int dv",
+        'Derivamos $u$ para obter $du$ e integramos $dv$ para encontrar $v$ antes de substituir na fórmula por partes.',
+        'Differentiate $u$ to obtain $du$ and integrate $dv$ to find $v$ before plugging them into the by-parts formula.',
     ),
     'Cyclic integration by parts': (
         r'\int u\,dv = u\cdot v - \int v\,du',
@@ -238,8 +238,8 @@ RULE_PEDAGOGY = {
     ),
     'Antiderivative': (
         r'\int f(x)\,dx = F(x) + C',
-        'Reunimos os resultados e acrescentamos a constante de integração C, que representa toda a família de primitivas.',
-        'Combine the integrated pieces and add the constant of integration C to represent the full family of antiderivatives.',
+        'Reunimos os resultados e acrescentamos a constante de integração $C$, que representa toda a família de primitivas.',
+        'Combine the integrated pieces and add the constant of integration $C$ to represent the full family of antiderivatives.',
     ),
     'Fundamental theorem': (
         r'\int_{a}^{b} f(x)\,dx = F(b) - F(a)',
@@ -312,17 +312,17 @@ RULE_PEDAGOGY = {
         'At infinity, the fraction is governed by comparing the highest-degree terms in the numerator and denominator.',
     ),
     "L'Hôpital's rule": (
-        r'\lim_{x \to a}\frac{f(x)}{g(x)} = \lim_{x \to a}\frac{f\'(x)}{g\'(x)}',
+        r"\lim_{x \to a}\frac{f(x)}{g(x)} = \lim_{x \to a}\frac{f'(x)}{g'(x)}",
         'Diante de zero sobre zero ou infinito sobre infinito, o limite da razão coincide com o limite da razão entre as derivadas.',
         'For zero over zero or infinity over infinity, the limit of the quotient equals the limit of the ratio of derivatives.',
     ),
     "L'Hôpital: differentiate": (
-        r'\frac{f\'(x)}{g\'(x)}',
+        r"\frac{f'(x)}{g'(x)}",
         'Derivamos o numerador e o denominador separadamente (sem usar a regra do quociente) para reavaliar o limite.',
         'Differentiate the numerator and denominator separately (not with the quotient rule) so we can re-evaluate the limit.',
     ),
     "L'Hôpital again": (
-        r'\lim_{x \to a}\frac{f\'\'(x)}{g\'\'(x)}',
+        r"\lim_{x \to a}\frac{f''(x)}{g''(x)}",
         'Como a forma continua indeterminada, aplicamos a regra de L\'Hôpital mais uma vez.',
         'Because the ratio is still indeterminate, apply L\'Hôpital\'s rule one more time.',
     ),
@@ -338,8 +338,8 @@ RULE_PEDAGOGY = {
     ),
     'Linear setup': (
         r'a x + b = 0',
-        'Identificamos uma equação do primeiro grau com coeficientes constantes a e b.',
-        'Identify a first-degree linear equation with constant coefficients a and b.',
+        'Identificamos uma equação do primeiro grau com coeficientes constantes $a$ e $b$.',
+        'Identify a first-degree linear equation with constant coefficients $a$ and $b$.',
     ),
     'Isolate variable': (
         r'x = -\frac{b}{a}',
@@ -348,8 +348,8 @@ RULE_PEDAGOGY = {
     ),
     'Quadratic setup': (
         r'a x^{2} + b x + c = 0',
-        'Organizamos a equação quadrática na forma padrão e identificamos os coeficientes a, b e c.',
-        'Arrange the quadratic equation in standard form and read off the coefficients a, b, and c.',
+        'Organizamos a equação quadrática na forma padrão e identificamos os coeficientes $a$, $b$ e $c$.',
+        'Arrange the quadratic equation in standard form and read off the coefficients $a$, $b$, and $c$.',
     ),
     'Factor equation': (
         r'A\cdot B = 0 \Rightarrow A = 0,\; B = 0',
@@ -478,18 +478,18 @@ RULE_PEDAGOGY = {
     ),
     'nth-term test': (
         r'\lim_{n \to \infty} a_{n} \neq 0 \Rightarrow \text{div.}',
-        'Se o termo geral não tende a zero quando n cresce, os termos nunca param de somar quantidade relevante e a série diverge.',
+        'Se o termo geral não tende a zero quando $n$ cresce, os termos nunca param de somar quantidade relevante e a série diverge.',
         'If the general term does not approach zero, the terms never stop adding non-trivial size and the series must diverge.',
     ),
     'p-series': (
         r'\sum_{n=1}^{\infty} \frac{1}{n^{p}}',
-        'Uma série p converge quando o expoente p é estritamente maior que 1 e diverge quando p é menor ou igual a 1.',
-        'A p-series converges when the exponent p is strictly greater than 1 and diverges when p is 1 or less.',
+        'Uma série $p$ converge quando o expoente $p$ é estritamente maior que $1$ e diverge quando $p \\le 1$.',
+        'A $p$-series converges when the exponent $p$ is strictly greater than $1$ and diverges when $p \\le 1$.',
     ),
     'Geometric series': (
         r'\sum_{n=0}^{\infty} a r^{n} = \frac{a}{1 - r} \quad (\left|r\right| < 1)',
-        'Em uma série geométrica, cada termo multiplica o anterior por uma razão fixa r; ela converge quando o módulo de r é menor que 1.',
-        'In a geometric series, each term multiplies the previous one by a constant ratio r, converging whenever the magnitude of r is below 1.',
+        'Em uma série geométrica, cada termo multiplica o anterior por uma razão fixa $r$; ela converge quando $|r| < 1$.',
+        'In a geometric series, each term multiplies the previous one by a constant ratio $r$, converging whenever $|r| < 1$.',
     ),
     'Geometric sum formula': (
         r'S_{N} = a\cdot \frac{1 - r^{N}}{1 - r}',
@@ -518,8 +518,8 @@ RULE_PEDAGOGY = {
     ),
     'Characteristic polynomial': (
         r'\det(A - \lambda I) = 0',
-        'Igualamos o determinante de A menos lambda vezes a identidade a zero para encontrar os autovalores da matriz.',
-        'Set the determinant of A minus lambda times the identity equal to zero to find the eigenvalues of the matrix.',
+        'Igualamos $\\det(A - \\lambda I) = 0$ para encontrar os autovalores da matriz.',
+        'Set $\\det(A - \\lambda I) = 0$ to find the eigenvalues of the matrix.',
     ),
     'Row times column': (
         r'c_{ij} = \sum_{k} a_{ik} b_{kj}',
@@ -528,18 +528,18 @@ RULE_PEDAGOGY = {
     ),
     'Separation of variables': (
         r'\frac{1}{h(y)}\,dy = g(x)\,dx',
-        'Colocamos tudo que depende de y junto de dy em um lado e tudo que depende de x junto de dx no outro antes de integrar.',
-        'Group every y factor with dy on one side and every x factor with dx on the other side so both sides can be integrated.',
+        'Colocamos tudo que depende de $y$ junto de $dy$ em um lado e tudo que depende de $x$ junto de $dx$ no outro antes de integrar.',
+        'Group every $y$ factor with $dy$ on one side and every $x$ factor with $dx$ on the other side so both sides can be integrated.',
     ),
     'First-order linear form': (
-        r'y\' + P(x)y = Q(x)',
-        'Dividimos pelo coeficiente de y linha para colocar a equação diferencial linear de primeira ordem na forma padrão.',
-        'Divide by the leading coefficient of y prime to put the first-order linear ODE into standard form.',
+        r"y' + P(x)y = Q(x)",
+        "Dividimos pelo coeficiente de $y'$ para colocar a equação diferencial linear de primeira ordem na forma padrão.",
+        "Divide by the leading coefficient of $y'$ to put the first-order linear ODE into standard form.",
     ),
     'Integrating factor': (
         r'\mu(x) = e^{\int P(x)\,dx}',
-        'Multiplicamos pelo fator integrante para transformar o lado esquerdo exatamente na derivada do produto entre o fator e y.',
-        'Multiply by the integrating factor so the left-hand side collapses cleanly into the derivative of mu times y.',
+        'Multiplicamos pelo fator integrante para transformar o lado esquerdo exatamente na derivada de $\\mu(x) y$.',
+        'Multiply by the integrating factor so the left-hand side collapses cleanly into the derivative of $\\mu(x) y$.',
     ),
     'Integrate both sides': (
         '',
@@ -548,8 +548,8 @@ RULE_PEDAGOGY = {
     ),
     'Characteristic equation': (
         r'a r^{2} + b r + c = 0',
-        'Testando uma solução exponencial na EDO linear com coeficientes constantes, convertemos derivadas em potências algébricas de r.',
-        'Trying an exponential ansatz in a constant-coefficient linear ODE turns derivatives into algebraic powers of r.',
+        'Testando uma solução exponencial na EDO linear com coeficientes constantes, convertemos derivadas em potências algébricas de $r$.',
+        'Trying an exponential ansatz in a constant-coefficient linear ODE turns derivatives into algebraic powers of $r$.',
     ),
     'Characteristic roots': (
         '',
@@ -582,7 +582,7 @@ RULE_PEDAGOGY = {
         'Solve the resulting algebraic equations to pin down the exact values of the arbitrary constants.',
     ),
     'Equilibrium solutions': (
-        r'y\' = 0',
+        r"y' = 0",
         'Verificamos soluções constantes onde a derivada é identicamente zero, garantindo que nenhuma solução estacionária foi perdida na divisão.',
         'Check constant solutions where the derivative vanishes identically so no stationary solution is lost when dividing.',
     ),
@@ -597,19 +597,19 @@ RULE_PEDAGOGY = {
         'Reconstruct the potential function whose partial derivatives match both terms of the exact equation.',
     ),
     'Homogeneous ODE': (
-        r'y = v\cdot x \Rightarrow y\' = v + x\,v\'',
-        'Na equação homogênea, a troca y igual a v vezes x transforma a equação em variáveis separáveis.',
-        'For a homogeneous first-order ODE, substituting y equals v times x converts the equation into separable form.',
+        r"y = v\cdot x \Rightarrow y' = v + x\,v'",
+        'Na equação homogênea, a troca $y = v x$ transforma a equação em variáveis separáveis.',
+        'For a homogeneous first-order ODE, substituting $y = v x$ converts the equation into separable form.',
     ),
     'Bernoulli substitution': (
         r'u = y^{1-n}',
-        'Na equação de Bernoulli, fazemos uma mudança de potência na variável dependente para transformá-la em uma EDO linear.',
-        'In a Bernoulli ODE, a power substitution on y transforms the nonlinear equation into a standard first-order linear ODE.',
+        'Na equação de Bernoulli, fazemos uma mudança de potência em $y$ para transformá-la em uma EDO linear.',
+        'In a Bernoulli ODE, a power substitution on $y$ transforms the nonlinear equation into a standard first-order linear ODE.',
     ),
     'Cauchy-Euler equation': (
         r'y = x^{m}',
-        'Na equação de Cauchy-Euler, testamos potências de x para reduzir a equação diferencial a um polinômio algébrico em m.',
-        'For a Cauchy-Euler ODE, testing a power of x reduces the differential equation to an algebraic polynomial in m.',
+        'Na equação de Cauchy-Euler, testamos potências de $x$ para reduzir a equação diferencial a um polinômio algébrico em $m$.',
+        'For a Cauchy-Euler ODE, testing a power of $x$ reduces the differential equation to an algebraic polynomial in $m$.',
     ),
     'Back-substitution': (
         '',
@@ -628,23 +628,23 @@ RULE_PEDAGOGY = {
     ),
     'First shifting theorem': (
         r'\mathcal{L}\{e^{at}g(t)\} = G(s - a)',
-        'Multiplicar por uma exponencial no tempo equivale a deslocar a variável s na transformada de Laplace.',
-        'Multiplying by an exponential in time simply shifts the frequency variable s in the Laplace transform.',
+        'Multiplicar por uma exponencial no tempo equivale a deslocar a variável $s$ na transformada de Laplace.',
+        'Multiplying by an exponential in time simply shifts the frequency variable $s$ in the Laplace transform.',
     ),
     'Time shifting theorem': (
         r'\mathcal{L}\{f(t - c)u(t - c)\} = e^{-cs}F(s)',
-        'Um atraso no tempo com função degrau corresponde a multiplicar a transformada por uma exponencial em s.',
-        'A time delay gated by a unit step corresponds to multiplying the s-domain transform by an exponential factor.',
+        'Um atraso no tempo com função degrau corresponde a multiplicar a transformada por uma exponencial em $s$.',
+        'A time delay gated by a unit step corresponds to multiplying the $s$-domain transform by an exponential factor.',
     ),
     'Frequency differentiation': (
         r'\mathcal{L}\{t^{n}f(t)\} = (-1)^{n}\frac{d^{n}}{ds^{n}}F(s)',
-        'Multiplicar por potências de t no tempo corresponde a derivar a transformada em relação a s.',
-        'Multiplying by powers of t in time corresponds to differentiating the transform with respect to s.',
+        'Multiplicar por potências de $t$ no tempo corresponde a derivar a transformada em relação a $s$.',
+        'Multiplying by powers of $t$ in time corresponds to differentiating the transform with respect to $s$.',
     ),
     'Frequency integration': (
         r'\mathcal{L}\left\{\frac{f(t)}{t}\right\} = \int_{s}^{\infty} F(u)\,du',
-        'Dividir por t no domínio do tempo equivale a integrar a transformada de s até o infinito.',
-        'Dividing by t in the time domain corresponds to integrating the s-domain transform from s to infinity.',
+        'Dividir por $t$ no domínio do tempo equivale a integrar a transformada de $s$ até $\\infty$.',
+        'Dividing by $t$ in the time domain corresponds to integrating the $s$-domain transform from $s$ to $\\infty$.',
     ),
     'Term transform': (
         '',
@@ -698,28 +698,28 @@ RULE_PEDAGOGY = {
     ),
     'Initial value theorem': (
         r'f(0^{+}) = \lim_{s \to \infty} s F(s)',
-        'O Teorema do Valor Inicial confirma o valor da função logo após t igual a zero usando o limite em s infinito.',
-        'The Initial Value Theorem checks the value of the signal right after t equals zero from the large-s limit.',
+        'O Teorema do Valor Inicial confirma o valor da função logo após $t = 0$ usando o limite em $s \\to \\infty$.',
+        'The Initial Value Theorem checks the value of the signal right after $t = 0$ from the limit as $s \\to \\infty$.',
     ),
     'Final value theorem': (
         r'f(\infty) = \lim_{s \to 0} s F(s)',
         'Quando os polos são estáveis, o Teorema do Valor Final fornece o valor estacionário de longo prazo.',
-        'When the poles lie in the stable region, the Final Value Theorem gives the steady-state value as t grows large.',
+        'When the poles lie in the stable region, the Final Value Theorem gives the steady-state value as $t$ grows large.',
     ),
     'Laplace derivative rule': (
         r'\mathcal{L}\{y^{(n)}\} = s^{n}Y(s) - \sum_{k=0}^{n-1} s^{n-1-k} y^{(k)}(0)',
-        'A transformada de Laplace converte derivadas temporais em multiplicações algébricas por s já incorporando as condições iniciais.',
-        'The Laplace transform turns time derivatives into algebraic powers of s with the initial conditions built right in.',
+        'A transformada de Laplace converte derivadas temporais em multiplicações algébricas por $s$ já incorporando as condições iniciais.',
+        'The Laplace transform turns time derivatives into algebraic powers of $s$ with the initial conditions built right in.',
     ),
     'Transform both sides': (
         '',
-        'Aplicamos a transformada aos dois lados da equação diferencial para obter uma equação puramente algébrica em Y(s).',
-        'Transform both sides of the differential equation to convert it into an algebraic equation for Y(s).',
+        'Aplicamos a transformada aos dois lados da equação diferencial para obter uma equação puramente algébrica em $Y(s)$.',
+        'Transform both sides of the differential equation to convert it into an algebraic equation for $Y(s)$.',
     ),
     'Solve algebraically': (
         '',
-        'Isolamos Y(s) algebricamente no domínio da frequência antes de retornar ao domínio do tempo.',
-        'Isolate Y(s) algebraically in the s-domain before inverting back to the time domain.',
+        'Isolamos $Y(s)$ algebricamente no domínio da frequência antes de retornar ao domínio do tempo.',
+        'Isolate $Y(s)$ algebraically in the $s$-domain before inverting back to the time domain.',
     ),
     'Inverse transform': (
         '',
@@ -728,13 +728,13 @@ RULE_PEDAGOGY = {
     ),
     'Convolution theorem': (
         r'\mathcal{L}\{f * g\} = F(s)\cdot G(s)',
-        'Pelo Teorema da Convolução, a convolução no tempo corresponde ao produto simples das duas transformadas em s.',
-        'By the Convolution Theorem, convolution in time corresponds to multiplying the two individual transforms in s.',
+        'Pelo Teorema da Convolução, a convolução no tempo corresponde ao produto simples das duas transformadas em $s$.',
+        'By the Convolution Theorem, convolution in time corresponds to multiplying the two individual transforms in $s$.',
     ),
     'Periodic function formula': (
         r'\mathcal{L}\{f\} = \frac{1}{1 - e^{-sT}}\int_{0}^{T} e^{-st} f(t)\,dt',
-        'Para uma função periódica, basta integrar ao longo de um único período T e dividir pelo fator de repetição exponencial.',
-        'For a periodic signal, integrate over a single period T and divide by one minus the period-shift exponential.',
+        'Para uma função periódica, basta integrar ao longo de um único período $T$ e dividir pelo fator de repetição exponencial.',
+        'For a periodic signal, integrate over a single period $T$ and divide by one minus the period-shift exponential.',
     ),
     'Partial derivative': (
         r'\frac{\partial f}{\partial x}',
@@ -778,8 +778,8 @@ RULE_PEDAGOGY = {
     ),
     'Numerical integration': (
         '',
-        'Dividimos o intervalo em subintervalos de mesma largura h para aproximar a área sob a curva numericamente.',
-        'Partition the interval into equal subintervals of width h to approximate the signed area numerically.',
+        'Dividimos o intervalo em subintervalos de mesma largura $h$ para aproximar a área sob a curva numericamente.',
+        'Partition the interval into equal subintervals of width $h$ to approximate the signed area numerically.',
     ),
     'Table of values': (
         '',
@@ -838,41 +838,41 @@ RULE_PEDAGOGY = {
     ),
     'x-intercepts': (
         r'f(x) = 0',
-        'Encontramos onde o gráfico corta o eixo horizontal resolvendo a equação f(x) igual a zero.',
-        'Find where the graph crosses the horizontal axis by solving f(x) equal to zero.',
+        'Encontramos onde o gráfico corta o eixo horizontal resolvendo $f(x) = 0$.',
+        'Find where the graph crosses the horizontal axis by solving $f(x) = 0$.',
     ),
     'y-intercept': (
         r'y = f(0)',
-        'Avaliamos a função em x igual a zero para encontrar onde o gráfico cruza o eixo vertical.',
-        'Evaluate the function at x equal to zero to find where the graph crosses the vertical axis.',
+        'Avaliamos a função em $x = 0$ para encontrar onde o gráfico cruza o eixo vertical.',
+        'Evaluate the function at $x = 0$ to find where the graph crosses the vertical axis.',
     ),
     'First derivative': (
-        r'f\'(x)',
+        r"f'(x)",
         'A primeira derivada indica onde a função cresce, onde decresce e onde estão seus pontos estacionários.',
         'The first derivative reveals where the function is increasing, decreasing, and stationary.',
     ),
     'Second derivative': (
-        r'f\'\'(x)',
+        r"f''(x)",
         'A segunda derivada mede a concavidade do gráfico e ajuda a classificar máximos, mínimos e inflexões.',
         'The second derivative measures concavity and helps classify local maxima, minima, and inflection points.',
     ),
     'Critical point': (
-        r'f\'(x_{0}) = 0',
+        r"f'(x_{0}) = 0",
         'Classificamos o ponto crítico analisando a concavidade ou a mudança de sinal da primeira derivada.',
         'Classify the critical point by checking concavity or the sign change of the first derivative.',
     ),
     'Inflection points': (
-        r'f\'\'(x_{0}) = 0',
+        r"f''(x_{0}) = 0",
         'Os pontos de inflexão marcam onde a curva muda de côncava para cima para côncava para baixo, ou vice-versa.',
         'Inflection points mark where the curve switches concavity from upward to downward or vice versa.',
     ),
     'Concave up': (
-        r'f\'\'(x) > 0',
+        r"f''(x) > 0",
         'Nos intervalos onde a segunda derivada é positiva, a inclinação aumenta e o gráfico abre para cima.',
         'Where the second derivative is positive, the slope increases and the graph bends upward.',
     ),
     'Concave down': (
-        r'f\'\'(x) < 0',
+        r"f''(x) < 0",
         'Nos intervalos onde a segunda derivada é negativa, a inclinação diminui e o gráfico abre para baixo.',
         'Where the second derivative is negative, the slope decreases and the graph bends downward.',
     ),
@@ -896,8 +896,7 @@ RULE_PEDAGOGY = {
 def _fixtex(tex):
     if not tex:
         return ''
-    import api as _api
-    return _api.fixtex(tex)
+    return _rt_fixtex(tex)
 
 
 @functools.lru_cache(maxsize=512)
@@ -911,7 +910,7 @@ def _safe_sympy_tex(expr_str):
     if '=' in s or '<' in s or '>' in s:
         return None
     try:
-        e = PR(s)
+        e = E.PR(s)
         tx = _fixtex(sp.latex(e))
         if 'NaN' in tx or 'tilde' in tx:
             return None
@@ -945,9 +944,14 @@ def _infer_diff_var(inner_str, default_var='x'):
     return sorted(tokens)[0]
 
 
+@functools.lru_cache(maxsize=64)
+def _call_balanced_re(fn_name):
+    return re.compile(r'(?<![A-Za-z\\])' + re.escape(fn_name) + r'\s*\(')
+
+
 def _replace_call_balanced(s, fn_name, replacer):
     """Replace fn_name(...) with balanced parentheses using replacer(inner_str)."""
-    pat = re.compile(r'(?<![A-Za-z\\])' + re.escape(fn_name) + r'\s*\(')
+    pat = _call_balanced_re(fn_name)
     pos = 0
     while True:
         m = pat.search(s, pos)
@@ -1312,7 +1316,6 @@ def ascii_math_to_latex(expr_str, default_var='x'):
             return r',\quad '.join(ascii_math_to_latex(p, default_var=default_var) for p in parts)
 
     # Split top-level relations (=, ≈, <=, >=, ≤, ≥, ≠, ⇒, ->, →, <, >) so each side converts cleanly
-    rel_pat = re.compile(r'(\s*(?:⇒|=>|<=|>=|≤|≥|!=|≠|≈|→|->|=|<|>)\s*)')
     # Only split at depth 0
     tokens = []
     depth = 0
@@ -1325,7 +1328,7 @@ def ascii_math_to_latex(expr_str, default_var='x'):
         elif ch in ')]}':
             depth = max(0, depth - 1)
         elif depth == 0:
-            m = rel_pat.match(s, i)
+            m = _REL_SPLIT_RE.match(s, i)
             if m:
                 tokens.append(('expr', s[last:i]))
                 tokens.append(('rel', m.group(1).strip()))
@@ -1357,15 +1360,24 @@ def ascii_math_to_latex(expr_str, default_var='x'):
 # Problem Statement LaTeX Builder
 # ---------------------------------------------------------------------------
 
-def _expr_tex(raw_expr):
+_REL_SPLIT_RE = re.compile(r'(\s*(?:⇒|=>|<=|>=|≤|≥|!=|≠|≈|→|->|=|<|>)\s*)')
+_INT_EXP_RE = re.compile(r'^[+-]?\d+$')
+
+
+def _expr_tex(raw_expr, ctx=None):
     s = (raw_expr or '').strip()
     if not s:
         return ''
+    if ctx is not None:
+        tex = ctx.expr_tex(s)
+        if tex is not None:
+            return tex
+        return ascii_math_to_latex(s)
     try:
-        return _fixtex(sp.latex(P(s)))
+        return _fixtex(sp.latex(E.P(s)))
     except Exception:
         try:
-            return _fixtex(sp.latex(PR(s)))
+            return _fixtex(sp.latex(E.PR(s)))
         except Exception:
             return ascii_math_to_latex(s)
 
@@ -1376,7 +1388,7 @@ def _wrap_if_add(expr_obj, tex):
     return tex
 
 
-def build_problem_latex(r, kind, a='', b='', c='', d=''):
+def build_problem_latex(r, kind, a='', b='', c='', d='', ctx=None):
     """Build 100% pure TeX representing the user's mathematical problem."""
     raw_input = str(r.get('input') or '').strip()
     title = str(r.get('title') or '').strip()
@@ -1384,6 +1396,8 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
     b_str = str(b or '').strip()
     c_str = str(c or '').strip()
     d_str = str(d or '').strip()
+    _parse_p = ctx.parse_p if ctx is not None else E.P
+    _ltx = ctx.latex_of if ctx is not None else (lambda e: _fixtex(sp.latex(e)))
 
     if kind in ('settings', 'defs', 'check'):
         return ''
@@ -1397,17 +1411,17 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
     try:
         if kind == 'diff':
             if 'التدرّج' in title or 'gradient' in title.lower():
-                return rf'\nabla\left({_expr_tex(a_str)}\right)'
+                return rf'\nabla\left({_expr_tex(a_str, ctx=ctx)}\right)'
             if 'اللابلاسيان' in title:
-                return rf'\nabla^{{2}}\left({_expr_tex(a_str)}\right)'
+                return rf'\nabla^{{2}}\left({_expr_tex(a_str, ctx=ctx)}\right)'
             if 'هيسيان' in title:
-                return rf'\mathbf{{H}}\left({_expr_tex(a_str)}\right)'
+                return rf'\mathbf{{H}}\left({_expr_tex(a_str, ctx=ctx)}\right)'
             if 'مشتقة جزئية' in title:
                 # Extract partial vars from steps or input
                 vs = re.findall(r'بالنسبة لـ\s*([a-z])', ' '.join(
                     (s.get('t', '') if isinstance(s, dict) else str(s)) for s in (r.get('steps') or [])
                 ))
-                ftex = _expr_tex(a_str)
+                ftex = _expr_tex(a_str, ctx=ctx)
                 if len(vs) == 1:
                     return rf'\frac{{\partial}}{{\partial {vs[0]}}}\left({ftex}\right)'
                 if len(vs) >= 2:
@@ -1416,13 +1430,13 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                         return rf'\frac{{\partial^{{{k_ord}}}}}{{\partial {vs[0]}^{{{k_ord}}}}}\left({ftex}\right)'
                     den = r'\,'.join(rf'\partial {v_}' for v_ in reversed(vs))
                     return rf'\frac{{\partial^{{{len(vs)}}}}}{{{den}}}\left({ftex}\right)'
-            f_obj = P(a_str)
+            f_obj = _parse_p(a_str)
             # Detect variable from raw_input like d/dt or d/dy if present
             m_dv = re.search(r'(?<![A-Za-z])d(?:\^?\d*)\s*/\s*d([a-z])\b', raw_input)
             v = sp.Symbol(m_dv.group(1)) if m_dv else E.autovar(f_obj)
-            ftex = _fixtex(sp.latex(f_obj))
+            ftex = _ltx(f_obj)
             if 'عند نقطة' in title and b_str:
-                pt_tex = _expr_tex(b_str)
+                pt_tex = _expr_tex(b_str, ctx=ctx)
                 return rf'\left.\frac{{d}}{{d{v}}}\left({ftex}\right)\right|_{{{v} = {pt_tex}}}'
             order = 1
             if b_str.isdigit():
@@ -1436,12 +1450,12 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
             return rf'\frac{{d}}{{d{v}}}\left({ftex}\right)'
 
         if kind == 'grad':
-            return rf'\nabla\left({_expr_tex(a_str)}\right)'
+            return rf'\nabla\left({_expr_tex(a_str, ctx=ctx)}\right)'
 
         if kind == 'int':
-            f_obj = P(a_str)
+            f_obj = _parse_p(a_str)
             v = E.autovar(f_obj)
-            ftex = _fixtex(sp.latex(f_obj))
+            ftex = _ltx(f_obj)
             # Check bounds from b_str, c_str or first step
             lo_s, hi_s = b_str, c_str
             if not lo_s and r.get('steps'):
@@ -1450,7 +1464,7 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                 if m_b:
                     lo_s, hi_s = m_b.group(1).strip(), m_b.group(2).strip()
             if lo_s and hi_s:
-                lo_tex, hi_tex = _expr_tex(lo_s), _expr_tex(hi_s)
+                lo_tex, hi_tex = _expr_tex(lo_s, ctx=ctx), _expr_tex(hi_s, ctx=ctx)
                 return rf'\int_{{{lo_tex}}}^{{{hi_tex}}} {ftex}\,d{v}'
             return rf'\int {ftex}\,d{v}'
 
@@ -1460,10 +1474,10 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                 m_ml = re.search(r'لما\s*\(([^()]+)\)\s*→\s*\(([^()]+)\)', s0)
                 if m_ml:
                     vs_t = ','.join(x_.strip() for x_ in m_ml.group(1).split('،'))
-                    ps_t = ','.join(_expr_tex(x_.strip()) for x_ in m_ml.group(2).split('،'))
-                    return rf'\lim_{{({vs_t}) \to ({ps_t})}} {_expr_tex(a_str)}'
-            f_obj = P(a_str)
-            ftex = _wrap_if_add(f_obj, _fixtex(sp.latex(f_obj)))
+                    ps_t = ','.join(_expr_tex(x_.strip(), ctx=ctx) for x_ in m_ml.group(2).split('،'))
+                    return rf'\lim_{{({vs_t}) \to ({ps_t})}} {_expr_tex(a_str, ctx=ctx)}'
+            f_obj = _parse_p(a_str)
+            ftex = _wrap_if_add(f_obj, _ltx(f_obj))
             v_name = d_str if (d_str and re.fullmatch(r'[A-Za-z]', d_str)) else 'x'
             if v_name == 'x' and r.get('steps'):
                 s0 = r['steps'][0].get('t', '') if isinstance(r['steps'][0], dict) else str(r['steps'][0])
@@ -1472,7 +1486,7 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                     v_name = m_lv.group(1)
                     if not b_str:
                         b_str = m_lv.group(2)
-            pt_tex = _expr_tex(b_str or '0')
+            pt_tex = _expr_tex(b_str or '0', ctx=ctx)
             dir_s = c_str
             if not dir_s and r.get('steps'):
                 s0 = r['steps'][0].get('t', '') if isinstance(r['steps'][0], dict) else str(r['steps'][0])
@@ -1503,8 +1517,8 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                 op = m_rel.group(1)
                 lhs_s, rhs_s = src[:m_rel.start()].strip(), src[m_rel.end():].strip()
                 op_tex = {'<=': r'\le', '>=': r'\ge'}.get(op, op)
-                return f'{_expr_tex(lhs_s)} {op_tex} {_expr_tex(rhs_s)}{dom_tex}'
-            return f'{_expr_tex(src)} = 0{dom_tex}'
+                return f'{_expr_tex(lhs_s, ctx=ctx)} {op_tex} {_expr_tex(rhs_s, ctx=ctx)}{dom_tex}'
+            return f'{_expr_tex(src, ctx=ctx)} = 0{dom_tex}'
 
         if kind in ('ode', 'odesys'):
             import odes as ODS
@@ -1526,25 +1540,25 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
             if ';' in a_str:
                 p_ = [q.strip() for q in a_str.split(';') if q.strip()]
                 if len(p_) == 2 and 'الالتفاف' in title:
-                    return rf'\mathcal{{L}}\left\{{({_expr_tex(p_[0])} * {_expr_tex(p_[1])})(t)\right\}}'
+                    return rf'\mathcal{{L}}\left\{{({_expr_tex(p_[0], ctx=ctx)} * {_expr_tex(p_[1], ctx=ctx)})(t)\right\}}'
                 if len(p_) == 2:
-                    return rf'\mathcal{{L}}\left\{{{_expr_tex(p_[0])}\right\}} \quad (T = {_expr_tex(p_[1])})'
-            return rf'\mathcal{{L}}\left\{{{_expr_tex(a_str)}\right\}}'
+                    return rf'\mathcal{{L}}\left\{{{_expr_tex(p_[0], ctx=ctx)}\right\}} \quad (T = {_expr_tex(p_[1], ctx=ctx)})'
+            return rf'\mathcal{{L}}\left\{{{_expr_tex(a_str, ctx=ctx)}\right\}}'
 
         if kind == 'ilaplace':
-            return rf'\mathcal{{L}}^{{-1}}\left\{{{_expr_tex(a_str)}\right\}}'
+            return rf'\mathcal{{L}}^{{-1}}\left\{{{_expr_tex(a_str, ctx=ctx)}\right\}}'
         if kind == 'ztrans':
-            return rf'\mathcal{{Z}}\left\{{{_expr_tex(a_str)}\right\}}'
+            return rf'\mathcal{{Z}}\left\{{{_expr_tex(a_str, ctx=ctx)}\right\}}'
         if kind == 'iztrans':
-            return rf'\mathcal{{Z}}^{{-1}}\left\{{{_expr_tex(a_str)}\right\}}'
+            return rf'\mathcal{{Z}}^{{-1}}\left\{{{_expr_tex(a_str, ctx=ctx)}\right\}}'
         if kind == 'ftrans':
-            return rf'\mathcal{{F}}\left\{{{_expr_tex(a_str)}\right\}}'
+            return rf'\mathcal{{F}}\left\{{{_expr_tex(a_str, ctx=ctx)}\right\}}'
         if kind == 'iftrans':
-            return rf'\mathcal{{F}}^{{-1}}\left\{{{_expr_tex(a_str)}\right\}}'
+            return rf'\mathcal{{F}}^{{-1}}\left\{{{_expr_tex(a_str, ctx=ctx)}\right\}}'
 
         if kind == 'taylor':
-            ftex = _expr_tex(a_str)
-            ctex = _expr_tex(b_str or '0')
+            ftex = _expr_tex(a_str, ctx=ctx)
+            ctex = _expr_tex(b_str or '0', ctx=ctx)
             deg = c_str or '5'
             return rf'T_{{{deg}}}\left({ftex};\, x_{0} = {ctex}\right)'.replace('x_0', 'x_{0}')
 
@@ -1557,7 +1571,7 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
                 m_sr = re.search(r'،\s*([A-Za-z])\s+من\s+(\S+)\s+إلى\s+(\S+)', s0)
                 if m_sr:
                     v_s, lo_s, hi_s = m_sr.group(1), m_sr.group(2), m_sr.group(3)
-            return rf'{op_sym}_{{{v_s}={_expr_tex(lo_s)}}}^{{{_expr_tex(hi_s)}}} {_expr_tex(a_str)}'
+            return rf'{op_sym}_{{{v_s}={_expr_tex(lo_s, ctx=ctx)}}}^{{{_expr_tex(hi_s, ctx=ctx)}}} {_expr_tex(a_str, ctx=ctx)}'
 
         if kind == 'matrix':
             import adv as A
@@ -1588,10 +1602,10 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
             return ascii_math_to_latex(a_str)
 
         if kind == 'tangent':
-            return rf'f(x) = {_expr_tex(a_str)},\quad x_{{0}} = {_expr_tex(b_str or "0")}'
+            return rf'f(x) = {_expr_tex(a_str, ctx=ctx)},\quad x_{{0}} = {_expr_tex(b_str or "0", ctx=ctx)}'
 
         if kind in ('simplify', 'factor', 'expand', 'apart', 'together', 'calc', 'overview', 'crit', 'analyze', 'complex', 'comb'):
-            return _expr_tex(a_str) if a_str else ''
+            return _expr_tex(a_str, ctx=ctx) if a_str else ''
 
         if kind == 'units':
             clean_u = re.sub(r'[^\x20-\x7E°µΩ]', '', a_str).strip()
@@ -1609,7 +1623,7 @@ def build_problem_latex(r, kind, a='', b='', c='', d=''):
 # Verification LaTeX & Human Sentence Builder (PT-BR & EN)
 # ---------------------------------------------------------------------------
 
-def build_verification(r, kind, a='', b='', c=''):
+def build_verification(r, kind, a='', b='', c='', ctx=None):
     """Populate verificationLatex, verificationPt, verificationEn when ok=True and result is valid."""
     if not r.get('ok'):
         return '', '', ''
@@ -1621,21 +1635,30 @@ def build_verification(r, kind, a='', b='', c=''):
     c_str = str(c or '').strip()
     res_str = str(r.get('result') or '').strip()
     chk_str = str(r.get('check') or '').strip()
+    sctx = ctx.sympy_ctx if ctx is not None else None
+    _parse_p = ctx.parse_p if ctx is not None else E.P
+    _parse_pr = ctx.parse_pr if ctx is not None else E.PR
+    _ltx = ctx.latex_of if ctx is not None else (lambda e: _fixtex(sp.latex(e)))
 
     try:
         if kind == 'analyze':
             v_tex = ''
             try:
-                f_obj = P(a_str)
-                fv = sorted(f_obj.free_symbols, key=str)
-                v = fv[0] if fv else sp.Symbol('x')
-                d1 = sp.simplify(sp.diff(f_obj, v))
-                d2 = sp.simplify(sp.diff(d1, v))
-                d1_tex = _fixtex(sp.latex(d1))
-                d2_tex = _fixtex(sp.latex(d2))
+                if sctx and all(k in sctx for k in ('v', 'd1', 'd2')):
+                    v = sctx['v']
+                    d1 = sctx['d1']
+                    d2 = sctx['d2']
+                else:
+                    f_obj = _parse_p(a_str)
+                    fv = sorted(f_obj.free_symbols, key=str)
+                    v = fv[0] if fv else sp.Symbol('x')
+                    d1 = sp.simplify(sp.diff(f_obj, v))
+                    d2 = sp.simplify(sp.diff(d1, v))
+                d1_tex = _ltx(d1)
+                d2_tex = _ltx(d2)
                 v_tex = rf"f'({v}) = {d1_tex},\quad f''({v}) = {d2_tex}"
             except Exception:
-                v_tex = r.get('problemLatex') or _expr_tex(a_str)
+                v_tex = r.get('problemLatex') or _expr_tex(a_str, ctx=ctx)
             return (
                 v_tex,
                 'Verificação: o domínio, as derivadas primeira e segunda e a classificação dos pontos críticos foram conferidos simbolicamente.',
@@ -1747,9 +1770,9 @@ def build_verification(r, kind, a='', b='', c=''):
 
     try:
         if kind == 'int':
-            f_obj = P(a_str)
-            v = E.autovar(f_obj)
-            f_tex = _fixtex(sp.latex(f_obj))
+            f_obj = sctx['f'] if (sctx and 'f' in sctx) else _parse_p(a_str)
+            v = sctx['var'] if (sctx and 'var' in sctx) else E.autovar(f_obj)
+            f_tex = _ltx(f_obj)
             # Check if definite integral
             is_def = bool(b_str and c_str)
             if not is_def and r.get('steps'):
@@ -1759,7 +1782,12 @@ def build_verification(r, kind, a='', b='', c=''):
             if not is_def:
                 core_res = re.sub(r'\s*\+\s*C\s*$', '', res_str)
                 try:
-                    F_tex = _fixtex(sp.latex(PR(core_res)))
+                    if ctx is not None and ctx.has_pr(core_res):
+                        F_tex = _ltx(ctx.parse_pr(core_res))
+                    elif sctx and 'F' in sctx:
+                        F_tex = _ltx(sctx['F'])
+                    else:
+                        F_tex = _ltx(_parse_pr(core_res))
                 except Exception:
                     F_tex = re.sub(r'\s*\+\s*C\s*$', '', res_tex) or ascii_math_to_latex(core_res)
                 v_tex = rf'\frac{{d}}{{d{v}}}\left[{F_tex} + C\right] = {f_tex}'
@@ -1775,7 +1803,7 @@ def build_verification(r, kind, a='', b='', c=''):
                     m_b = re.search(r'من\s+(.+?)\s+إلى\s+(.+?)\s*$', s0)
                     if m_b:
                         lo_s, hi_s = m_b.group(1).strip(), m_b.group(2).strip()
-                lo_tex, hi_tex = _expr_tex(lo_s), _expr_tex(hi_s)
+                lo_tex, hi_tex = _expr_tex(lo_s, ctx=ctx), _expr_tex(hi_s, ctx=ctx)
                 rel = r'\approx' if res_str.startswith('≈') else '='
                 val_t = res_tex or ascii_math_to_latex(res_str.lstrip('≈ ').strip())
                 v_tex = rf'\int_{{{lo_tex}}}^{{{hi_tex}}} {f_tex}\,d{v} {rel} {val_t}'
@@ -1786,7 +1814,7 @@ def build_verification(r, kind, a='', b='', c=''):
                 )
 
         if kind == 'diff':
-            prob_tex = r.get('problemLatex') or build_problem_latex(r, kind, a_str, b_str, c_str)
+            prob_tex = r.get('problemLatex') or build_problem_latex(r, kind, a_str, b_str, c_str, ctx=ctx)
             v_tex = f'{prob_tex} = {res_tex}' if (prob_tex and res_tex) else res_tex
             return (
                 v_tex,
@@ -1795,7 +1823,7 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind == 'limit':
-            prob_tex = r.get('problemLatex') or build_problem_latex(r, kind, a_str, b_str, c_str)
+            prob_tex = r.get('problemLatex') or build_problem_latex(r, kind, a_str, b_str, c_str, ctx=ctx)
             v_tex = f'{prob_tex} = {res_tex}' if (prob_tex and res_tex) else res_tex
             return (
                 v_tex,
@@ -1826,10 +1854,10 @@ def build_verification(r, kind, a='', b='', c=''):
                 src = E.norm(a_str)
                 if '=' in src:
                     L_s, R_s = src.split('=', 1)
-                    eq_expr = sp.expand(P(L_s) - P(R_s))
+                    eq_expr = sp.expand(_parse_p(L_s) - _parse_p(R_s))
                 else:
-                    eq_expr = sp.expand(P(src))
-                eq_tex = _fixtex(sp.latex(eq_expr))
+                    eq_expr = sp.expand(_parse_p(src))
+                eq_tex = _ltx(eq_expr)
                 first_part = res_str.split('،')[0].split('(')[0].strip()
                 m_rt = re.match(r'^([A-Za-z]\w*)\s*(=|≈)\s*(.+)$', first_part)
                 if m_rt:
@@ -1846,7 +1874,7 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind == 'factor':
-            f_tex = _expr_tex(a_str)
+            f_tex = _expr_tex(a_str, ctx=ctx)
             v_tex = f'{res_tex} = {f_tex}' if (res_tex and f_tex) else res_tex
             return (
                 v_tex,
@@ -1855,7 +1883,7 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind == 'expand':
-            f_tex = _expr_tex(a_str)
+            f_tex = _expr_tex(a_str, ctx=ctx)
             v_tex = f'{f_tex} = {res_tex}' if (res_tex and f_tex) else res_tex
             return (
                 v_tex,
@@ -1864,7 +1892,7 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind in ('simplify', 'apart', 'together'):
-            f_tex = _expr_tex(a_str)
+            f_tex = _expr_tex(a_str, ctx=ctx)
             v_tex = f'{f_tex} = {res_tex}' if (res_tex and f_tex) else res_tex
             return (
                 v_tex,
@@ -1881,7 +1909,7 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind == 'laplace':
-            f_tex = _expr_tex(a_str) if ';' not in a_str else ''
+            f_tex = _expr_tex(a_str, ctx=ctx) if ';' not in a_str else ''
             v_tex = rf'\mathcal{{L}}^{{-1}}\left\{{{res_tex}\right\}} = {f_tex}' if (res_tex and f_tex) else res_tex
             return (
                 v_tex,
@@ -1890,7 +1918,7 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind == 'ilaplace':
-            F_tex = _expr_tex(a_str)
+            F_tex = _expr_tex(a_str, ctx=ctx)
             v_tex = rf'\mathcal{{L}}\left\{{{res_tex}\right\}} = {F_tex}' if (res_tex and F_tex) else res_tex
             return (
                 v_tex,
@@ -1906,10 +1934,10 @@ def build_verification(r, kind, a='', b='', c=''):
             )
 
         if kind == 'taylor':
-            b_tex = _expr_tex(b_str or '0')
+            b_tex = _expr_tex(b_str or '0', ctx=ctx)
             deg = int(c_str) if str(c_str).isdigit() else 5
             rem = rf'O\left(x^{{{deg + 1}}}\right)' if (not b_str or b_str == '0') else rf'O\left((x - {b_tex})^{{{deg + 1}}}\right)'
-            v_tex = f'{_expr_tex(a_str)} = {res_tex} + {rem}' if res_tex else ''
+            v_tex = f'{_expr_tex(a_str, ctx=ctx)} = {res_tex} + {rem}' if res_tex else ''
             return (
                 v_tex,
                 'Verificação: as derivadas sucessivas do polinômio no centro escolhido coincidem com as da função original.',
@@ -2037,11 +2065,13 @@ _DICT_AR_TO_EN_RULE = {
 }
 
 
-def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x'):
+def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x', ctx=None):
     """Return (semantic_en, formula_tex, sub_tex, step_tex) for a step."""
     raw_t = str(step_dict.get('t') or '').strip()
     cur_en = str(step_dict.get('en') or '').strip()
     segs = step_dict.get('segs') or []
+    _parse_pr = ctx.parse_pr if ctx is not None else E.PR
+    _ltx = ctx.latex_of if ctx is not None else (lambda e: _fixtex(sp.latex(e)))
 
     formula_tex = ''
     sub_tex = ''
@@ -2103,9 +2133,9 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
     if m:
         u_tex = ascii_math_to_latex(m.group(1), default_var=default_var)
         v_tex = ascii_math_to_latex(m.group(2), default_var=default_var)
-        f_tex = rf'\frac{{d}}{{d{default_var}}}\left(u\cdot v\right) = u\'\cdot v + u\cdot v\''
+        f_tex = rf"\frac{{d}}{{d{default_var}}}\left(u\cdot v\right) = u'\cdot v + u\cdot v'"
         sub_tex = rf'u = {u_tex},\quad v = {v_tex}'
-        st_tex = rf'\frac{{d}}{{d{default_var}}}\left(\left({u_tex}\right)\left({v_tex}\right)\right) = \left({u_tex}\right)\'\left({v_tex}\right) + \left({u_tex}\right)\left({v_tex}\right)\''
+        st_tex = rf"\frac{{d}}{{d{default_var}}}\left(\left({u_tex}\right)\left({v_tex}\right)\right) = \left({u_tex}\right)'\left({v_tex}\right) + \left({u_tex}\right)\left({v_tex}\right)'"
         return 'Product rule', f_tex, sub_tex, st_tex
 
     # Quotient rule: "قاعدة القسمة: (u/v)' = (u'v − u v')/v²  حيث u = ... ، v = ..."
@@ -2113,9 +2143,9 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
     if m:
         u_tex = ascii_math_to_latex(m.group(1), default_var=default_var)
         v_tex = ascii_math_to_latex(m.group(2), default_var=default_var)
-        f_tex = rf'\frac{{d}}{{d{default_var}}}\left(\frac{{u}}{{v}}\right) = \frac{{u\'\cdot v - u\cdot v\'}}{{v^{{2}}}}'
+        f_tex = rf"\frac{{d}}{{d{default_var}}}\left(\frac{{u}}{{v}}\right) = \frac{{u'\cdot v - u\cdot v'}}{{v^{{2}}}}"
         sub_tex = rf'u = {u_tex},\quad v = {v_tex}'
-        st_tex = rf'\frac{{d}}{{d{default_var}}}\left(\frac{{{u_tex}}}{{{v_tex}}}\right) = \frac{{\left({u_tex}\right)\'\left({v_tex}\right) - \left({u_tex}\right)\left({v_tex}\right)\'}}{{\left({v_tex}\right)^{{2}}}}'
+        st_tex = rf"\frac{{d}}{{d{default_var}}}\left(\frac{{{u_tex}}}{{{v_tex}}}\right) = \frac{{\left({u_tex}\right)'\left({v_tex}\right) - \left({u_tex}\right)\left({v_tex}\right)'}}{{\left({v_tex}\right)^{{2}}}}"
         return 'Quotient rule', f_tex, sub_tex, st_tex
 
     # Power rule (derivative): "قاعدة القوة: (u^n)' = n·u^(n−1)·u' ، هنا u = ... ، n = ..."
@@ -2124,13 +2154,17 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
         u_s, n_s = m.group(1).strip(), m.group(2).strip()
         u_tex = ascii_math_to_latex(u_s, default_var=default_var)
         n_tex = ascii_math_to_latex(n_s, default_var=default_var)
-        f_tex = rf'\frac{{d}}{{d{default_var}}}\left(u^{{n}}\right) = n\cdot u^{{n-1}}\cdot u\''
+        f_tex = rf"\frac{{d}}{{d{default_var}}}\left(u^{{n}}\right) = n\cdot u^{{n-1}}\cdot u'"
         sub_tex = rf'u = {u_tex},\quad n = {n_tex}'
         u_base = rf'\left({u_tex}\right)' if len(u_s) > 1 else u_tex
-        try:
-            nm1_tex = _fixtex(sp.latex(sp.simplify(PR(n_s) - 1)))
-        except Exception:
-            nm1_tex = f'{n_tex} - 1'
+        n_int_s = n_s.replace('−', '-')
+        if _INT_EXP_RE.fullmatch(n_int_s):
+            nm1_tex = str(int(n_int_s) - 1)
+        else:
+            try:
+                nm1_tex = _ltx(sp.simplify(_parse_pr(n_s) - 1))
+            except Exception:
+                nm1_tex = f'{n_tex} - 1'
         tail = '' if u_s == default_var else rf'\cdot \frac{{d}}{{d{default_var}}}\left({u_tex}\right)'
         st_tex = rf'\frac{{d}}{{d{default_var}}}\left({u_base}^{{{n_tex}}}\right) = {n_tex}\cdot {u_base}^{{{nm1_tex}}}{tail}'
         return 'Power rule', f_tex, sub_tex, st_tex
@@ -2168,12 +2202,12 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
     if m:
         ex_s = m.group(1).strip()
         try:
-            e_obj = PR(ex_s)
+            e_obj = _parse_pr(ex_s)
             terms_tex = ' + '.join(
-                rf'\frac{{d}}{{d{default_var}}}\left({_fixtex(sp.latex(tm))}\right)'
+                rf'\frac{{d}}{{d{default_var}}}\left({_ltx(tm)}\right)'
                 for tm in sp.Add.make_args(e_obj)
             )
-            st_tex = rf'\frac{{d}}{{d{default_var}}}\left({_fixtex(sp.latex(e_obj))}\right) = {terms_tex}'
+            st_tex = rf'\frac{{d}}{{d{default_var}}}\left({_ltx(e_obj)}\right) = {terms_tex}'
         except Exception:
             st_tex = rf'\frac{{d}}{{d{default_var}}}\left({ascii_math_to_latex(ex_s, default_var=default_var)}\right)'
         return 'Sum rule', RULE_PEDAGOGY['Sum rule'][0], '', st_tex
@@ -2182,7 +2216,7 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
     m = re.match(r'^قاعدة السلسلة:.*?فنشتق\s+(.+)$', raw_t)
     if m:
         u_tex = ascii_math_to_latex(m.group(1), default_var=default_var)
-        return 'Chain rule', RULE_PEDAGOGY['Chain rule'][0], f'u = {u_tex}', rf'u\' = \frac{{d}}{{d{default_var}}}\left({u_tex}\right)'
+        return 'Chain rule', RULE_PEDAGOGY['Chain rule'][0], f'u = {u_tex}', rf"u' = \frac{{d}}{{d{default_var}}}\left({u_tex}\right)"
     if 'قاعدة السلسلة' in raw_t:
         return 'Chain rule', RULE_PEDAGOGY['Chain rule'][0], '', RULE_PEDAGOGY['Chain rule'][0]
 
@@ -2190,11 +2224,13 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
     m = re.match(r'^نشتق\s+(.+?)\s+مباشرة$', raw_t)
     if m:
         f_s = m.group(1).strip()
-        ftex = ascii_math_to_latex(f_s, default_var=default_var)
         try:
-            d_tex = _fixtex(sp.latex(sp.diff(PR(f_s), sp.Symbol(default_var))))
+            f_obj = _parse_pr(f_s)
+            ftex = _ltx(f_obj)
+            d_tex = _ltx(sp.diff(f_obj, sp.Symbol(default_var)))
             st_tex = rf'\frac{{d}}{{d{default_var}}}\left({ftex}\right) = {d_tex}'
         except Exception:
+            ftex = ascii_math_to_latex(f_s, default_var=default_var)
             st_tex = rf'\frac{{d}}{{d{default_var}}}\left({ftex}\right)'
         return 'Direct differentiation', '', '', st_tex
 
@@ -2240,7 +2276,7 @@ def _classify_and_extract_step(step_dict, idx, total_steps, kind, default_var='x
         du_tex = ascii_math_to_latex(m.group(1).strip(), default_var=default_var)
         v_tex = ascii_math_to_latex(m.group(2).strip(), default_var=default_var)
         st_tex = rf'du = {du_tex},\quad v = {v_tex}'
-        return 'Compute parts differentials', r'du = u\'\,dx,\quad v = \int dv', st_tex, st_tex
+        return 'Compute parts differentials', r"du = u'\,dx,\quad v = \int dv", st_tex, st_tex
 
     # Integration by parts substitution: "نعوّض في القانون ..."
     m = re.match(r'^نعوّ?ض في القانون\s*:?\s*(.+)$', raw_t)
@@ -2618,13 +2654,8 @@ _INLINE_ASCII_FORMULA_RE = re.compile(
 )
 
 
-def _upgrade_segs(segs, sem_en, step_tex, raw_t, default_var='x'):
+def _upgrade_segs(segs, sem_en, step_tex, raw_t, default_var='x', seg_step_fn=None):
     """Ensure fallback segments render crisp TeX instead of raw ASCII math formulas or Arabic tokens."""
-    if not segs:
-        if step_tex and not _ARABIC_RE.search(step_tex):
-            return [{'k': 'm', 'v': step_tex}]
-        return segs
-
     # Critical fix 1: 'مشتقة x = 1' or 'مشتقة الثابت c = 0' where seg_step left bare 'x = 1' or 'c = 0'
     if raw_t.startswith('مشتقة ') and step_tex.startswith(r'\frac{d}') and not _ARABIC_RE.search(step_tex):
         return [{'k': 'm', 'v': step_tex}]
@@ -2640,6 +2671,14 @@ def _upgrade_segs(segs, sem_en, step_tex, raw_t, default_var='x'):
     # Critical fix 4: Discriminant where '4ac' broke seg_step
     if sem_en == 'Discriminant' and step_tex and not _ARABIC_RE.search(step_tex):
         return [{'k': 'm', 'v': step_tex}]
+
+    if segs is None and seg_step_fn is not None:
+        segs = seg_step_fn(raw_t) or []
+
+    if not segs:
+        if step_tex and not _ARABIC_RE.search(step_tex):
+            return [{'k': 'm', 'v': step_tex}]
+        return segs or []
 
     # General upgrade: inspect 't' segments for embedded raw ASCII formulas (primes, integrals, etc.)
     # and strip Arabic prose tokens without touching existing valid 'm' segments (preserves laplace_suite/numfacts_suite checks).
@@ -2862,7 +2901,7 @@ def _enrich_sections(r):
 # Public Entry Point Called From api.finalize(...)
 # ---------------------------------------------------------------------------
 
-def enrich_response(r, kind, a='', b='', c='', d=''):
+def enrich_response(r, kind, a='', b='', c='', d='', ctx=None):
     """Enrich an outgoing response dict in-place with structured LaTeX and Feynman pedagogy."""
     if not isinstance(r, dict):
         return r
@@ -2873,14 +2912,21 @@ def enrich_response(r, kind, a='', b='', c='', d=''):
         a_str = str(a or '').strip()
         if kind in ('laplace', 'ilaplace'):
             default_var = 't' if kind == 'laplace' else 's'
+        elif ctx is not None and ctx.sympy_ctx and 'var' in ctx.sympy_ctx:
+            default_var = str(ctx.sympy_ctx['var'])
+        elif ctx is not None and ctx.sympy_ctx and 'v' in ctx.sympy_ctx:
+            default_var = str(ctx.sympy_ctx['v'])
         elif a_str and kind in ('diff', 'int', 'limit', 'taylor', 'simplify', 'factor', 'expand'):
-            default_var = str(E.autovar(P(a_str)))
+            f_obj = ctx.parse_p(a_str) if ctx is not None else E.P(a_str)
+            default_var = str(E.autovar(f_obj))
     except Exception:
         default_var = 'x'
+    if ctx is not None:
+        ctx.default_var = default_var
 
     # 1. problemLatex
     if not r.get('problemLatex'):
-        prob_tex = build_problem_latex(r, kind, a, b, c, d)
+        prob_tex = build_problem_latex(r, kind, a, b, c, d, ctx=ctx)
         if prob_tex and not _ARABIC_RE.search(prob_tex):
             r['problemLatex'] = prob_tex
 
@@ -2890,8 +2936,9 @@ def enrich_response(r, kind, a='', b='', c='', d=''):
     for idx, step in enumerate(steps):
         if not isinstance(step, dict):
             continue
+        deferred_segs = bool(step.pop('_defer_segs', False))
         sem_en, f_tex, sub_tex, st_tex = _classify_and_extract_step(
-            step, idx, total_steps, kind, default_var=default_var
+            step, idx, total_steps, kind, default_var=default_var, ctx=ctx
         )
         if not sem_en or _ARABIC_RE.search(str(sem_en)):
             sem_en = 'Algebraic transformation'
@@ -2917,18 +2964,19 @@ def enrich_response(r, kind, a='', b='', c='', d=''):
 
         # Upgrade fallback segs so raw ASCII formulas become crisp {'k': 'm', 'v': ...} TeX
         step['segs'] = _upgrade_segs(
-            step.get('segs') or [],
+            step.get('segs') if deferred_segs else (step.get('segs') or []),
             sem_en,
             step.get('stepLatex', ''),
             str(step.get('t', '')).strip(),
             default_var=default_var,
+            seg_step_fn=(ctx.seg_step_fn if (deferred_segs and ctx is not None) else None),
         )
 
     # 3. Sections enrichment (localized titles, sanitized values, valid LaTeX)
     _enrich_sections(r)
 
     # 4. verificationLatex, verificationPt, verificationEn
-    v_tex, v_pt, v_en = build_verification(r, kind, a, b, c)
+    v_tex, v_pt, v_en = build_verification(r, kind, a, b, c, ctx=ctx)
     if v_pt or v_en:
         if v_tex and not _ARABIC_RE.search(v_tex):
             r['verificationLatex'] = v_tex

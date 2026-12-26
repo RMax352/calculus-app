@@ -42,14 +42,15 @@ android {
         applicationId "com.ahmed.calculus"
         minSdk 24
         targetSdk 34
-        versionCode 310
-        versionName '2.1.0-compose-m3e'
+        versionCode 330
+        versionName '2.3.0-compose-m3e'
 
         ndk {
             configuredAbis.each { abiFilters.add(it) }
         }
 
         resourceConfigurations += ["en", "pt", "pt-rBR"]
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -153,6 +154,10 @@ dependencies {
     testImplementation 'junit:junit:4.13.2'
     testImplementation 'org.json:json:20240303'
     testImplementation 'org.jetbrains.kotlinx:kotlinx-coroutines-test:1.9.0'
+
+    androidTestImplementation platform('androidx.compose:compose-bom:2025.05.01')
+    androidTestImplementation 'androidx.test.ext:junit:1.2.1'
+    androidTestImplementation 'androidx.compose.ui:ui-test-junit4'
 }
 
 def jniLibsDir = file("src/main/jniLibs")

@@ -22,37 +22,37 @@
 
 <p align="center">
   <a href="https://github.com/RMax352/calculus-app/releases/latest">
-    <img alt="Baixar APK (ARM64)" src="https://img.shields.io/badge/BAIXAR%20APK-Android%20ARM64%20(17.77%20MB)-003320?style=for-the-badge" height="48">
+    <img alt="Baixar APK (ARM64)" src="https://img.shields.io/badge/BAIXAR%20APK-Android%20ARM64%20(20.44%20MB)-003320?style=for-the-badge" height="48">
   </a>
 </p>
 
 <p align="center">
-  <sub>Versão atual: <code>v2.1.0-compose-m3e</code> (<code>versionCode 310</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
+  <sub>Versão atual: <code>v2.3.0-compose-m3e</code> (<code>versionCode 330</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
 </p>
 
 ---
 
 ## Capturas Reais (Dispositivo Android Físico)
 
-Todas as imagens abaixo são capturas diretas da versão `2.1.0-compose-m3e` executando em um smartphone Android ARM64 real (não são mockups nem renderizações de navegador).
+Todas as imagens abaixo são capturas diretas da versão `2.3.0-compose-m3e` executando em um smartphone Android ARM64 real (não são mockups nem renderizações de navegador).
 
 <p align="center">
-  <img src="docs/screenshots/v21_calc_keypad.png" width="210" alt="Calculadora científica e teclado M3E de 3 abas">
-  <img src="docs/screenshots/v21_steps_didactic.png" width="210" alt="Passo a passo didático estilo Feynman em LaTeX nativo">
-  <img src="docs/screenshots/v21_tools_hub.png" width="210" alt="Hub categorizado com 15 ferramentas de engenharia">
-  <img src="docs/screenshots/v21_graph_implicit.png" width="210" alt="Gráfico implícito F(x,y)=0 em Rust via Marching Squares">
+  <img src="docs/screenshots/v23_calc_keypad.png" width="210" alt="Calculadora científica e teclado M3E de 3 abas em LaTeX nativo">
+  <img src="docs/screenshots/v23_steps_didactic.png" width="210" alt="Passo a passo didático estilo Feynman em LaTeX nativo">
+  <img src="docs/screenshots/v23_tools_hub.png" width="210" alt="Hub categorizado com 15 ferramentas de engenharia">
+  <img src="docs/screenshots/v23_graph_implicit.png" width="210" alt="Gráfico implícito F(x,y)=0 em Rust via Marching Squares com trava 1:1">
 </p>
 
-1. **Calculadora e Teclado M3E:** Abertura direta em calculadora científica com teclado próprio sem rolagem horizontal, gaveta fixa `2×5` em 3 abas (`Álgebra | Trig | Cálculo`), cursores `<` `>`, variantes por toque longo e atalhos de 1 toque para Gráficos e Ferramentas.
+1. **Calculadora e Teclado M3E:** Abertura direta em calculadora científica com teclado próprio sem rolagem horizontal, gaveta fixa `2×5` em 3 abas (`Álgebra | Trig | Cálculo`), botões simbólicos e dicas (*micro-hints*) renderizados em LaTeX nativo, cursores `<` `>`, variantes por toque longo e atalhos de 1 toque para Gráficos e Ferramentas.
 2. **Passo a Passo Didático (Modo Feynman):** Alternância entre modo `Didático` e `Resumido`, cabeçalho com o problema em LaTeX puro, fórmula da regra, substituição explícita, explicação em linguagem clara (`pt-BR` e `en`), verificação da resposta e exportação offline para PDF.
-3. **Hub de Engenharia (15 Ferramentas):** Busca instantânea e 4 categorias em grade de 2 colunas cobrindo Cálculo, Álgebra Linear/Vetores, Mecânica/Engenharia e EDOs/Transformadas/Estatística.
-4. **Gráficos em Rust:** Modos explícito, polar, paramétrico e implícito (`F(x,y) = 0` via Marching Squares em `libcalc_core.so`), zoom por pinça, rastreio (*trace*), tabela de valores e exportação em PNG.
+3. **Hub de Engenharia (15 Ferramentas):** Busca instantânea e 4 categorias em grade de 2 colunas com notação matemática em LaTeX cobrindo Cálculo, Álgebra Linear/Vetores, Mecânica/Engenharia e EDOs/Transformadas/Estatística.
+4. **Gráficos em Rust:** Modos explícito, polar, paramétrico e implícito (`F(x,y) = 0` via Marching Squares em `libcalc_core.so`), trava de proporção `1:1`, presets e equações em LaTeX, zoom por pinça, rastreio (*trace*), tabela de valores e exportação em PNG.
 
 ---
 
 ## O que Mudou em Relação ao `d/dx` Original
 
-| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.1.0) |
+| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.3.0) |
 | :--- | :--- | :--- |
 | **Interface (UI)** | WebView único (`index.html` + JS) | 100% nativo em **Kotlin + Jetpack Compose Material 3 Expressive** (semente `#003320`, Light, Dark, True OLED e Dynamic Color) |
 | **Renderização LaTeX** | KaTeX + MathLive em WebView | **JLaTeXMath-Android** nativo offline com inicialização assíncrona e cache LRU de bitmaps |
@@ -60,7 +60,7 @@ Todas as imagens abaixo são capturas diretas da versão `2.1.0-compose-m3e` exe
 | **Cálculo Numérico e Gráficos** | JavaScript / Python | **Rust nativo (`libcalc_core.so` via JNI)**: avaliador escalar (`DEG/RAD/GRAD`, `!`, `%`), plotagem 2D adaptativa com detecção de descontinuidades, polar, paramétrica, **Marching Squares implícito**, 3D e Controle (Bode, Nyquist, Plano de Fase RK4) |
 | **Passo a Passo** | Saída compacta focada em síntese | Nova camada **`pedagogy.py`** integrada ao `api.py`: gera `problemLatex`, `formulaLatex`, `substitutionLatex`, `verificationLatex` e explicação didática (`Didático` / `Resumido`) sem vazamento de árabe em `pt-BR`/`en` |
 | **Organização de Ferramentas** | Abas separadas | **Hub de Engenharia** categorizado com busca instantânea e 15 ferramentas verificadas |
-| **Tamanho e Privacidade** | APK ~30 MB, sem `INTERNET` | **17.77 MB** com R8 (`minifyEnabled` + `shrinkResources`), **0** permissões `INTERNET`, **0** instâncias de `WebView` |
+| **Tamanho e Privacidade** | APK ~30 MB, sem `INTERNET` | **20.44 MB** com R8 (`minifyEnabled` + `shrinkResources`) + Baseline Profile, **0** permissões `INTERNET`, **0** instâncias de `WebView` |
 
 ---
 
@@ -100,10 +100,10 @@ Todas as 15 ferramentas (80 payloads de teste) foram validadas contra o motor Py
 
 ## Instalação no Android (APK Pronto)
 
-1. Acesse a [página de Releases](https://github.com/RMax352/calculus-app/releases/latest) e baixe `calculus-m3e-arm64.apk` (`17.77 MB`).
+1. Acesse a [página de Releases](https://github.com/RMax352/calculus-app/releases/latest) e baixe `calculus-m3e-v2.3.0-arm64.apk` (`20.44 MB`).
 2. *(Opcional)* Verifique a integridade comparando com `SHA256SUMS.txt`:
    ```text
-   9cb448d852ae06a585bfcd638683ddb1474852900ba380bda677655c85cbdc20  calculus-m3e-arm64.apk
+   572c06d3e72efa4c5d8eeddc093bd0d7e0759bf534b03ff9e336e08cb34d2a91  calculus-m3e-v2.3.0-arm64.apk
    ```
 3. Abra o arquivo no gerenciador de arquivos do Android, permita a instalação de fontes desconhecidas se solicitado e instale.
 
@@ -135,7 +135,7 @@ O APK gerado fica em `app/build/outputs/apk/release/app-release.apk`.
 
 ### Executando os Testes
 ```bash
-# Testes unitários do núcleo Rust (15 testes)
+# Testes unitários do núcleo Rust (57 testes)
 cd rust && cargo test --release
 
 # Validação sintática estrita para Python 3.10 (versão embutida no Chaquopy)
@@ -149,9 +149,9 @@ PYTHONPATH=. python3 ../../../../tests/step_suite.py
 PYTHONPATH=. python3 ../../../../tests/ode_suite.py
 PYTHONPATH=. python3 ../../../../tests/laplace_suite.py
 
-# Testes unitários JVM Kotlin (31 testes)
+# Testes unitários JVM Kotlin (225 testes)
 cd ../../../..
-gradle testDebugUnitTest
+./gradlew :app:testDebugUnitTest
 ```
 
 ---
@@ -159,14 +159,13 @@ gradle testDebugUnitTest
 ## Cobertura de Testes e Limitações Conhecidas (Relato Honesto)
 
 ### O que está verificado
-- **Rust (`calc-core`):** `15/15` testes passando (`cargo test --release`).
-- **Kotlin JVM:** `31/31` testes passando (`ExprBufferTest`: 11, `TranslatorTest`: 11, `ToolsCatalogTest`: 6, `RustModelsTest`: 3).
-- **Python / SymPy:** `pedagogy_suite.py` (0 falhas), `valid_suite.py`, `step_suite.py`, `ode_suite.py` (`25/25`), `laplace_suite.py` (`122/122`) e `15/15` ferramentas (`80/80` payloads).
-- **Auditoria no APK e em dispositivo real:** `aapt2 dump permissions` confirma 0 permissões `INTERNET`, `0` referências a `WebView`, `0` erros no `logcat` sob R8 e verificação visual das 4 telas principais em aparelho físico.
+- **Rust (`calc-core`):** `57/57` testes passando (`cargo test --release`, CI `51226507360`).
+- **Kotlin JVM:** `225/225` testes passando (`0` falhas/erros no Colab e na CI).
+- **Python / SymPy (AST 3.10):** `21/21` suítes de *fast-tier* aprovadas na CI (incluindo `pedagogy_suite.py`, `valid_suite.py`, `step_suite.py`, `ode_suite.py`, `ode_steps_suite.py`, `laplace_suite.py`, `la_suite.py`, `ctrl_suite.py`, `lazy_import_suite.py` e `cross_layer_contract_suite.py`).
+- **Auditoria no APK e em dispositivo real (`v2.3.0-compose-m3e`):** `aapt2 dump permissions` confirma 0 permissões `INTERNET`, `0` referências a `WebView`, `libcalc_core.so` e `assets/dexopt/baseline.prof`/`baseline.profm` presentes, `0` erros no `logcat` sob R8 e verificação visual das 4 telas principais mais Configurações em smartphone físico.
 
-### Limitações conhecidas na v2.1.0
-- **Tempo de inicialização a frio (*cold start*):** A meta interna era `< 450 ms`, porém as 3 medições reais via `am start -W` no dispositivo registraram `960 ms`, `644 ms` e `832 ms` (média de `812 ms`), principalmente pelo custo de inicialização do Jetpack Compose e do runtime Chaquopy.
-- **Proporção de eixos no gráfico implícito em modo retrato:** A janela padrão `[-8, 8] × [-6, 6]` ainda não trava a proporção `1:1` mundo/pixel em telas verticais altas, fazendo circunferências como `x² + y² = 9` aparecerem levemente elípticas até o ajuste manual de zoom.
+### Limitações conhecidas na v2.3.0
+- **Tempo de inicialização a frio (*cold start*):** As 3 medições reais da `v2.3.0-compose-m3e` via `am start -W` no dispositivo registraram `774 ms`, `550 ms` e `523 ms` (média de `616 ms`, redução frente aos `812 ms` médios da `v2.1.0`), ainda acima da meta interna de `< 450 ms`.
 - **ABI publicada:** Apenas `arm64-v8a` está disponível pré-compilado na Release; outras arquiteturas exigem build local.
 - **Idiomas na interface Compose:** A interface nativa e a camada pedagógica cobrem `pt-BR` e `en` (os demais idiomas do `d/dx` original ainda não foram portados para o app Compose).
 

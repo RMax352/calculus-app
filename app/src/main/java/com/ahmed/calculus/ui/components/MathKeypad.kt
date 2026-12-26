@@ -6,10 +6,15 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -18,6 +23,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -42,28 +48,44 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.BaselineShift
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupProperties
 import com.ahmed.calculus.core.expr.ConstKind
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
-import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.settings.KeyShapeStyle
+import com.ahmed.calculus.ui.UiTestTags
+import com.ahmed.calculus.ui.theme.LocalAdaptiveLayout
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
 import com.ahmed.calculus.ui.theme.LocalUiStrings
 
@@ -78,10 +100,10 @@ internal enum class KeyRole {
     EQUAL
 }
 
-internal enum class CalcDrawerTab {
-    ALGEBRA,
-    TRIG,
-    CALCULUS;
+internal enum class CalcDrawerTab(val testTag: String) {
+    ALGEBRA(UiTestTags.KEYPAD_TAB_ALGEBRA),
+    TRIG(UiTestTags.KEYPAD_TAB_TRIG),
+    CALCULUS(UiTestTags.KEYPAD_TAB_CALCULUS);
 
     fun label(strings: UiStrings): String = when (this) {
         ALGEBRA -> strings.keypadTabAlgebra
@@ -90,9 +112,9 @@ internal enum class CalcDrawerTab {
     }
 }
 
-internal enum class GraphDrawerTab {
-    FUNCTIONS,
-    TRIG_CONST;
+internal enum class GraphDrawerTab(val testTag: String) {
+    FUNCTIONS(UiTestTags.KEYPAD_TAB_FUNCTIONS),
+    TRIG_CONST(UiTestTags.KEYPAD_TAB_TRIG_CONST);
 
     fun label(strings: UiStrings): String = when (this) {
         FUNCTIONS -> strings.keypadTabFunctions
@@ -100,9 +122,24 @@ internal enum class GraphDrawerTab {
     }
 }
 
+internal enum class NativeMathKeycap {
+    X,
+    Y,
+    FRACTION_A_OVER_B,
+    X_SQUARED,
+    X_TO_Y,
+    X_CUBED,
+    SQRT_BOX,
+    CBRT_BOX,
+    PI,
+    E
+}
+
 internal data class KeyVariant(
     val label: String,
-    val tokens: List<MathKeyToken>
+    val tokens: List<MathKeyToken>,
+    val latex: String? = null,
+    val nativeKeycap: NativeMathKeycap? = null
 )
 
 internal sealed interface DrawerKeySpec {
@@ -110,7 +147,9 @@ internal sealed interface DrawerKeySpec {
         val label: String,
         val tokens: List<MathKeyToken>,
         val variants: List<KeyVariant> = emptyList(),
-        val accent: Boolean = false
+        val accent: Boolean = false,
+        val latex: String? = null,
+        val nativeKeycap: NativeMathKeycap? = null
     ) : DrawerKeySpec
 
     data class Toggle(
@@ -134,9 +173,13 @@ internal data class KeypadLayoutMetrics(
     val variantChipHeight: Dp = 48.dp
 )
 
+internal fun defaultKeypadDrawerExpanded(isCompactHeight: Boolean): Boolean =
+    !isCompactHeight
+
 internal fun keypadLayoutMetricsFor(
     style: KeyShapeStyle,
-    isDrawerOpen: Boolean
+    isDrawerOpen: Boolean,
+    isCompactHeight: Boolean = false
 ): KeypadLayoutMetrics = when (style) {
     KeyShapeStyle.COMPACT -> KeypadLayoutMetrics(
         rowSpacing = 4.dp,
@@ -144,12 +187,21 @@ internal fun keypadLayoutMetricsFor(
         drawerGap = 4.dp,
         primaryKeyHeight = 48.dp
     )
-    KeyShapeStyle.GEOMETRIC, KeyShapeStyle.ROUNDED -> KeypadLayoutMetrics(
-        rowSpacing = 6.dp,
-        colSpacing = 8.dp,
-        drawerGap = 6.dp,
-        primaryKeyHeight = if (isDrawerOpen) 48.dp else 54.dp
-    )
+    KeyShapeStyle.GEOMETRIC, KeyShapeStyle.ROUNDED -> if (isCompactHeight) {
+        KeypadLayoutMetrics(
+            rowSpacing = 4.dp,
+            colSpacing = 8.dp,
+            drawerGap = 4.dp,
+            primaryKeyHeight = 48.dp
+        )
+    } else {
+        KeypadLayoutMetrics(
+            rowSpacing = 6.dp,
+            colSpacing = 8.dp,
+            drawerGap = 6.dp,
+            primaryKeyHeight = if (isDrawerOpen) 48.dp else 54.dp
+        )
+    }
 }
 
 internal fun keypadButtonTextStyle(role: KeyRole, typography: Typography): TextStyle = when (role) {
@@ -191,16 +243,90 @@ private fun trigFuncName(base: String, inv: Boolean, hyp: Boolean): String = whe
     else -> base                 // sin, cos, tan
 }
 
+internal fun trigFuncLatex(base: String, inv: Boolean, hyp: Boolean): String = when {
+    inv && hyp -> "\\${base}h^{-1}"
+    inv -> "\\${base}^{-1}"
+    hyp -> "\\${base}h"
+    else -> "\\$base"
+}
+
+internal fun drawerKeyLatexTextSizeSp(latex: String): Float = when {
+    latex.contains("\\frac") || latex.contains("\\int") || latex.contains("\\sum") -> 12.5f
+    latex.contains("\\sqrt") -> 13.5f
+    latex.contains("^{-1}") -> 12.5f
+    latex.length <= 2 -> 16f
+    else -> 14.5f
+}
+
+internal fun microHintLatexTextSizeSp(latex: String): Float = when {
+    latex.contains("\\frac") || latex.contains("\\int") -> 8.5f
+    latex.contains("\\sqrt") -> 9.5f
+    else -> 10f
+}
+
+internal fun actionUsesLatexViewOnMount(action: DrawerKeySpec.Action): Boolean =
+    action.nativeKeycap == null && action.latex != null
+
+internal fun microHintUsesLatexViewOnMount(action: DrawerKeySpec.Action): Boolean {
+    val firstVariant = action.variants.firstOrNull() ?: return false
+    return firstVariant.nativeKeycap == null && firstVariant.latex != null
+}
+
+internal fun nativeMathKeycapScale(typography: Typography): Float =
+    (typography.labelLarge.fontSize.value / 14f).coerceIn(0.85f, 1.20f)
+
+internal fun buildNativeMathKeycapText(
+    keycap: NativeMathKeycap,
+    baseSizeSp: Float
+): AnnotatedString? {
+    val supStyle = SpanStyle(
+        fontSize = (baseSizeSp * 0.68f).sp,
+        baselineShift = BaselineShift.Superscript,
+        fontStyle = FontStyle.Normal
+    )
+    val italicSupStyle = supStyle.copy(fontStyle = FontStyle.Italic)
+    return when (keycap) {
+        NativeMathKeycap.X -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append("x") }
+        }
+        NativeMathKeycap.Y -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append("y") }
+        }
+        NativeMathKeycap.E -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append("e") }
+        }
+        NativeMathKeycap.PI -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Normal)) { append("π") }
+        }
+        NativeMathKeycap.X_SQUARED -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append("x") }
+            withStyle(supStyle) { append("2") }
+        }
+        NativeMathKeycap.X_TO_Y -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append("x") }
+            withStyle(italicSupStyle) { append("y") }
+        }
+        NativeMathKeycap.X_CUBED -> buildAnnotatedString {
+            withStyle(SpanStyle(fontStyle = FontStyle.Italic)) { append("x") }
+            withStyle(supStyle) { append("3") }
+        }
+        NativeMathKeycap.FRACTION_A_OVER_B,
+        NativeMathKeycap.SQRT_BOX,
+        NativeMathKeycap.CBRT_BOX -> null
+    }
+}
+
 @Composable
 fun MathKeypad(
     modifier: Modifier = Modifier,
-    strings: UiStrings = AppStrings.PtBr,
+    strings: UiStrings = LocalUiStrings.current,
     keyShapeStyle: KeyShapeStyle = KeyShapeStyle.GEOMETRIC,
     hapticsEnabled: Boolean = true,
     showGraphKeys: Boolean = false,
     showCalculusStrip: Boolean = true,
     decimalSeparator: DecimalSeparator = DecimalSeparator.DOT,
     isSolving: Boolean = false,
+    allowInternalVerticalScroll: Boolean = true,
     onInsertToken: (MathKeyToken) -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
@@ -208,16 +334,23 @@ fun MathKeypad(
 ) {
     val haptic = LocalHapticFeedback.current
     val strings = LocalUiStrings.current
+    val isCompactHeight = LocalAdaptiveLayout.current.isCompactHeight
     var activeCalcTab by rememberSaveable { mutableStateOf(CalcDrawerTab.ALGEBRA) }
     var activeGraphTab by rememberSaveable { mutableStateOf(GraphDrawerTab.FUNCTIONS) }
-    var drawerExpanded by rememberSaveable { mutableStateOf(true) }
+    var drawerExpanded by rememberSaveable(isCompactHeight) {
+        mutableStateOf(defaultKeypadDrawerExpanded(isCompactHeight))
+    }
     var invActive by rememberSaveable { mutableStateOf(false) }
     var hypActive by rememberSaveable { mutableStateOf(false) }
 
     val hasDrawerMode = showCalculusStrip || showGraphKeys
     val isDrawerOpen = hasDrawerMode && drawerExpanded
 
-    val metrics = keypadLayoutMetricsFor(keyShapeStyle, isDrawerOpen)
+    val metrics = keypadLayoutMetricsFor(
+        style = keyShapeStyle,
+        isDrawerOpen = isDrawerOpen,
+        isCompactHeight = isCompactHeight
+    )
     val rowSpacing = metrics.rowSpacing
     val colSpacing = metrics.colSpacing
     val keyHeight = metrics.primaryKeyHeight
@@ -263,14 +396,24 @@ fun MathKeypad(
         }
     }
 
+    val keypadColumnModifier = if (isCompactHeight && allowInternalVerticalScroll) {
+        modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+    } else {
+        modifier.fillMaxWidth()
+    }
+
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = keypadColumnModifier,
         verticalArrangement = Arrangement.spacedBy(rowSpacing)
     ) {
         if (showCalculusStrip) {
-            val tabLabels = remember(strings) { CalcDrawerTab.entries.map { it.label(strings) } }
+            val tabSpecs = remember(strings) {
+                CalcDrawerTab.entries.map { it.label(strings) to it.testTag }
+            }
             LayerControlBar(
-                tabs = tabLabels,
+                tabs = tabSpecs,
                 selectedIndex = activeCalcTab.ordinal,
                 drawerExpanded = drawerExpanded,
                 strings = strings,
@@ -319,9 +462,11 @@ fun MathKeypad(
                 )
             }
         } else if (showGraphKeys) {
-            val tabLabels = remember(strings) { GraphDrawerTab.entries.map { it.label(strings) } }
+            val tabSpecs = remember(strings) {
+                GraphDrawerTab.entries.map { it.label(strings) to it.testTag }
+            }
             LayerControlBar(
-                tabs = tabLabels,
+                tabs = tabSpecs,
                 selectedIndex = activeGraphTab.ordinal,
                 drawerExpanded = drawerExpanded,
                 strings = strings,
@@ -373,7 +518,9 @@ fun MathKeypad(
                 role = KeyRole.CLEAR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_AC),
                 onClick = {
                     emitHaptic(true)
                     onClear()
@@ -384,7 +531,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_PARENS),
                 onClick = { sendToken(MathKeyToken.ParensPair) }
             )
             KeypadButton(
@@ -392,7 +541,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_PERCENT),
                 onClick = { sendToken(MathKeyToken.Operator(OpKind.PERCENT)) }
             )
             KeypadButton(
@@ -400,7 +551,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_DIV),
                 onClick = { sendToken(MathKeyToken.Operator(OpKind.DIV)) }
             )
         }
@@ -415,7 +568,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_7),
                 onClick = { sendToken(MathKeyToken.Digit('7')) }
             )
             KeypadButton(
@@ -423,7 +578,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_8),
                 onClick = { sendToken(MathKeyToken.Digit('8')) }
             )
             KeypadButton(
@@ -431,7 +588,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_9),
                 onClick = { sendToken(MathKeyToken.Digit('9')) }
             )
             KeypadButton(
@@ -439,7 +598,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_MUL),
                 onClick = { sendToken(MathKeyToken.Operator(OpKind.MUL)) }
             )
         }
@@ -454,7 +615,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_4),
                 onClick = { sendToken(MathKeyToken.Digit('4')) }
             )
             KeypadButton(
@@ -462,7 +625,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_5),
                 onClick = { sendToken(MathKeyToken.Digit('5')) }
             )
             KeypadButton(
@@ -470,7 +635,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_6),
                 onClick = { sendToken(MathKeyToken.Digit('6')) }
             )
             KeypadButton(
@@ -478,7 +645,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_SUB),
                 onClick = { sendToken(MathKeyToken.Operator(OpKind.SUB)) }
             )
         }
@@ -493,7 +662,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_1),
                 onClick = { sendToken(MathKeyToken.Digit('1')) }
             )
             KeypadButton(
@@ -501,7 +672,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_2),
                 onClick = { sendToken(MathKeyToken.Digit('2')) }
             )
             KeypadButton(
@@ -509,7 +682,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_3),
                 onClick = { sendToken(MathKeyToken.Digit('3')) }
             )
             KeypadButton(
@@ -517,7 +692,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_ADD),
                 onClick = { sendToken(MathKeyToken.Operator(OpKind.ADD)) }
             )
         }
@@ -532,7 +709,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_0),
                 onClick = { sendToken(MathKeyToken.Digit('0')) }
             )
             KeypadButton(
@@ -540,7 +719,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_DECIMAL),
                 onClick = { sendToken(MathKeyToken.Digit('.')) }
             )
             KeypadIconButton(
@@ -549,7 +730,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_BACKSPACE),
                 onClick = {
                     emitHaptic(false)
                     onBackspace()
@@ -565,7 +748,9 @@ fun MathKeypad(
                 style = keyShapeStyle,
                 height = keyHeight,
                 isSolving = isSolving,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_EQUALS),
                 onClick = {
                     emitHaptic(true)
                     onSubmit()
@@ -586,40 +771,48 @@ internal fun buildCalculusDrawerRows(
         listOf(
             DrawerKeySpec.Action(
                 label = "x",
+                latex = "x",
+                nativeKeycap = NativeMathKeycap.X,
                 tokens = listOf(MathKeyToken.Variable("x")),
                 variants = listOf(
-                    KeyVariant("y", listOf(MathKeyToken.Variable("y"))),
-                    KeyVariant("z", listOf(MathKeyToken.Variable("z"))),
-                    KeyVariant("t", listOf(MathKeyToken.Variable("t"))),
-                    KeyVariant("θ", listOf(MathKeyToken.Variable("theta")))
+                    KeyVariant(
+                        "y",
+                        listOf(MathKeyToken.Variable("y")),
+                        latex = "y",
+                        nativeKeycap = NativeMathKeycap.Y
+                    ),
+                    KeyVariant("z", listOf(MathKeyToken.Variable("z")), latex = "z"),
+                    KeyVariant("t", listOf(MathKeyToken.Variable("t")), latex = "t"),
+                    KeyVariant("θ", listOf(MathKeyToken.Variable("theta")), latex = "\\theta")
                 )
             ),
             DrawerKeySpec.Action(
                 label = "a/b",
+                latex = "\\frac{a}{b}",
+                nativeKeycap = NativeMathKeycap.FRACTION_A_OVER_B,
                 tokens = listOf(MathKeyToken.Fraction)
             ),
             DrawerKeySpec.Action(
                 label = "x²",
-                tokens = listOf(
-                    MathKeyToken.Power,
-                    MathKeyToken.Digit('2'),
-                    MathKeyToken.MoveRight
-                )
+                latex = "x^{2}",
+                nativeKeycap = NativeMathKeycap.X_SQUARED,
+                tokens = listOf(MathKeyToken.PowerWithExponent("2"))
             ),
             DrawerKeySpec.Action(
                 label = "xʸ",
+                latex = "x^{y}",
+                nativeKeycap = NativeMathKeycap.X_TO_Y,
                 tokens = listOf(MathKeyToken.Power),
                 variants = listOf(
                     KeyVariant(
                         label = "x³",
-                        tokens = listOf(
-                            MathKeyToken.Power,
-                            MathKeyToken.Digit('3'),
-                            MathKeyToken.MoveRight
-                        )
+                        latex = "x^{3}",
+                        nativeKeycap = NativeMathKeycap.X_CUBED,
+                        tokens = listOf(MathKeyToken.PowerWithExponent("3"))
                     ),
                     KeyVariant(
                         label = "eˣ",
+                        latex = "e^{x}",
                         tokens = listOf(
                             MathKeyToken.Constant(ConstKind.E),
                             MathKeyToken.Power
@@ -627,6 +820,7 @@ internal fun buildCalculusDrawerRows(
                     ),
                     KeyVariant(
                         label = "10ˣ",
+                        latex = "10^{x}",
                         tokens = listOf(
                             MathKeyToken.Digit('1'),
                             MathKeyToken.Digit('0'),
@@ -637,10 +831,14 @@ internal fun buildCalculusDrawerRows(
             ),
             DrawerKeySpec.Action(
                 label = "√",
+                latex = "\\sqrt{\\square}",
+                nativeKeycap = NativeMathKeycap.SQRT_BOX,
                 tokens = listOf(MathKeyToken.Sqrt(withIndex = false)),
                 variants = listOf(
                     KeyVariant(
                         label = "∛",
+                        latex = "\\sqrt[3]{\\square}",
+                        nativeKeycap = NativeMathKeycap.CBRT_BOX,
                         tokens = listOf(
                             MathKeyToken.Sqrt(withIndex = true),
                             MathKeyToken.Digit('3'),
@@ -661,10 +859,14 @@ internal fun buildCalculusDrawerRows(
             ),
             DrawerKeySpec.Action(
                 label = "π",
+                latex = "\\pi",
+                nativeKeycap = NativeMathKeycap.PI,
                 tokens = listOf(MathKeyToken.Constant(ConstKind.PI))
             ),
             DrawerKeySpec.Action(
                 label = "e",
+                latex = "e",
+                nativeKeycap = NativeMathKeycap.E,
                 tokens = listOf(MathKeyToken.Constant(ConstKind.E))
             ),
             DrawerKeySpec.Action(
@@ -692,32 +894,39 @@ internal fun buildCalculusDrawerRows(
                 ),
                 DrawerKeySpec.Action(
                     label = sinFn,
+                    latex = trigFuncLatex("sin", invActive, hypActive),
                     tokens = listOf(MathKeyToken.Function(sinFn))
                 ),
                 DrawerKeySpec.Action(
                     label = cosFn,
+                    latex = trigFuncLatex("cos", invActive, hypActive),
                     tokens = listOf(MathKeyToken.Function(cosFn))
                 ),
                 DrawerKeySpec.Action(
                     label = tanFn,
+                    latex = trigFuncLatex("tan", invActive, hypActive),
                     tokens = listOf(MathKeyToken.Function(tanFn))
                 )
             ),
             listOf(
                 DrawerKeySpec.Action(
                     label = "ln",
+                    latex = "\\ln",
                     tokens = listOf(MathKeyToken.Function("ln"))
                 ),
                 DrawerKeySpec.Action(
                     label = "log",
+                    latex = "\\log",
                     tokens = listOf(MathKeyToken.Function("log"))
                 ),
                 DrawerKeySpec.Action(
                     label = "|x|",
+                    latex = "\\left|x\\right|",
                     tokens = listOf(MathKeyToken.Function("abs"))
                 ),
                 DrawerKeySpec.Action(
                     label = "!",
+                    latex = "n!",
                     tokens = listOf(MathKeyToken.Operator(OpKind.FACT))
                 ),
                 DrawerKeySpec.Action(
@@ -732,33 +941,42 @@ internal fun buildCalculusDrawerRows(
         listOf(
             DrawerKeySpec.Action(
                 label = "d/dx",
+                latex = "\\frac{d}{dx}",
                 tokens = listOf(MathKeyToken.Derivative("x")),
                 accent = true,
                 variants = listOf(
-                    KeyVariant("d/dt", listOf(MathKeyToken.Derivative("t"))),
-                    KeyVariant("d/dy", listOf(MathKeyToken.Derivative("y")))
+                    KeyVariant("d/dt", listOf(MathKeyToken.Derivative("t")), latex = "\\frac{d}{dt}"),
+                    KeyVariant("d/dy", listOf(MathKeyToken.Derivative("y")), latex = "\\frac{d}{dy}")
                 )
             ),
             DrawerKeySpec.Action(
                 label = "∫",
+                latex = "\\int",
                 tokens = listOf(MathKeyToken.Integral(definite = false, variable = "x")),
                 accent = true,
                 variants = listOf(
-                    KeyVariant("∫ₐᵇ", listOf(MathKeyToken.Integral(definite = true, variable = "x")))
+                    KeyVariant(
+                        "∫ₐᵇ",
+                        listOf(MathKeyToken.Integral(definite = true, variable = "x")),
+                        latex = "\\int_{a}^{b}"
+                    )
                 )
             ),
             DrawerKeySpec.Action(
                 label = "lim",
+                latex = "\\lim",
                 tokens = listOf(MathKeyToken.Limit("x")),
                 accent = true
             ),
             DrawerKeySpec.Action(
                 label = "∑",
+                latex = "\\sum",
                 tokens = listOf(MathKeyToken.Sum("n")),
                 accent = true
             ),
             DrawerKeySpec.Action(
                 label = "ⁿ√",
+                latex = "\\sqrt[n]{\\square}",
                 tokens = listOf(MathKeyToken.Sqrt(withIndex = true)),
                 accent = true
             )
@@ -766,18 +984,22 @@ internal fun buildCalculusDrawerRows(
         listOf(
             DrawerKeySpec.Action(
                 label = "y",
+                latex = "y",
                 tokens = listOf(MathKeyToken.Variable("y"))
             ),
             DrawerKeySpec.Action(
                 label = "t",
+                latex = "t",
                 tokens = listOf(MathKeyToken.Variable("t"))
             ),
             DrawerKeySpec.Action(
                 label = "'",
+                latex = "f'",
                 tokens = listOf(MathKeyToken.Operator(OpKind.PRIME))
             ),
             DrawerKeySpec.Action(
                 label = "∞",
+                latex = "\\infty",
                 tokens = listOf(MathKeyToken.Constant(ConstKind.INF))
             ),
             DrawerKeySpec.Action(
@@ -793,23 +1015,27 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
         listOf(
             DrawerKeySpec.Action(
                 label = "x",
+                latex = "x",
                 tokens = listOf(MathKeyToken.Variable("x")),
                 variants = listOf(
-                    KeyVariant("z", listOf(MathKeyToken.Variable("z"))),
-                    KeyVariant("a", listOf(MathKeyToken.Variable("a"))),
-                    KeyVariant("b", listOf(MathKeyToken.Variable("b")))
+                    KeyVariant("z", listOf(MathKeyToken.Variable("z")), latex = "z"),
+                    KeyVariant("a", listOf(MathKeyToken.Variable("a")), latex = "a"),
+                    KeyVariant("b", listOf(MathKeyToken.Variable("b")), latex = "b")
                 )
             ),
             DrawerKeySpec.Action(
                 label = "y",
+                latex = "y",
                 tokens = listOf(MathKeyToken.Variable("y"))
             ),
             DrawerKeySpec.Action(
                 label = "t",
+                latex = "t",
                 tokens = listOf(MathKeyToken.Variable("t"))
             ),
             DrawerKeySpec.Action(
                 label = "θ",
+                latex = "\\theta",
                 tokens = listOf(MathKeyToken.Variable("theta"))
             ),
             DrawerKeySpec.Action(
@@ -828,26 +1054,22 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
             ),
             DrawerKeySpec.Action(
                 label = "xʸ",
+                latex = "x^{y}",
                 tokens = listOf(MathKeyToken.Power),
                 variants = listOf(
                     KeyVariant(
                         label = "x²",
-                        tokens = listOf(
-                            MathKeyToken.Power,
-                            MathKeyToken.Digit('2'),
-                            MathKeyToken.MoveRight
-                        )
+                        latex = "x^{2}",
+                        tokens = listOf(MathKeyToken.PowerWithExponent("2"))
                     ),
                     KeyVariant(
                         label = "x³",
-                        tokens = listOf(
-                            MathKeyToken.Power,
-                            MathKeyToken.Digit('3'),
-                            MathKeyToken.MoveRight
-                        )
+                        latex = "x^{3}",
+                        tokens = listOf(MathKeyToken.PowerWithExponent("3"))
                     ),
                     KeyVariant(
                         label = "eˣ",
+                        latex = "e^{x}",
                         tokens = listOf(
                             MathKeyToken.Constant(ConstKind.E),
                             MathKeyToken.Power
@@ -857,10 +1079,12 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
             ),
             DrawerKeySpec.Action(
                 label = "√",
+                latex = "\\sqrt{\\square}",
                 tokens = listOf(MathKeyToken.Sqrt(withIndex = false)),
                 variants = listOf(
                     KeyVariant(
                         label = "∛",
+                        latex = "\\sqrt[3]{\\square}",
                         tokens = listOf(
                             MathKeyToken.Sqrt(withIndex = true),
                             MathKeyToken.Digit('3'),
@@ -871,6 +1095,7 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
             ),
             DrawerKeySpec.Action(
                 label = "π",
+                latex = "\\pi",
                 tokens = listOf(MathKeyToken.Constant(ConstKind.PI))
             )
         )
@@ -880,48 +1105,56 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
         listOf(
             DrawerKeySpec.Action(
                 label = "sin",
+                latex = "\\sin",
                 tokens = listOf(MathKeyToken.Function("sin")),
                 variants = listOf(
-                    KeyVariant("asin", listOf(MathKeyToken.Function("asin"))),
-                    KeyVariant("sinh", listOf(MathKeyToken.Function("sinh")))
+                    KeyVariant("asin", listOf(MathKeyToken.Function("asin")), latex = "\\sin^{-1}"),
+                    KeyVariant("sinh", listOf(MathKeyToken.Function("sinh")), latex = "\\sinh")
                 )
             ),
             DrawerKeySpec.Action(
                 label = "cos",
+                latex = "\\cos",
                 tokens = listOf(MathKeyToken.Function("cos")),
                 variants = listOf(
-                    KeyVariant("acos", listOf(MathKeyToken.Function("acos"))),
-                    KeyVariant("cosh", listOf(MathKeyToken.Function("cosh")))
+                    KeyVariant("acos", listOf(MathKeyToken.Function("acos")), latex = "\\cos^{-1}"),
+                    KeyVariant("cosh", listOf(MathKeyToken.Function("cosh")), latex = "\\cosh")
                 )
             ),
             DrawerKeySpec.Action(
                 label = "tan",
+                latex = "\\tan",
                 tokens = listOf(MathKeyToken.Function("tan")),
                 variants = listOf(
-                    KeyVariant("atan", listOf(MathKeyToken.Function("atan"))),
-                    KeyVariant("tanh", listOf(MathKeyToken.Function("tanh")))
+                    KeyVariant("atan", listOf(MathKeyToken.Function("atan")), latex = "\\tan^{-1}"),
+                    KeyVariant("tanh", listOf(MathKeyToken.Function("tanh")), latex = "\\tanh")
                 )
             ),
             DrawerKeySpec.Action(
                 label = "ln",
+                latex = "\\ln",
                 tokens = listOf(MathKeyToken.Function("ln"))
             ),
             DrawerKeySpec.Action(
                 label = "log",
+                latex = "\\log",
                 tokens = listOf(MathKeyToken.Function("log"))
             )
         ),
         listOf(
             DrawerKeySpec.Action(
                 label = "|x|",
+                latex = "\\left|x\\right|",
                 tokens = listOf(MathKeyToken.Function("abs"))
             ),
             DrawerKeySpec.Action(
                 label = "!",
+                latex = "n!",
                 tokens = listOf(MathKeyToken.Operator(OpKind.FACT))
             ),
             DrawerKeySpec.Action(
                 label = "e",
+                latex = "e",
                 tokens = listOf(MathKeyToken.Constant(ConstKind.E))
             ),
             DrawerKeySpec.Action(
@@ -936,9 +1169,14 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
     )
 }
 
+internal fun shouldUseStackedLayerControlBar(
+    maxWidth: Dp,
+    fontScale: Float
+): Boolean = maxWidth <= 380.dp || fontScale > 1.15f
+
 @Composable
 private fun LayerControlBar(
-    tabs: List<String>,
+    tabs: List<Pair<String, String>>,
     selectedIndex: Int,
     drawerExpanded: Boolean,
     strings: UiStrings,
@@ -950,93 +1188,171 @@ private fun LayerControlBar(
     onMoveDown: () -> Unit,
     onToggleDrawer: () -> Unit
 ) {
-    val colors = MaterialTheme.colorScheme
-    val border = LocalCalculusColors.current.subtleBorder
-    val strings = LocalUiStrings.current
+    val fontScale = LocalDensity.current.fontScale
 
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(metrics.layerControlBarHeight),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        // Segmented M3E tabs on left
-        Surface(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight(),
-            shape = RoundedCornerShape(18.dp),
-            color = colors.surfaceContainer,
-            border = BorderStroke(1.dp, border)
-        ) {
+    BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+        val stacked = shouldUseStackedLayerControlBar(maxWidth = maxWidth, fontScale = fontScale)
+        if (stacked) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                SegmentedLayerTabs(
+                    tabs = tabs,
+                    selectedIndex = selectedIndex,
+                    drawerExpanded = drawerExpanded,
+                    metrics = metrics,
+                    onSelectTab = onSelectTab,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(metrics.layerControlBarHeight)
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp, Alignment.End),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    LayerControlIconPills(
+                        drawerExpanded = drawerExpanded,
+                        strings = strings,
+                        metrics = metrics,
+                        onMoveLeft = onMoveLeft,
+                        onMoveUp = onMoveUp,
+                        onMoveRight = onMoveRight,
+                        onMoveDown = onMoveDown,
+                        onToggleDrawer = onToggleDrawer
+                    )
+                }
+            }
+        } else {
             Row(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    .fillMaxWidth()
+                    .height(metrics.layerControlBarHeight),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                tabs.forEachIndexed { index, label ->
-                    val selected = index == selectedIndex && drawerExpanded
-                    val bg = if (selected) colors.primaryContainer else Color.Transparent
-                    val fg = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
-                    Surface(
-                        onClick = { onSelectTab(index) },
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(metrics.tabButtonHeight),
-                        shape = RoundedCornerShape(16.dp),
-                        color = bg,
-                        contentColor = fg
+                SegmentedLayerTabs(
+                    tabs = tabs,
+                    selectedIndex = selectedIndex,
+                    drawerExpanded = drawerExpanded,
+                    metrics = metrics,
+                    onSelectTab = onSelectTab,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight()
+                )
+                LayerControlIconPills(
+                    drawerExpanded = drawerExpanded,
+                    strings = strings,
+                    metrics = metrics,
+                    onMoveLeft = onMoveLeft,
+                    onMoveUp = onMoveUp,
+                    onMoveRight = onMoveRight,
+                    onMoveDown = onMoveDown,
+                    onToggleDrawer = onToggleDrawer
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SegmentedLayerTabs(
+    tabs: List<Pair<String, String>>,
+    selectedIndex: Int,
+    drawerExpanded: Boolean,
+    metrics: KeypadLayoutMetrics,
+    onSelectTab: (Int) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = MaterialTheme.colorScheme
+    val border = LocalCalculusColors.current.subtleBorder
+
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(18.dp),
+        color = colors.surfaceContainer,
+        border = BorderStroke(1.dp, border)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 2.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            tabs.forEachIndexed { index, (label, tag) ->
+                val selected = index == selectedIndex && drawerExpanded
+                val bg = if (selected) colors.primaryContainer else Color.Transparent
+                val fg = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
+                Surface(
+                    onClick = { onSelectTab(index) },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(metrics.tabButtonHeight)
+                        .testTag(tag),
+                    shape = RoundedCornerShape(16.dp),
+                    color = bg,
+                    contentColor = fg
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 4.dp)
                     ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 2.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                style = layerTabTextStyle(selected, MaterialTheme.typography),
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
+                        Text(
+                            text = label,
+                            style = layerTabTextStyle(selected, MaterialTheme.typography),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
                 }
             }
         }
-
-        // Cursor ◀ ▶ + drawer collapse toggle ▾/▴ on right
-        ControlIconPill(
-            icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
-            contentDescription = strings.keypadCursorLeftDesc,
-            onLongClickLabel = strings.keypadCursorUpDesc,
-            microHint = CURSOR_UP_MICRO_HINT,
-            width = metrics.controlIconPillWidth,
-            height = metrics.controlIconPillHeight,
-            onClick = onMoveLeft,
-            onLongClick = onMoveUp
-        )
-        ControlIconPill(
-            icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
-            contentDescription = strings.keypadCursorRightDesc,
-            onLongClickLabel = strings.keypadCursorDownDesc,
-            microHint = CURSOR_DOWN_MICRO_HINT,
-            width = metrics.controlIconPillWidth,
-            height = metrics.controlIconPillHeight,
-            onClick = onMoveRight,
-            onLongClick = onMoveDown
-        )
-        ControlIconPill(
-            icon = if (drawerExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-            contentDescription = if (drawerExpanded) strings.keypadCollapseDrawerDesc else strings.keypadExpandDrawerDesc,
-            width = metrics.controlIconPillWidth,
-            height = metrics.controlIconPillHeight,
-            selected = !drawerExpanded,
-            onClick = onToggleDrawer
-        )
     }
+}
+
+@Composable
+private fun LayerControlIconPills(
+    drawerExpanded: Boolean,
+    strings: UiStrings,
+    metrics: KeypadLayoutMetrics,
+    onMoveLeft: () -> Unit,
+    onMoveUp: () -> Unit,
+    onMoveRight: () -> Unit,
+    onMoveDown: () -> Unit,
+    onToggleDrawer: () -> Unit
+) {
+    ControlIconPill(
+        icon = Icons.AutoMirrored.Rounded.KeyboardArrowLeft,
+        contentDescription = strings.keypadCursorLeftDesc,
+        onLongClickLabel = strings.keypadCursorUpDesc,
+        microHint = CURSOR_UP_MICRO_HINT,
+        width = metrics.controlIconPillWidth,
+        height = metrics.controlIconPillHeight,
+        onClick = onMoveLeft,
+        onLongClick = onMoveUp
+    )
+    ControlIconPill(
+        icon = Icons.AutoMirrored.Rounded.KeyboardArrowRight,
+        contentDescription = strings.keypadCursorRightDesc,
+        onLongClickLabel = strings.keypadCursorDownDesc,
+        microHint = CURSOR_DOWN_MICRO_HINT,
+        width = metrics.controlIconPillWidth,
+        height = metrics.controlIconPillHeight,
+        onClick = onMoveRight,
+        onLongClick = onMoveDown
+    )
+    ControlIconPill(
+        icon = if (drawerExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
+        contentDescription = if (drawerExpanded) strings.keypadCollapseDrawerDesc else strings.keypadExpandDrawerDesc,
+        width = metrics.controlIconPillWidth,
+        height = metrics.controlIconPillHeight,
+        selected = !drawerExpanded,
+        onClick = onToggleDrawer
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -1149,6 +1465,8 @@ private fun DrawerKeyButton(
     val shape = drawerKeyShapeFor(style)
 
     val label: String
+    val latex: String?
+    val nativeKeycap: NativeMathKeycap?
     val isActiveToggle: Boolean
     val isAccent: Boolean
     val variants: List<KeyVariant>
@@ -1156,12 +1474,16 @@ private fun DrawerKeyButton(
     when (spec) {
         is DrawerKeySpec.Action -> {
             label = spec.label
+            latex = spec.latex
+            nativeKeycap = spec.nativeKeycap
             isActiveToggle = false
             isAccent = spec.accent
             variants = spec.variants
         }
         is DrawerKeySpec.Toggle -> {
             label = spec.label
+            latex = null
+            nativeKeycap = null
             isActiveToggle = spec.active
             isAccent = false
             variants = emptyList()
@@ -1188,6 +1510,7 @@ private fun DrawerKeyButton(
                 .fillMaxWidth()
                 .height(metrics.drawerKeyHeight)
                 .clip(shape)
+                .testTag(UiTestTags.drawerKey(label))
                 .semantics { contentDescription = spokenLabel }
                 .combinedClickable(
                     onClick = {
@@ -1214,32 +1537,93 @@ private fun DrawerKeyButton(
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 if (variants.isNotEmpty()) {
-                    Text(
-                        text = variants.first().label,
+                    val hintVariant = variants.first()
+                    val hintNative = hintVariant.nativeKeycap
+                    val hintTex = hintVariant.latex
+                    if (hintNative != null) {
+                        NativeMathKeycapGlyph(
+                            keycap = hintNative,
+                            color = fg.copy(alpha = MICRO_LABEL_ALPHA),
+                            isMicroHint = true,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 2.dp, end = 4.dp)
+                        )
+                    } else if (hintTex != null) {
+                        LatexView(
+                            tex = hintTex,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 2.dp, end = 4.dp),
+                            textSizeSp = microHintLatexTextSizeSp(hintTex),
+                            color = fg.copy(alpha = MICRO_LABEL_ALPHA),
+                            displayMode = false,
+                            spokenDescription = "",
+                            paddingPx = 0,
+                            fallbackText = hintVariant.label,
+                            scaleWithMathFont = false
+                        )
+                    } else {
+                        Text(
+                            text = hintVariant.label,
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .padding(top = 2.dp, end = 5.dp),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = fg.copy(alpha = MICRO_LABEL_ALPHA),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Clip
+                        )
+                    }
+                }
+                if (nativeKeycap != null) {
+                    NativeMathKeycapGlyph(
+                        keycap = nativeKeycap,
+                        color = fg,
+                        isMicroHint = false,
                         modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(top = 2.dp, end = 5.dp),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = fg.copy(alpha = MICRO_LABEL_ALPHA),
+                            .align(Alignment.Center)
+                            .padding(
+                                top = if (variants.isNotEmpty()) 8.dp else 0.dp,
+                                start = 3.dp,
+                                end = 3.dp
+                            )
+                    )
+                } else if (latex != null) {
+                    LatexView(
+                        tex = latex,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(
+                                top = if (variants.isNotEmpty()) 8.dp else 0.dp,
+                                start = 3.dp,
+                                end = 3.dp
+                            ),
+                        textSizeSp = drawerKeyLatexTextSizeSp(latex),
+                        color = fg,
+                        displayMode = false,
+                        spokenDescription = spokenLabel,
+                        paddingPx = 1,
+                        fallbackText = label,
+                        scaleWithMathFont = false
+                    )
+                } else {
+                    Text(
+                        text = label,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(top = if (variants.isNotEmpty()) 6.dp else 0.dp),
+                        style = drawerKeyTextStyle(
+                            label = label,
+                            isEmphasized = isActiveToggle || isAccent,
+                            typography = MaterialTheme.typography
+                        ),
                         maxLines = 1,
                         softWrap = false,
                         overflow = TextOverflow.Clip
                     )
                 }
-                Text(
-                    text = label,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(top = if (variants.isNotEmpty()) 6.dp else 0.dp),
-                    style = drawerKeyTextStyle(
-                        label = label,
-                        isEmphasized = isActiveToggle || isAccent,
-                        typography = MaterialTheme.typography
-                    ),
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Clip
-                )
             }
         }
 
@@ -1283,12 +1667,25 @@ private fun DrawerKeyButton(
                                         .padding(horizontal = 12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    Text(
-                                        text = variant.label,
-                                        style = variantChipTextStyle(MaterialTheme.typography),
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
+                                    if (variant.latex != null) {
+                                        LatexView(
+                                            tex = variant.latex,
+                                            textSizeSp = drawerKeyLatexTextSizeSp(variant.latex),
+                                            color = scheme.onSecondaryContainer,
+                                            displayMode = false,
+                                            spokenDescription = variantSpoken,
+                                            paddingPx = 1,
+                                            fallbackText = variant.label,
+                                            scaleWithMathFont = false
+                                        )
+                                    } else {
+                                        Text(
+                                            text = variant.label,
+                                            style = variantChipTextStyle(MaterialTheme.typography),
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1296,6 +1693,157 @@ private fun DrawerKeyButton(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NativeMathKeycapGlyph(
+    keycap: NativeMathKeycap,
+    color: Color,
+    isMicroHint: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val scale = nativeMathKeycapScale(MaterialTheme.typography)
+    when (keycap) {
+        NativeMathKeycap.FRACTION_A_OVER_B -> {
+            val partSizeSp = (if (isMicroHint) 8f else 11.5f) * scale
+            val partLineHeightSp = partSizeSp * 1.05f
+            val partStyle = TextStyle(
+                fontFamily = FontFamily.Serif,
+                fontStyle = FontStyle.Italic,
+                fontWeight = FontWeight.Medium,
+                fontSize = partSizeSp.sp,
+                lineHeight = partLineHeightSp.sp,
+                color = color
+            )
+            Column(
+                modifier = modifier,
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = "a",
+                    style = partStyle,
+                    maxLines = 1,
+                    softWrap = false
+                )
+                Box(
+                    modifier = Modifier
+                        .width((if (isMicroHint) 10f else 15f * scale).dp)
+                        .height(1.2.dp)
+                        .background(color)
+                )
+                Text(
+                    text = "b",
+                    style = partStyle,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+        NativeMathKeycap.SQRT_BOX -> {
+            val widthDp = (if (isMicroHint) 14f else 22f) * scale
+            val heightDp = (if (isMicroHint) 11f else 17f) * scale
+            NativeRadicalCanvas(
+                color = color,
+                strokeWidthDp = if (isMicroHint) 1.05.dp else 1.5.dp,
+                modifier = modifier.size(width = widthDp.dp, height = heightDp.dp)
+            )
+        }
+        NativeMathKeycap.CBRT_BOX -> {
+            val indexSizeSp = (if (isMicroHint) 7.5f else 9.5f) * scale
+            val radicalWidthDp = (if (isMicroHint) 13f else 20f) * scale
+            val radicalHeightDp = (if (isMicroHint) 10.5f else 16f) * scale
+            Box(modifier = modifier) {
+                Text(
+                    text = "3",
+                    modifier = Modifier.align(Alignment.TopStart),
+                    style = TextStyle(
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = indexSizeSp.sp,
+                        lineHeight = indexSizeSp.sp,
+                        color = color
+                    ),
+                    maxLines = 1,
+                    softWrap = false
+                )
+                NativeRadicalCanvas(
+                    color = color,
+                    strokeWidthDp = if (isMicroHint) 1.0.dp else 1.4.dp,
+                    modifier = Modifier
+                        .padding(
+                            start = (if (isMicroHint) 3.5f else 5f * scale).dp,
+                            top = (if (isMicroHint) 2f else 3f * scale).dp
+                        )
+                        .size(width = radicalWidthDp.dp, height = radicalHeightDp.dp)
+                )
+            }
+        }
+        else -> {
+            val baseSizeSp = when {
+                isMicroHint -> 10.5f
+                keycap == NativeMathKeycap.X || keycap == NativeMathKeycap.E -> 16.5f
+                else -> 15.5f
+            } * scale
+            val annotated = remember(keycap, baseSizeSp) {
+                buildNativeMathKeycapText(keycap, baseSizeSp)
+            }
+            if (annotated != null) {
+                Text(
+                    text = annotated,
+                    modifier = modifier,
+                    style = TextStyle(
+                        fontFamily = FontFamily.Serif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = baseSizeSp.sp,
+                        lineHeight = (baseSizeSp * 1.18f).sp,
+                        color = color
+                    ),
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Clip
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NativeRadicalCanvas(
+    color: Color,
+    strokeWidthDp: Dp,
+    modifier: Modifier = Modifier
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val strokePx = strokeWidthDp.toPx()
+        val radicalPath = Path().apply {
+            moveTo(w * 0.05f, h * 0.56f)
+            lineTo(w * 0.16f, h * 0.48f)
+            lineTo(w * 0.30f, h * 0.88f)
+            lineTo(w * 0.46f, h * 0.14f)
+            lineTo(w * 0.95f, h * 0.14f)
+        }
+        drawPath(
+            path = radicalPath,
+            color = color,
+            style = Stroke(
+                width = strokePx,
+                cap = StrokeCap.Round,
+                join = StrokeJoin.Round
+            )
+        )
+        val boxSide = minOf(w * 0.38f, h * 0.46f)
+        val boxLeft = w * 0.52f + ((w * 0.40f) - boxSide) * 0.5f
+        val boxTop = h * 0.36f + ((h * 0.50f) - boxSide) * 0.5f
+        drawRect(
+            color = color,
+            topLeft = Offset(boxLeft, boxTop),
+            size = Size(boxSide, boxSide),
+            style = Stroke(width = strokePx * 0.78f)
+        )
     }
 }
 

@@ -121,6 +121,42 @@ class HistoryRepositoryTest {
     }
 
     @Test
+    fun searchFormulas_matchesAccentedPortugueseQueriesWithoutAccentsAndMultiToken() = runTest(UnconfinedTestDispatcher()) {
+        val repo = createRepo(this, "search_formulas_nfd")
+
+        assertTrue(repo.searchFormulas("integracao").any { it.id == "calc_ibp" })
+        assertTrue(repo.searchFormulas("potencia").any { it.id == "calc_power_deriv" })
+        assertTrue(repo.searchFormulas("serie").any { it.id == "calc_p_series" })
+        assertTrue(repo.searchFormulas("formula").any { it.id == "alg_quadratic" })
+        assertTrue(repo.searchFormulas("quadratica").any { it.id == "alg_quadratic" })
+
+        val multiToken = repo.searchFormulas("integracao partes")
+        assertEquals(listOf("calc_ibp"), multiToken.map { it.id })
+
+        val bhaskaraMulti = repo.searchFormulas("bhaskara quadratica")
+        assertEquals(listOf("alg_quadratic"), bhaskaraMulti.map { it.id })
+
+        assertTrue(repo.searchFormulas("integracao inexistente").isEmpty())
+    }
+
+    @Test
+    fun searchHistory_matchesAccentedEntriesAndMultiTokenQueries() = runTest(UnconfinedTestDispatcher()) {
+        val repo = createRepo(this, "search_history_nfd")
+        val items = listOf(
+            HistoryItem(expression = "Derivada da Potência", result = "Solução única"),
+            HistoryItem(expression = "sin(x)", result = "cos(x)"),
+            HistoryItem(expression = "x^2 + 1", result = "2*x")
+        )
+
+        assertEquals(1, repo.searchHistory(items, "potencia").size)
+        assertEquals(1, repo.searchHistory(items, "solucao unica").size)
+        assertEquals(1, repo.searchHistory(items, "potencia solucao").size)
+        assertEquals(1, repo.searchHistory(items, "sin cos").size)
+        assertEquals(1, repo.searchHistory(items, "x^2 2*x").size)
+        assertTrue(repo.searchHistory(items, "sin 2*x").isEmpty())
+    }
+
+    @Test
     fun restoreEntry_restoresOriginalOrderAndFavoriteState() = runTest {
         val repo = createRepo(this, "restore_entry")
         repo.addEntry("first", "first", "1")

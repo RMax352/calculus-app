@@ -3,9 +3,17 @@
 import json, math, re, sys, threading, time
 import sympy as sp
 import engine as E
-import pedagogy
 from engine import x, y, z, t, P, PR, S, InputError, SESSION, DEFS
-from runtime_utils import get_logger, inject_async_exc, log_suppressed, split_top_level
+from runtime_utils import (
+    BoundedWorkerPool,
+    _powfn,
+    fixtex,
+    get_logger,
+    inject_async_exc,
+    log_suppressed,
+    split_top_level,
+    token_matches,
+)
 
 _LOG = get_logger("api")
 _STRICT_PEDAGOGY = False
@@ -29,6 +37,10 @@ def _trans():
 def _units():
     import units
     return units
+
+def _pedagogy():
+    import pedagogy
+    return pedagogy
 
 _CTRL_HINT_RE = re.compile(
     r"(?is)^\s*(?:bode|nyquist|بود|نايكويست|نيكويست|نايكوست|phase\s*portrait|phase\s*plane|phase|مستوى\s*الطور|مستوي\s*الطور|بورتريه\s*الطور)\b"
@@ -131,9 +143,127 @@ def _lxe(e):
     try: return fixtex(sp.latex(e))
     except Exception: return None
 
-def add_how(steps):
+_DEFER_MATH_HINT_RE = re.compile(r'[=∫→≈^√′∑±ΔA-Za-z0-9]')
+
+
+def _should_defer_segs(step_text, en):
+    """Return True when pedagogy._upgrade_segs() will overwrite seg_step() output."""
+    s_strip = str(step_text).strip()
+    if not s_strip or not _DEFER_MATH_HINT_RE.search(s_strip):
+        return False
+    return (
+        s_strip.startswith('مشتقة ')
+        or s_strip.startswith('إذن:')
+        or en in ('Quadratic formula', 'Discriminant')
+        or 'القانون العام' in s_strip
+        or s_strip.startswith('المميّز ')
+    )
+
+
+class FinalizeContext:
+    """Strictly per-request cache of parsed SymPy expressions and LaTeX renderings."""
+
+    def __init__(self, a='', b='', c='', d='', sympy_ctx=None, seg_step_fn=None):
+        self.a = str(a or '').strip()
+        self.b = str(b or '').strip()
+        self.c = str(c or '').strip()
+        self.d = str(d or '').strip()
+        self.sympy_ctx = sympy_ctx if isinstance(sympy_ctx, dict) else None
+        self.seg_step_fn = seg_step_fn
+        self._p_cache = {}
+        self._pr_cache = {}
+        self._tex_cache = {}
+        self.default_var = None
+        if self.sympy_ctx is not None:
+            f_obj = self.sympy_ctx.get('f')
+            if f_obj is not None and self.a:
+                self._p_cache[self.a] = (True, f_obj)
+                norm_a = E.norm(self.a).strip()
+                if norm_a and norm_a != self.a:
+                    self._p_cache[norm_a] = (True, f_obj)
+
+    def parse_p(self, s):
+        key = str(s or '').strip()
+        entry = self._p_cache.get(key)
+        if entry is not None:
+            ok, val = entry
+            if ok:
+                return val
+            raise val
+        try:
+            obj = E.P(key)
+        except Exception as exc:
+            self._p_cache[key] = (False, exc)
+            raise
+        self._p_cache[key] = (True, obj)
+        return obj
+
+    def parse_pr(self, s):
+        key = str(s or '').strip()
+        entry = self._pr_cache.get(key)
+        if entry is not None:
+            ok, val = entry
+            if ok:
+                return val
+            raise val
+        try:
+            obj = E.PR(key)
+        except Exception as exc:
+            self._pr_cache[key] = (False, exc)
+            raise
+        self._pr_cache[key] = (True, obj)
+        return obj
+
+    def set_pr(self, s, obj, tex=None):
+        key = str(s or '').strip()
+        if key:
+            self._pr_cache[key] = (True, obj)
+        if tex is not None and obj is not None:
+            self._tex_cache[id(obj)] = (obj, tex)
+
+    def has_pr(self, s):
+        key = str(s or '').strip()
+        entry = self._pr_cache.get(key)
+        return bool(entry is not None and entry[0])
+
+    def latex_of(self, expr):
+        if expr is None:
+            return ''
+        eid = id(expr)
+        cached = self._tex_cache.get(eid)
+        if cached is not None and cached[0] is expr:
+            return cached[1]
+        tex = fixtex(sp.latex(expr))
+        self._tex_cache[eid] = (expr, tex)
+        return tex
+
+    def expr_tex(self, raw_expr):
+        s = str(raw_expr or '').strip()
+        if not s:
+            return ''
+        try:
+            return self.latex_of(self.parse_p(s))
+        except Exception:
+            try:
+                return self.latex_of(self.parse_pr(s))
+            except Exception:
+                return None
+
+    def step_meta_for(self, tx):
+        if self.sympy_ctx is None:
+            return None
+        smeta = self.sympy_ctx.get('step_meta')
+        if isinstance(smeta, dict):
+            return smeta.get(tx)
+        return None
+
+
+def add_how(steps, ctx=None):
     """micro-steps: كل خطوة كبيرة (تجزيء، تعويض، حدود، تحقق) ليها قايمة how بخطوات صغيرة"""
     Fprev = None
+    sctx = ctx.sympy_ctx if ctx is not None else None
+    _lxe_fn = (lambda e: ctx.latex_of(e)) if ctx is not None else _lxe
+    _p_fn = ctx.parse_p if ctx is not None else E.P
     for s in steps:
         tx = str(s.get('t', '')).strip()
         try:
@@ -141,12 +271,17 @@ def add_how(steps):
             if m:
                 Fprev = m.group(1); continue
             how = None
+            meta = ctx.step_meta_for(tx) if ctx is not None else None
             m = re.search(r'u = (.+?) (?:\(نشتقها\) و|،) ?dv = (.+?) d([a-z])', tx)
             if m and ('تجزيء' in tx or 'بالتجزيء' in tx):
-                v = m.group(3); xs = sp.Symbol(v)
-                u, dv = P(m.group(1)), P(m.group(2))
-                du = sp.simplify(sp.diff(u, xs)); vv = sp.simplify(sp.integrate(dv, xs))
-                a, b, c, d = _lxe(u), _lxe(dv), _lxe(du), _lxe(vv)
+                if meta and all(k in meta for k in ('u', 'dv', 'du', 'v')):
+                    u, dv, du, vv = meta['u'], meta['dv'], meta['du'], meta['v']
+                    v = str(meta.get('var', m.group(3)))
+                else:
+                    v = m.group(3); xs = sp.Symbol(v)
+                    u, dv = _p_fn(m.group(1)), _p_fn(m.group(2))
+                    du = sp.simplify(sp.diff(u, xs)); vv = sp.simplify(sp.integrate(dv, xs))
+                a, b, c, d = _lxe_fn(u), _lxe_fn(dv), _lxe_fn(du), _lxe_fn(vv)
                 if all((a, b, c, d)):
                     how = [(f'نشتق $u$: $\\frac{{d}}{{d{v}}}\\left({a}\\right) = {c}$ يعني $du = {c}\\,d{v}$',
                             f'Differentiate $u$: $\\frac{{d}}{{d{v}}}\\left({a}\\right) = {c}$, so $du = {c}\\,d{v}$'),
@@ -156,24 +291,40 @@ def add_how(steps):
                             f'Plug into $uv - \\int v\\,du$: $\\left({a}\\right)\\left({d}\\right) - \\int \\left({d}\\right)\\left({c}\\right)d{v}$')]
             m = re.match(r'^بالتعويض: u = (.+?) ، du = ', tx)
             if m and not how:
-                U = P(m.group(1)); xs = autov_of(U); du = sp.simplify(sp.diff(U, xs))
-                a, c = _lxe(U), _lxe(du)
+                if meta and 'u' in meta and 'du' in meta:
+                    U = meta['u']
+                    xs = meta.get('var') or autov_of(U)
+                    du = sp.simplify(meta['du'])
+                else:
+                    U = _p_fn(m.group(1)); xs = autov_of(U); du = sp.simplify(sp.diff(U, xs))
+                a, c = _lxe_fn(U), _lxe_fn(du)
                 if a and c:
                     how = [(f'نشتق: $\\frac{{du}}{{d{xs}}} = {c}$ يعني $du = {c}\\,d{xs}$', f'Differentiate: $\\frac{{du}}{{d{xs}}} = {c}$, so $du = {c}\\,d{xs}$'),
                            (f'نحط $u$ مكان $ {a} $ و $du$ مكان $ {c}\\,d{xs} $ في التكامل', f'Replace ${a}$ by $u$ and ${c}\\,d{xs}$ by $du$ in the integral'),
                            (f'نكامل بالنسبة لـ $u$ ثم نرجّع $u = {a}$', f'Integrate in $u$, then substitute back $u = {a}$')]
             m = re.match(r'^نعوض الحدود: F\((.+?)\) − F\((.+?)\) = ', tx)
             if m and Fprev and not how:
-                B, A = P(m.group(1)), P(m.group(2)); F = P(Fprev); xs = autov_of(F)
-                fb, fa = sp.simplify(F.subs(xs, B)), sp.simplify(F.subs(xs, A))
-                Fl, Bl, Al, fbl, fal = _lxe(F), _lxe(B), _lxe(A), _lxe(fb), _lxe(fa)
+                if sctx and all(k in sctx for k in ('F', 'A', 'B', 'fb', 'fa')):
+                    F, A, B = sctx['F'], sctx['A'], sctx['B']
+                    xs = sctx.get('var') or autov_of(F)
+                    fb, fa = sp.simplify(sctx['fb']), sp.simplify(sctx['fa'])
+                else:
+                    B, A = _p_fn(m.group(1)), _p_fn(m.group(2)); F = _p_fn(Fprev); xs = autov_of(F)
+                    fb, fa = sp.simplify(F.subs(xs, B)), sp.simplify(F.subs(xs, A))
+                Fl, Bl, Al, fbl, fal = _lxe_fn(F), _lxe_fn(B), _lxe_fn(A), _lxe_fn(fb), _lxe_fn(fa)
                 if all((Fl, Bl, Al, fbl, fal)):
                     how = [(f'الحد الأعلى: نعوض $ {xs} = {Bl} $ في $F = {Fl}$ فيطلع $F\\left({Bl}\\right) = {fbl}$', f'Upper bound: put ${xs} = {Bl}$ in $F = {Fl}$, giving $F\\left({Bl}\\right) = {fbl}$'),
                            (f'الحد الأدنى: نعوض $ {xs} = {Al} $ فيطلع $F\\left({Al}\\right) = {fal}$', f'Lower bound: put ${xs} = {Al}$, giving $F\\left({Al}\\right) = {fal}$'),
-                           (f'نطرح: $F\\left({Bl}\\right) - F\\left({Al}\\right) = {fbl} - \\left({fal}\\right) = {_lxe(sp.simplify(fb - fa))}$', f'Subtract: $F\\left({Bl}\\right) - F\\left({Al}\\right) = {fbl} - \\left({fal}\\right) = {_lxe(sp.simplify(fb - fa))}$')]
+                           (f'نطرح: $F\\left({Bl}\\right) - F\\left({Al}\\right) = {fbl} - \\left({fal}\\right) = {_lxe_fn(sp.simplify(fb - fa))}$', f'Subtract: $F\\left({Bl}\\right) - F\\left({Al}\\right) = {fbl} - \\left({fal}\\right) = {_lxe_fn(sp.simplify(fb - fa))}$')]
             if tx.startswith('تحقق: نشتق الناتج') and Fprev and not how:
-                F = P(Fprev); xs = autov_of(F); d0 = sp.diff(F, xs); d1 = sp.simplify(d0)
-                Fl, d0l, d1l = _lxe(F), _lxe(d0), _lxe(d1)
+                if sctx and 'F' in sctx:
+                    F = sctx['F']
+                    xs = sctx.get('var') or autov_of(F)
+                    d0 = sctx['dF'] if 'dF' in sctx else sp.diff(F, xs)
+                    d1 = sp.simplify(d0)
+                else:
+                    F = _p_fn(Fprev); xs = autov_of(F); d0 = sp.diff(F, xs); d1 = sp.simplify(d0)
+                Fl, d0l, d1l = _lxe_fn(F), _lxe_fn(d0), _lxe_fn(d1)
                 if all((Fl, d0l, d1l)):
                     how = [(f'نشتق الناتج حد حد: $\\frac{{d}}{{d{xs}}}\\left({Fl}\\right) = {d0l}$', f'Differentiate the result term by term: $\\frac{{d}}{{d{xs}}}\\left({Fl}\\right) = {d0l}$'),
                            (f'نبسّط: $ {d1l} $ وده هو التكامل الأصلي', f'Simplify: ${d1l}$, which is the original integrand')]
@@ -322,6 +473,8 @@ def _alabel(s):
     return None
 
 def finalize(r, kind, a='', b='', c='', d=''):
+    sympy_ctx = r.pop('_sympy_ctx', None) if isinstance(r, dict) else None
+    ctx = FinalizeContext(a, b, c, d, sympy_ctx=sympy_ctx, seg_step_fn=lambda txt: seg_step(txt))
     steps = []
     for s in r.get('steps', []) or []:
         if isinstance(s, dict):
@@ -332,9 +485,12 @@ def finalize(r, kind, a='', b='', c='', d=''):
                 lb = _alabel(s)
                 if lb:
                     steps.append(dict(t=lb[2], ar=lb[0], en=lb[1], segs=[dict(k='t', v=lb[2])])); continue
-            steps.append(dict(t=s, ar=ar, en=en, segs=seg_step(s)))
-    steps = [s for s in steps if any(g.get('k') == 'm' for g in (s.get('segs') or [])) or re.search(r'[=∫→≈^√′∑]', str(s.get('t', '')))]
-    r['steps'] = add_how(add_why(steps))
+            if _should_defer_segs(s, en):
+                steps.append(dict(t=s, ar=ar, en=en, segs=None, _defer_segs=True))
+            else:
+                steps.append(dict(t=s, ar=ar, en=en, segs=seg_step(s)))
+    steps = [s for s in steps if s.get('_defer_segs') or any(g.get('k') == 'm' for g in (s.get('segs') or [])) or re.search(r'[=∫→≈^√′∑]', str(s.get('t', '')))]
+    r['steps'] = add_how(add_why(steps), ctx=ctx)
     res = r.get('result', '')
     if isinstance(res, str) and res and 'latex' not in r:
         try:
@@ -343,15 +499,17 @@ def finalize(r, kind, a='', b='', c='', d=''):
             if core.startswith('y = '): core = core[4:]
             if core.startswith('f(x) ≈ '): core = core[7:]
             if re.fullmatch(r"[A-Za-z0-9_\s+\-*/^().·√∞π,]+", core) and 'x =' not in core:
-                obj = PR(core)
+                obj = ctx.parse_pr(core)
                 if not obj.free_symbols and (obj.has(sp.E) or obj.has(sp.exp)):
                     try:
                         _t = sp.powsimp(sp.expand(obj))
                         if sp.count_ops(_t) <= sp.count_ops(obj) and not _t.has(sp.zoo):
-                            r['result'] = r['result'].replace(core, S(_t), 1); obj = _t
+                            new_core = S(_t)
+                            r['result'] = r['result'].replace(core, new_core, 1); obj = _t
+                            ctx.set_pr(new_core, obj)
                     except Exception:
                         pass
-                r['latex'] = fixtex(sp.latex(obj))
+                r['latex'] = ctx.latex_of(obj)
                 if not obj.free_symbols and not obj.has(sp.zoo):
                     _n = sp.N(obj, 15)
                     if _n.is_real and obj.is_Number is False:
@@ -360,7 +518,7 @@ def finalize(r, kind, a='', b='', c='', d=''):
             log_suppressed(_LOG, "post_format_result", exc)
     r['textbook'] = textbook(r, kind, a, b)
     try:
-        pedagogy.enrich_response(r, kind, a, b, c, d)
+        _pedagogy().enrich_response(r, kind, a, b, c, d, ctx=ctx)
     except Exception as exc:
         _LOG.error(
             "pedagogy.enrich_response failed (kind=%s, exc_type=%s): %s",
@@ -369,8 +527,16 @@ def finalize(r, kind, a='', b='', c='', d=''):
             exc,
             exc_info=True,
         )
+        for st_item in r.get('steps') or []:
+            if isinstance(st_item, dict) and st_item.pop('_defer_segs', False):
+                if st_item.get('segs') is None:
+                    st_item['segs'] = seg_step(str(st_item.get('t', '')))
         if _STRICT_PEDAGOGY:
             raise
+    else:
+        for st_item in r.get('steps') or []:
+            if isinstance(st_item, dict) and '_defer_segs' in st_item:
+                st_item.pop('_defer_segs', None)
     return r
 
 # ------------------------------------------------------------ رسم
@@ -748,7 +914,7 @@ def smart(text, opts=None):
         s = arabic_to_math(s)
     # نص عربي: تنظيف كلمات الربط
     s = re.sub(r'(?<![A-Za-z])(الدالة|دالة|معادلة|المعادلة|التعبير|المقدار|بالنسبة|لـ)(?![A-Za-z])', ' ', s).strip()
-    E.FORCEVAR = _fv
+    E.set_forcevar(_fv)
     _nnum, _rule = None, None
     if kind == 'int':
         _nreq = False
@@ -763,7 +929,7 @@ def smart(text, opts=None):
             _rule = 'num'; s = re.sub(r'(?i)\bnumerical?\b|عددي', ' ', s)
         _dv = re.findall(r'(?<![A-Za-z_])d([a-zA-Z])(?![A-Za-z_(])', s)
         if _dv:
-            E.FORCEVAR = _dv[-1]
+            E.set_forcevar(_dv[-1])
             s = re.sub(r'(?<![A-Za-z_])d[a-zA-Z](?![A-Za-z_(])', '', s)
     if kind == 'diff':
         order = 1
@@ -907,20 +1073,15 @@ def _assign(st, commit=True):
 
 def _doit_budget(v, secs=6):
     """تقييم رمزي (doit) بسقف وقت: تكاملات/مجاميع صعبة ممكن تعلّق — عند السقف نسيب الصيغة زي ما هي والناتج الرقمي بيتجاب بـ N."""
-    box = {}
-    def w():
-        try:
-            box['r'] = v.doit()
-        except E._Deadline:
-            box['cancelled'] = True
-        except Exception as exc:
-            log_suppressed(_LOG, "_doit_budget", exc)
-    th = threading.Thread(target=w, daemon=True)
-    th.start(); th.join(secs)
-    if th.is_alive():
-        inject_async_exc(th, E._Deadline)
+    res, err = E._run_capped(v.doit, secs)
+    if err == 'timeout':
         return v
-    return box.get('r', v)
+    if err is not None:
+        if isinstance(err, Exception):
+            log_suppressed(_LOG, "_doit_budget", err)
+            return v
+        raise err
+    return res
 
 def calc(text):
     v = P(text)
@@ -958,36 +1119,6 @@ def calc(text):
             pass
     return r
 
-def _powfn(t):
-    pat = re.compile(r'\\(ln|sin|cos|tan|cot|sec|csc|sinh|cosh|tanh)\{\\left\(')
-    pos = 0
-    while True:
-        m = pat.search(t, pos)
-        if not m: return t
-        i = m.end(); depth = 1
-        while i < len(t) and depth:
-            if t.startswith('\\left(', i): depth += 1; i += 6
-            elif t.startswith('\\right)', i):
-                depth -= 1; i += 7
-            else: i += 1
-        if depth: return t
-        inner_end = i - 7
-        if t[i:i+1] == '}' and t[i+1:i+3] == '^{':
-            k = t.find('}', i + 3)
-            if k > 0 and t[i+3:k].isdigit():
-                inner = t[m.end():inner_end].strip()
-                rep = '\\%s^{%s}\\left(%s\\right)' % (m.group(1), t[i+3:k], inner)
-                t = t[:m.start()] + rep + t[k+1:]
-                pos = m.start() + len(rep); continue
-        pos = m.end()
-
-def fixtex(t):
-    t = t.replace('\\log', '\\ln')
-    t = _powfn(t)
-    for a_, b_ in (('acos', 'arccos'), ('asin', 'arcsin'), ('atan', 'arctan'), ('acot', 'arccot'), ('asinh', 'arcsinh'), ('acosh', 'arccosh')):
-        t = t.replace('\\operatorname{%s}' % a_, '\\%s' % b_).replace('\\%s{' % a_, '\\%s{' % b_)
-    return t
-
 def overview(text, quick=False, only=None):
     f = P(text)
     # استدعاء دالة معرّفة جسمها تكامل محدد (زي L(t^2)) بيرجع Integral — قيّمه بنفس مسار
@@ -1002,12 +1133,12 @@ def overview(text, quick=False, only=None):
             if not (len(_it.limits) == 1 and len(_it.limits[0]) == 3):
                 continue
             try:
-                _fv0 = E.FORCEVAR
-                E.FORCEVAR = str(_it.variables[0])
+                _fv0 = E.get_forcevar()
+                E.set_forcevar(str(_it.variables[0]))
                 try:
                     _ri, _rei = E._run_capped(lambda q=_it: E.integral(str(q.function), str(q.limits[0][1]), str(q.limits[0][2])), 10)
                 finally:
-                    E.FORCEVAR = _fv0
+                    E.set_forcevar(_fv0)
                 if _rei is None and _ri and _ri.get('ok'):
                     _rs = str(_ri.get('result', '')).split('≈')[0].strip()
                     if 'Integral' not in _rs and _rs:
@@ -1405,7 +1536,7 @@ def _cache_lookup(key, kind, live=False):
     return None
 
 def run(kind, a="", b="", c="", d="", include_curves=True):
-    if kind != 'smart' and kind not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
+    if kind != 'smart' and kind not in ('live', 'overview', 'ovsec'): E.set_forcevar(None)
     key = _cache_key(kind, a, b, c, d, include_curves)
     cached = _cache_lookup(key, kind, getattr(_TL, 'live', False))
     if cached is not None:
@@ -1433,10 +1564,13 @@ def run(kind, a="", b="", c="", d="", include_curves=True):
         out['latex'] = ''; out['result'] = 'غير معرّف (قسمة على صفر أو خارج مجال الدالة)'
     try: _roots_tex(out)
     except Exception: out.pop('rootsTex', None)
-    out = _terse(out)
+    if kind not in ('check', 'practice_hint', 'practice_reveal'):
+        out = _terse(out)
     if kind == 'smart' and not (isinstance(out.get('result'), str) and out['result'].strip()):
         out['result'] = 'مفيش ناتج للعملية دي. جرّب تكتب المسألة بشكل تاني.' if not out.get('ok') else 'النتيجة في الخطوات'
         out['latex'] = ''
+    if isinstance(out, dict):
+        out.pop('_sympy_ctx', None)
     s = json.dumps(out, ensure_ascii=False, default=str)
     if out.get('ok') and kind not in ('practice',) and out.get('kind') != 'assign' and out.get('title') != "تخزين متغيّر":
         ans_res = out['result'] if (kind == 'smart' and out.get('result') and not out.get('curves')) else None
@@ -1529,6 +1663,8 @@ def _run(kind, a, b, c, d, include_curves=True):
     elif kind == 'proj': r, k, aa = _adv().projectile(a), 'proj', a
     elif kind == 'equiv': r, k, aa = _adv().equiv(a, b), 'equiv', a
     elif kind == 'practice': return finalize(_adv().practice(a), 'practice', a)
+    elif kind == 'practice_hint': return _adv().practice_hint(a, b)
+    elif kind == 'practice_reveal': return _adv().practice_reveal(a, b)
     elif kind == 'check': return _adv().check_answer(a, b, c)
     else:
         raise InputError("نوع غير معروف")
@@ -1556,10 +1692,24 @@ def _commit_ans(res):
     try: SESSION['ans'] = _ans_value(str(res))
     except Exception: pass
 
-def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True):
+def _clear_top_tls():
+    _TL.__dict__.clear()
+    E._TLS.__dict__.clear()
+    E._TL.__dict__.clear()
+
+
+_TOP_POOL = BoundedWorkerPool(
+    "top",
+    max_workers=4,
+    deadline_exc=E._Deadline,
+    cleanup=_clear_top_tls,
+)
+
+
+def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True, request_token=None):
     if kind == 'commit':
         _commit_ans(a); return json.dumps(dict(ok=True, title='', steps=[], result='', check=''))
-    """يشغّل run في خيط ويوقفه فعلاً (استثناء داخل الخيط) لو عدّى الوقت، عشان ما يفضلش يستهلك المعالج.
+    """يشغّل run في خيط من حوض الخيوط ويوقفه فعلاً (استثناء داخل الخيط) لو عدّى الوقت، عشان ما يفضلش يستهلك المعالج.
     kind='live' = حساب تلقائي أثناء الكتابة: بيتلغي لو اتضغط = ، وأي فشل بيرجع صامت."""
     live = (kind == 'live')
     inner = 'smart' if live else kind
@@ -1567,59 +1717,89 @@ def run_limited(kind, a="", b="", c="", d="", secs=22, include_curves=True):
     key = _cache_key(inner, a, b, c, d, include_curves)
     cached = _cache_lookup(key, inner, live)
     if cached is not None:
-        if inner != 'smart' and inner not in ('live', 'overview', 'ovsec'): E.FORCEVAR = None
+        if inner != 'smart' and inner not in ('live', 'overview', 'ovsec'): E.set_forcevar(None)
         return cached
     if not live:
-        precompute_clean()
-    box = {}
+        clean_max = (request_token - 1) if (request_token is not None and request_token > 0) else None
+        precompute_clean(max_token=clean_max)
+
     def w():
         _TL.live = live
-        try: box['r'] = run(inner, a, b, c, d, include_curves=include_curves)
-        except BaseException as ex: box['e'] = ex
+        try:
+            return run(inner, a, b, c, d, include_curves=include_curves)
+        finally:
+            _TL.__dict__.pop('live', None)
+
     lst = _LIVE if live else _ACTIVE
-    th = threading.Thread(target=w, daemon=True)
-    with _LOCK:
-        lst.append(th)
-    try:
-        th.start()
-        th.join(secs)
-    finally:
+    hlst = _LIVE_HANDLES if live else _ACTIVE_HANDLES
+
+    def _on_start(handle):
         with _LOCK:
-            if th in lst:
-                lst.remove(th)
+            lst.append(handle.thread)
+            hlst.append(handle)
+
+    def _on_finish(handle):
+        with _LOCK:
+            if handle.thread in lst:
+                lst.remove(handle.thread)
+            if handle in hlst:
+                hlst.remove(handle)
+
+    res, err, timed_out = _TOP_POOL.run(
+        w,
+        timeout=secs,
+        deadline_exc=E._Deadline,
+        grace_rounds=1,
+        grace_timeout=2.0,
+        request_token=request_token,
+        on_start=_on_start,
+        on_finish=_on_finish,
+    )
     silent = json.dumps(dict(ok=False, live_skip=True, title='', steps=[], result='', check=''), ensure_ascii=False)
-    if th.is_alive():
-        inject_async_exc(th, E._Deadline)
-        th.join(2)
+    if timed_out:
         if live: return silent
         return json.dumps(dict(ok=False, title="المسألة أخدت وقت طويل", steps=[], result="⏱ وقت طويل", check="", error=True), ensure_ascii=False)
-    if 'e' in box and isinstance(box['e'], E._Deadline):
+    if err is not None and isinstance(err, E._Deadline):
         if live: return silent
         return json.dumps(dict(ok=False, title="اتوقفت", steps=[], result="■", check="", error=True), ensure_ascii=False)
-    if 'e' in box:
+    if err is not None:
         if live: return silent
         return json.dumps(dict(ok=False, title="مقدرتش أحل المسألة دي", steps=[], result="⚠ تعذّر الحساب", check="", error=True), ensure_ascii=False)
-    return box['r']
+    return res
 
 
 _LIVE = []
 _ACTIVE = []
-def precompute_clean():
+_LIVE_HANDLES = []
+_ACTIVE_HANDLES = []
+
+
+def precompute_clean(max_token=None):
     # قبل أي حساب عادي (مش live): يقتل خيوط live القديمة وأي خيط حساب يتيم،
     # زي ما بيحصل على الموبايل مع أول ضغطة بعد توقف الحساب المباشر.
     with _LOCK:
-        live_threads = list(_LIVE)
-    for t_ in live_threads:
-        inject_async_exc(t_, E._Deadline)
-    E._kill_compute()
+        live_handles = [
+            h for h in _LIVE_HANDLES
+            if h.is_active() and token_matches(h.request_token, max_token)
+        ]
+        active_tokens = {
+            h.request_token for h in _ACTIVE_HANDLES
+            if h.is_active() and h.request_token is not None
+        }
+    for h_ in live_handles:
+        h_.interrupt(E._Deadline)
+    E._kill_compute(max_token=max_token, exclude_tokens=active_tokens)
 
-def cancel_all():
-    """زرار الإيقاف: يوقف كل الحسابات الشغالة فعلاً (استثناء داخل الخيوط)."""
+
+def cancel_all(max_token=None):
+    """زرار الإيقاف: يوقف كل الحسابات الشغالة فعلاً ضمن الرمز المطلوب (استثناء داخل الخيوط)."""
     n = 0
     with _LOCK:
-        active_threads = list(_ACTIVE)
-    for th in active_threads:
-        if th.is_alive():
-            if inject_async_exc(th, E._Deadline) == 1:
-                n += 1
-    return n + E._kill_compute()
+        active_handles = [
+            h for h in _ACTIVE_HANDLES
+            if h.is_active() and token_matches(h.request_token, max_token)
+        ]
+    for h in active_handles:
+        if h.interrupt(E._Deadline) == 1:
+            n += 1
+    return n + E._kill_compute(max_token=max_token)

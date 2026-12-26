@@ -29,7 +29,11 @@ data class SympyStep(
 data class SympySection(
     val title: String,
     val value: String = "",
-    val latex: String = ""
+    val latex: String = "",
+    val titlePt: String = "",
+    val titleEn: String = "",
+    val valuePt: String = "",
+    val valueEn: String = ""
 )
 
 data class TextbookData(
@@ -60,6 +64,11 @@ data class SympyResult(
     val errRaw: String = "",
     val error: Boolean = false,
     val errorMessage: String = "",
+    val errorPt: String = "",
+    val errorEn: String = "",
+    val hintText: String = "",
+    val hintPt: String = "",
+    val hintEn: String = "",
     val steps: List<SympyStep> = emptyList(),
     val sections: List<SympySection> = emptyList(),
     val pendingOv: Boolean = false,
@@ -151,7 +160,11 @@ data class SympyResult(
                         SympySection(
                             title = sec.optStringSafe("title", ""),
                             value = sec.optStringSafe("value", ""),
-                            latex = sec.optStringSafe("latex", "")
+                            latex = sec.optStringSafe("latex", ""),
+                            titlePt = sec.optStringSafe("titlePt", ""),
+                            titleEn = sec.optStringSafe("titleEn", ""),
+                            valuePt = sec.optStringSafe("valuePt", ""),
+                            valueEn = sec.optStringSafe("valueEn", "")
                         )
                     )
                 }
@@ -193,7 +206,7 @@ data class SympyResult(
                 is String -> errVal.isNotEmpty()
                 else -> false
             }
-            val errMsg = if (errVal is String) errVal else ""
+            val errMsg = if (errVal is String) errVal else obj.optStringSafe("errorMessage", "")
 
             return SympyResult(
                 ok = obj.optBoolean("ok", false),
@@ -208,6 +221,11 @@ data class SympyResult(
                 errRaw = obj.optStringSafe("err_raw", ""),
                 error = isErr,
                 errorMessage = errMsg,
+                errorPt = obj.optStringSafe("errorPt", ""),
+                errorEn = obj.optStringSafe("errorEn", ""),
+                hintText = obj.optStringSafe("hintText", ""),
+                hintPt = obj.optStringSafe("hintPt", ""),
+                hintEn = obj.optStringSafe("hintEn", ""),
                 steps = steps,
                 sections = sections,
                 pendingOv = obj.optBoolean("pending_ov", false),

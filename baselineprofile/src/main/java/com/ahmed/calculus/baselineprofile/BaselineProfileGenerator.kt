@@ -1,16 +1,19 @@
 package com.ahmed.calculus.baselineprofile
 
+import android.util.Log
 import androidx.benchmark.macro.junit4.BaselineProfileRule
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.filters.LargeTest
 import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.uiautomator.By
 import androidx.test.uiautomator.UiDevice
+import androidx.test.uiautomator.UiObject2
 import androidx.test.uiautomator.Until
-import org.junit.Assert.assertNotNull
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
+import java.io.File
 
 /**
  * Generates Startup and Baseline Profiles for d/dx (`com.ahmed.calculus`).
@@ -21,6 +24,9 @@ import org.junit.runner.RunWith
  * - [generateBaselineProfile] captures post-startup journeys (`includeInStartupProfile = false`)
  *   including keypad input, JLaTeXMath rendering, Rust/SymPy evaluation, and drawer
  *   navigation across Graphing, Tools, Library, and Settings.
+ *
+ * All UI lookups use stable, locale-independent Compose `testTag` values exposed via
+ * `semantics { testTagsAsResourceId = true }` in `CalculusApp.kt`.
  *
  * Run on the configured headless Gradle Managed Device (`pixel6Api31`) with:
  * `./gradlew :app:generateReleaseBaselineProfile`
@@ -43,10 +49,11 @@ class BaselineProfileGenerator {
             packageName = targetPackage,
             includeInStartupProfile = true
         ) {
-            // Cold start MainActivity and stop once the first Calculator frame is drawn.
+            // Cold start MainActivity and assert the first Calculator frame is drawn.
             pressHome()
             startActivityAndWait()
-            device.wait(Until.hasObject(By.text("7")), 5_000)
+            waitForRes(device, TAG_SCREEN_CALCULATOR, STARTUP_TIMEOUT_MS, "Calculator screen")
+            waitForRes(device, TAG_KEYPAD_7, STARTUP_TIMEOUT_MS, "Keypad key 7")
         }
     }
 
@@ -58,95 +65,228 @@ class BaselineProfileGenerator {
         ) {
             pressHome()
             startActivityAndWait()
-            device.wait(Until.hasObject(By.text("7")), 5_000)
+            waitForRes(device, TAG_SCREEN_CALCULATOR, STARTUP_TIMEOUT_MS, "Calculator screen")
+            waitForRes(device, TAG_KEYPAD_7, STARTUP_TIMEOUT_MS, "Keypad key 7")
 
             // 1. Keypad entry, live Rust scalar evaluation, and LaTeX expression rendering
-            clickText(device, "2")
-            clickText(device, "+")
-            clickText(device, "3")
+            clickRes(device, TAG_KEYPAD_2, description = "Keypad key 2")
+            clickRes(device, TAG_KEYPAD_ADD, description = "Keypad key +")
+            clickRes(device, TAG_KEYPAD_3, description = "Keypad key 3")
             device.waitForIdle()
-            clickText(device, "=")
+            clickRes(device, TAG_KEYPAD_EQUALS, description = "Keypad key =")
             device.waitForIdle()
-            clickText(device, "AC")
+            clickRes(device, TAG_KEYPAD_AC, description = "Keypad key AC")
             device.waitForIdle()
 
             // 2. Symbolic calculus evaluation via SymPy (Chaquopy) + JLaTeXMath rendering
-            clickAnyText(device, "Cálculo", "Calculus")
-            clickText(device, "d/dx")
-            clickAnyText(device, "Álgebra", "Algebra")
-            clickText(device, "x")
-            clickText(device, "x²")
+            clickRes(device, TAG_KEYPAD_TAB_CALCULUS, description = "Calculus drawer tab")
             device.waitForIdle()
-            clickText(device, "=")
+            clickRes(device, TAG_KEYPAD_DRAWER_DDX, description = "Derivative key d/dx")
+            device.waitForIdle()
+            clickRes(device, TAG_KEYPAD_TAB_ALGEBRA, description = "Algebra drawer tab")
+            device.waitForIdle()
+            clickRes(device, TAG_KEYPAD_DRAWER_X, description = "Variable key x")
+            clickRes(device, TAG_KEYPAD_DRAWER_X2, description = "Squared key x^2")
+            device.waitForIdle()
+            clickRes(device, TAG_KEYPAD_EQUALS, description = "Keypad key =")
 
-            // Wait for symbolic result / steps pill if SymPy finishes within timeout
-            val stepsButton = device.wait(Until.findObject(By.textContains("passo")), 8_000)
-                ?: device.wait(Until.findObject(By.textContains("step")), 2_000)
+            // Open steps sheet if SymPy finishes within timeout
+            val stepsButton = device.wait(
+                Until.findObject(By.res(TAG_CALC_STEPS_BUTTON)),
+                SYMPY_STEPS_TIMEOUT_MS
+            )
             if (stepsButton != null) {
                 stepsButton.click()
                 device.waitForIdle()
                 device.pressBack()
                 device.waitForIdle()
             }
-            clickText(device, "AC")
+            clickRes(device, TAG_KEYPAD_AC, description = "Keypad key AC")
             device.waitForIdle()
 
             // 3. Drawer navigation across all secondary screens and back to Calculator
-            navigateViaDrawer(device, "Gráficos", "Graphing")
-            navigateViaDrawer(device, "Ferramentas", "Tools")
-            navigateViaDrawer(
-                device,
-                "Biblioteca e Histórico",
-                "Library & History",
-                "Biblioteca",
-                "Library"
+            navigateViaDrawer(device, TAG_DRAWER_ITEM_GRAPH, TAG_SCREEN_GRAPH, "Graph")
+            navigateViaDrawer(device, TAG_DRAWER_ITEM_TOOLS, TAG_SCREEN_TOOLS, "Tools")
+            navigateViaDrawer(device, TAG_DRAWER_ITEM_LIBRARY, TAG_SCREEN_LIBRARY, "Library")
+            navigateViaDrawer(device, TAG_DRAWER_ITEM_SETTINGS, TAG_SCREEN_SETTINGS, "Settings")
+            navigateViaDrawer(device, TAG_DRAWER_ITEM_CALCULATOR, TAG_SCREEN_CALCULATOR, "Calculator")
+        }
+    }
+
+    private fun waitForRes(
+        device: UiDevice,
+        resourceId: String,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        description: String = resourceId
+    ): UiObject2 {
+        val target = device.findObject(By.res(resourceId))
+            ?: device.wait(Until.findObject(By.res(resourceId)), timeoutMs)
+        if (target == null) {
+            failWithHierarchyDump(
+                device = device,
+                message = "Timed out after ${timeoutMs}ms waiting for $description (res='$resourceId')"
             )
-            navigateViaDrawer(device, "Configurações", "Settings")
-            navigateViaDrawer(device, "Calculadora", "Calculator")
         }
+        return target
     }
 
-    private fun clickText(device: UiDevice, label: String) {
-        device.findObject(By.text(label))?.click()
+    private fun waitForSettledRes(
+        device: UiDevice,
+        resourceId: String,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        description: String = resourceId
+    ): UiObject2 {
+        val deadline = System.currentTimeMillis() + timeoutMs
+        var lastBounds: android.graphics.Rect? = null
+        while (System.currentTimeMillis() < deadline) {
+            val target = device.findObject(By.res(resourceId))
+            if (target != null) {
+                val bounds = runCatching { target.visibleBounds }.getOrNull()
+                if (bounds != null && bounds.left >= 0 && bounds.width() > 40 && bounds.height() > 20) {
+                    if (bounds == lastBounds) {
+                        return target
+                    }
+                    lastBounds = bounds
+                }
+            }
+            Thread.sleep(120)
+        }
+        return waitForRes(device, resourceId, 500L, description)
     }
 
-    private fun clickAnyText(device: UiDevice, vararg labels: String) {
-        val target = labels.firstNotNullOfOrNull { label ->
-            device.findObject(By.text(label))
-        }
-        target?.click()
-        device.waitForIdle()
+    private fun clickRes(
+        device: UiDevice,
+        resourceId: String,
+        timeoutMs: Long = DEFAULT_TIMEOUT_MS,
+        description: String = resourceId
+    ) {
+        val target = waitForRes(device, resourceId, timeoutMs, description)
+        target.click()
     }
 
     private fun navigateViaDrawer(
         device: UiDevice,
-        vararg labels: String
+        destinationTag: String,
+        expectedScreenTag: String,
+        destinationName: String
     ) {
-        val drawerDescriptions = listOf(
-            "Abrir menu de navegação",
-            "Open navigation menu"
+        clickRes(
+            device = device,
+            resourceId = TAG_NAV_DRAWER_BUTTON,
+            description = "Navigation drawer button (before opening $destinationName)"
         )
-        val drawerButton = drawerDescriptions.firstNotNullOfOrNull { desc ->
-            device.findObject(By.desc(desc))
-        } ?: drawerDescriptions.firstNotNullOfOrNull { desc ->
-            device.wait(Until.findObject(By.desc(desc)), 2_000)
-        }
-
-        assertNotNull(
-            "Navigation drawer button not found (expected one of: $drawerDescriptions)",
-            drawerButton
-        )
-        drawerButton!!.click()
         device.waitForIdle()
 
-        val destination = labels.firstNotNullOfOrNull { label ->
-            device.wait(Until.findObject(By.text(label)), 2_000)
-        }
-        assertNotNull(
-            "Navigation drawer destination not found (expected one of: ${labels.joinToString()})",
-            destination
+        // ModalNavigationDrawer exposes drawer items in the accessibility tree while sliding in;
+        // wait until the item's on-screen bounds settle so the click cannot miss mid-animation.
+        val drawerItem = waitForSettledRes(
+            device = device,
+            resourceId = destinationTag,
+            description = "Navigation drawer destination '$destinationName'"
         )
-        destination!!.click()
+        drawerItem.click()
         device.waitForIdle()
+
+        if (device.wait(Until.findObject(By.res(expectedScreenTag)), 2_500L) == null) {
+            // If the drawer remained open after an early tap, retry clicking the settled item once.
+            val retryItem = device.findObject(By.res(destinationTag))
+            if (retryItem != null) {
+                retryItem.click()
+                device.waitForIdle()
+            }
+            waitForRes(
+                device = device,
+                resourceId = expectedScreenTag,
+                description = "Screen '$destinationName'"
+            )
+        }
+        device.waitForIdle()
+    }
+
+    private fun failWithHierarchyDump(device: UiDevice, message: String): Nothing {
+        val xml = runCatching {
+            val out = ByteArrayOutputStream()
+            device.dumpWindowHierarchy(out)
+            out.toString(Charsets.UTF_8.name())
+        }.getOrElse { err ->
+            "<failed to dump window hierarchy: ${err.message}>"
+        }
+
+        val savedPath = runCatching {
+            val cacheDir = InstrumentationRegistry.getInstrumentation().context.externalCacheDir
+                ?: InstrumentationRegistry.getInstrumentation().context.cacheDir
+            val dumpFile = File(cacheDir, "ui-hierarchy-failure-${System.currentTimeMillis()}.xml")
+            dumpFile.writeText(xml, Charsets.UTF_8)
+            dumpFile.absolutePath
+        }.getOrNull()
+
+        val observedIds = RESOURCE_ID_REGEX.findAll(xml)
+            .map { it.groupValues[1] }
+            .filter { it.isNotBlank() }
+            .distinct()
+            .toList()
+
+        val excerpt = if (xml.length > MAX_HIERARCHY_EXCERPT_CHARS) {
+            xml.take(MAX_HIERARCHY_EXCERPT_CHARS) + "\n... [truncated ${xml.length - MAX_HIERARCHY_EXCERPT_CHARS} chars]"
+        } else {
+            xml
+        }
+
+        Log.e(LOG_TAG, "$message\nObserved resource-ids: $observedIds\nSaved dump: $savedPath\n$excerpt")
+
+        throw AssertionError(
+            buildString {
+                append(message)
+                append("\nObserved resource-ids: ")
+                append(observedIds)
+                if (savedPath != null) {
+                    append("\nUI hierarchy dump saved to: ")
+                    append(savedPath)
+                }
+                append("\nUI hierarchy excerpt:\n")
+                append(excerpt)
+            }
+        )
+    }
+
+    companion object {
+        private const val LOG_TAG = "BaselineProfileGen"
+        private const val STARTUP_TIMEOUT_MS = 10_000L
+        private const val DEFAULT_TIMEOUT_MS = 5_000L
+        private const val SYMPY_STEPS_TIMEOUT_MS = 10_000L
+        private const val MAX_HIERARCHY_EXCERPT_CHARS = 4_000
+
+        private val RESOURCE_ID_REGEX = Regex("""resource-id="([^"]+)"""")
+
+        // Keep in sync with com.ahmed.calculus.ui.UiTestTags in :app
+        private const val TAG_NAV_DRAWER_BUTTON = "nav_drawer_button"
+
+        private const val TAG_SCREEN_CALCULATOR = "screen_calculator"
+        private const val TAG_SCREEN_GRAPH = "screen_graph"
+        private const val TAG_SCREEN_TOOLS = "screen_tools"
+        private const val TAG_SCREEN_LIBRARY = "screen_library"
+        private const val TAG_SCREEN_SETTINGS = "screen_settings"
+
+        private const val TAG_DRAWER_ITEM_CALCULATOR = "drawer_item_calculator"
+        private const val TAG_DRAWER_ITEM_GRAPH = "drawer_item_graph"
+        private const val TAG_DRAWER_ITEM_TOOLS = "drawer_item_tools"
+        private const val TAG_DRAWER_ITEM_LIBRARY = "drawer_item_library"
+        private const val TAG_DRAWER_ITEM_SETTINGS = "drawer_item_settings"
+
+        private const val TAG_CALC_STEPS_BUTTON = "calc_steps_button"
+
+        private const val TAG_KEYPAD_TAB_ALGEBRA = "keypad_tab_algebra"
+        private const val TAG_KEYPAD_TAB_CALCULUS = "keypad_tab_calculus"
+
+        private const val TAG_KEYPAD_2 = "keypad_key_2"
+        private const val TAG_KEYPAD_3 = "keypad_key_3"
+        private const val TAG_KEYPAD_7 = "keypad_key_7"
+        private const val TAG_KEYPAD_ADD = "keypad_key_add"
+        private const val TAG_KEYPAD_EQUALS = "keypad_key_equals"
+        private const val TAG_KEYPAD_AC = "keypad_key_ac"
+
+        private const val TAG_KEYPAD_DRAWER_DDX = "keypad_drawer_ddx"
+        private const val TAG_KEYPAD_DRAWER_X = "keypad_drawer_x"
+        private const val TAG_KEYPAD_DRAWER_X2 = "keypad_drawer_x2"
     }
 }

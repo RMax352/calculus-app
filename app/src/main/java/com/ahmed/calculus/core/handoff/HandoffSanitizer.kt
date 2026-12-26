@@ -1,5 +1,7 @@
 package com.ahmed.calculus.core.handoff
 
+import com.ahmed.calculus.core.expr.MathExprSyntax
+import com.ahmed.calculus.core.expr.MathFunctionRegistry
 import com.ahmed.calculus.core.sympy.SympyResult
 import com.ahmed.calculus.ui.screens.graph.GraphExprHelper
 
@@ -11,22 +13,9 @@ object HandoffSanitizer {
 
     private const val MAX_EXPR_LENGTH = 160
 
-    private val GRAPH_KNOWN_WORDS = setOf(
-        "sin", "cos", "tan", "csc", "sec", "cot",
-        "asin", "arcsin", "acos", "arccos", "atan", "arctan", "atan2",
-        "sinh", "cosh", "tanh", "asinh", "arcsinh", "acosh", "arccosh", "atanh", "arctanh",
-        "exp", "ln", "log", "log10", "log2",
-        "abs", "sqrt", "cbrt", "floor", "ceil", "round", "sign", "sgn",
-        "min", "max", "mod",
-        "pi", "tau", "theta", "e"
-    )
+    private val GRAPH_CONSTS = setOf("pi", "tau", "theta", "e")
 
-    private val EXPR_BUFFER_FUNCS = setOf(
-        "sin", "cos", "tan", "csc", "sec", "cot",
-        "asin", "arcsin", "acos", "arccos", "atan", "arctan",
-        "sinh", "cosh", "tanh", "asinh", "acosh", "atanh",
-        "ln", "log", "sqrt", "abs", "exp", "cbrt"
-    )
+    private val GRAPH_KNOWN_WORDS = MathFunctionRegistry.KNOWN_FUNCS + GRAPH_CONSTS
 
     private val EXPR_BUFFER_CONSTS = setOf("pi", "e", "oo", "inf", "ans")
 
@@ -52,18 +41,6 @@ object HandoffSanitizer {
         """^\s*(?:lim|sum|laplace|ilaplace|det|inv)\b.*""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
-    private val DERIVATIVE_EXPR_REGEX = Regex(
-        """^\s*d\s*/\s*d[a-zA-Z]\s*(?:\((.+)\)|(.+))\s*$""",
-        RegexOption.DOT_MATCHES_ALL
-    )
-    private val DEFINITE_INTEGRAL_REGEX = Regex(
-        """^\s*integral\s+from\s+(.+?)\s+to\s+(.+?)\s+(?:of\s+)?(.+?)\s*d([a-zA-Z])\s*$""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val INDEFINITE_INTEGRAL_REGEX = Regex(
-        """^\s*integral\s+(.+?)\s*d([a-zA-Z])\s*$""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
 
     // Leading function / output wrappers: "f(x) = ...", "f(x) ≈ ...", "y(x) = ...", "y = ...", "z = ..."
     private val FUNC_LABEL_PREFIX_REGEX = Regex(
@@ -76,32 +53,6 @@ object HandoffSanitizer {
     private val Z_EQ_PREFIX_REGEX = Regex(
         """^\s*z\s*[=≈]\s*""",
         RegexOption.IGNORE_CASE
-    )
-
-    // ExprBuffer top-level command patterns (mirrors ExprBuffer.setExpression)
-    private val CALC_DERIV_REGEX = Regex(
-        """^\s*d\s*/\s*d([a-zA-Z])\s*(?:\((.+)\)|(.+))\s*$""",
-        RegexOption.DOT_MATCHES_ALL
-    )
-    private val CALC_DEF_INT_REGEX = Regex(
-        """^\s*integral\s+from\s+(.+?)\s+to\s+(.+?)\s+(?:of\s+)?(.+?)\s*d([a-zA-Z])\s*$""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val CALC_INDEF_INT_REGEX = Regex(
-        """^\s*integral\s+(.+?)\s*d([a-zA-Z])\s*$""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val CALC_LIM_REGEX = Regex(
-        """^\s*lim\s+([a-zA-Z])\s*(?:->|→)\s*(\S+)\s+(.+)\s*$""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val CALC_SUM_REGEX = Regex(
-        """^\s*sum\s+([a-zA-Z])\s+from\s+(.+?)\s+to\s+(.+?)\s+of\s+(.+)\s*$""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-    )
-    private val CALC_CMD_REGEX = Regex(
-        """^\s*(factor|expand|ilaplace|laplace|det|inv|simplify|solve)\s+(.+)\s*$""",
-        setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
     )
 
     // Disallowed characters in any math expression destined for Graph
@@ -120,16 +71,7 @@ object HandoffSanitizer {
     // Two adjacent space-separated words without an operator between them (e.g. "at angle", "no transform")
     private val WORD_SPACE_WORD_REGEX = Regex("""[A-Za-z0-9_]\s+[A-Za-z]""")
 
-    fun normalizeUnicodeMath(raw: String): String = raw.trim()
-        .replace('×', '*')
-        .replace('·', '*')
-        .replace('−', '-')
-        .replace('–', '-')
-        .replace('—', '-')
-        .replace('÷', '/')
-        .replace("π", "pi")
-        .replace("τ", "tau")
-        .replace("θ", "theta")
+    fun normalizeUnicodeMath(raw: String): String = MathExprSyntax.normalizeUnicodeMath(raw)
 
     fun containsVarX(expr: String): Boolean = VAR_X_REGEX.containsMatchIn(normalizeUnicodeMath(expr))
 
@@ -149,13 +91,13 @@ object HandoffSanitizer {
         if (trimmed.isEmpty()) return null
 
         // Derivative wrapper: d/dx (body)
-        DERIVATIVE_EXPR_REGEX.matchEntire(trimmed)?.let { m ->
-            val body = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim()
+        MathExprSyntax.DERIVATIVE_CMD_REGEX.matchEntire(trimmed)?.let { m ->
+            val body = (m.groupValues[2].ifEmpty { m.groupValues[3] }).trim()
             return sanitizeGraphPayload(body, allowConstant = false)
         }
 
         // Definite integral wrapper: integral from a to b [of] body dx
-        DEFINITE_INTEGRAL_REGEX.matchEntire(trimmed)?.let { m ->
+        MathExprSyntax.DEFINITE_INTEGRAL_CMD_REGEX.matchEntire(trimmed)?.let { m ->
             val lo = normalizeUnicodeMath(m.groupValues[1])
             val hi = normalizeUnicodeMath(m.groupValues[2])
             val body = m.groupValues[3].trim()
@@ -168,7 +110,7 @@ object HandoffSanitizer {
         }
 
         // Indefinite integral wrapper: integral body dx
-        INDEFINITE_INTEGRAL_REGEX.matchEntire(trimmed)?.let { m ->
+        MathExprSyntax.INDEFINITE_INTEGRAL_CMD_REGEX.matchEntire(trimmed)?.let { m ->
             val body = m.groupValues[1].trim()
             return sanitizeGraphPayload(body, allowConstant = false)
         }
@@ -215,13 +157,13 @@ object HandoffSanitizer {
 
         // Strip command prefixes if someone passes a raw stored command (e.g., legacy history item)
         if (NON_GRAPHABLE_CMD_PREFIX_REGEX.matches(s)) return null
-        DERIVATIVE_EXPR_REGEX.matchEntire(s)?.let { m ->
-            s = (m.groupValues[1].ifEmpty { m.groupValues[2] }).trim()
+        MathExprSyntax.DERIVATIVE_CMD_REGEX.matchEntire(s)?.let { m ->
+            s = (m.groupValues[2].ifEmpty { m.groupValues[3] }).trim()
         }
-        DEFINITE_INTEGRAL_REGEX.matchEntire(s)?.let { m ->
+        MathExprSyntax.DEFINITE_INTEGRAL_CMD_REGEX.matchEntire(s)?.let { m ->
             s = m.groupValues[3].trim()
         }
-        INDEFINITE_INTEGRAL_REGEX.matchEntire(s)?.let { m ->
+        MathExprSyntax.INDEFINITE_INTEGRAL_CMD_REGEX.matchEntire(s)?.let { m ->
             s = m.groupValues[1].trim()
         }
         STRIPPABLE_CMD_PREFIX_REGEX.matchEntire(s)?.let { m ->
@@ -374,11 +316,11 @@ object HandoffSanitizer {
         if (hasNonMathUnicodeLetters(trimmed)) return null
 
         // Check top-level ExprBuffer command phrases first
-        CALC_DERIV_REGEX.matchEntire(trimmed)?.let { m ->
+        MathExprSyntax.DERIVATIVE_CMD_REGEX.matchEntire(trimmed)?.let { m ->
             val body = (m.groupValues[2].ifEmpty { m.groupValues[3] }).trim()
             return if (isValidExprBufferSlot(body)) CalculatorHandoffPayload(trimmed) else null
         }
-        CALC_DEF_INT_REGEX.matchEntire(trimmed)?.let { m ->
+        MathExprSyntax.DEFINITE_INTEGRAL_CMD_REGEX.matchEntire(trimmed)?.let { m ->
             val lo = m.groupValues[1].trim()
             val hi = m.groupValues[2].trim()
             val body = m.groupValues[3].trim()
@@ -388,11 +330,11 @@ object HandoffSanitizer {
                 null
             }
         }
-        CALC_INDEF_INT_REGEX.matchEntire(trimmed)?.let { m ->
+        MathExprSyntax.INDEFINITE_INTEGRAL_CMD_REGEX.matchEntire(trimmed)?.let { m ->
             val body = m.groupValues[1].trim()
             return if (isValidExprBufferSlot(body)) CalculatorHandoffPayload(trimmed) else null
         }
-        CALC_LIM_REGEX.matchEntire(trimmed)?.let { m ->
+        MathExprSyntax.LIMIT_CMD_REGEX.matchEntire(trimmed)?.let { m ->
             val target = m.groupValues[2].trim()
             val body = m.groupValues[3].trim()
             return if (isValidExprBufferSlot(target) && isValidExprBufferSlot(body)) {
@@ -401,7 +343,7 @@ object HandoffSanitizer {
                 null
             }
         }
-        CALC_SUM_REGEX.matchEntire(trimmed)?.let { m ->
+        MathExprSyntax.SUM_CMD_REGEX.matchEntire(trimmed)?.let { m ->
             val lo = m.groupValues[2].trim()
             val hi = m.groupValues[3].trim()
             val body = m.groupValues[4].trim()
@@ -411,7 +353,7 @@ object HandoffSanitizer {
                 null
             }
         }
-        CALC_CMD_REGEX.matchEntire(trimmed)?.let { m ->
+        MathExprSyntax.SYMBOLIC_CMD_REGEX.matchEntire(trimmed)?.let { m ->
             val body = m.groupValues[2].trim()
             return if (isValidExprBufferSlot(body)) CalculatorHandoffPayload(trimmed) else null
         }
@@ -465,7 +407,7 @@ object HandoffSanitizer {
             if (word.length > 1) {
                 if (lower !in GRAPH_KNOWN_WORDS) return false
                 // Functions (other than constants pi/tau/theta/e) must be followed by '('
-                if (lower !in setOf("pi", "tau", "theta", "e")) {
+                if (lower !in GRAPH_CONSTS) {
                     val nextIdx = m.range.last + 1
                     val nextNonSpace = s.indexOfFirstFrom(nextIdx) { !it.isWhitespace() }
                     if (nextNonSpace == -1 || s[nextNonSpace] != '(') return false
@@ -511,16 +453,16 @@ object HandoffSanitizer {
         for (m in IDENT_REGEX.findAll(normalized)) {
             val word = m.value
             val lower = word.lowercase()
-            // ExprBuffer shreds any identifier with digits or underscores (e.g. R_A, M_max, C1)
+            val nextIdx = m.range.last + 1
+            val isFuncCall = nextIdx < normalized.length && normalized[nextIdx] == '('
+            if (isFuncCall && lower in MathFunctionRegistry.KNOWN_FUNCS) {
+                hasAtom = true
+                continue
+            }
+            // ExprBuffer shreds any non-function identifier with digits or underscores (e.g. R_A, M_max, C1)
             if (word.any { it.isDigit() || it == '_' }) return false
             if (word.length > 1) {
-                val nextIdx = m.range.last + 1
-                val isFuncCall = nextIdx < normalized.length && normalized[nextIdx] == '('
-                val validMulti = when {
-                    isFuncCall && lower in EXPR_BUFFER_FUNCS -> true
-                    !isFuncCall && (lower in EXPR_BUFFER_CONSTS || lower in EXPR_BUFFER_GREEK) -> true
-                    else -> false
-                }
+                val validMulti = !isFuncCall && (lower in EXPR_BUFFER_CONSTS || lower in EXPR_BUFFER_GREEK)
                 if (!validMulti) return false
             }
             hasAtom = true

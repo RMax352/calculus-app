@@ -3,7 +3,14 @@
 import functools, json, math, re
 import sympy as sp
 import sys as _sys0
-from runtime_utils import get_logger, inject_async_exc, log_suppressed
+from runtime_utils import (
+    BoundedWorkerPool,
+    get_logger,
+    get_request_token,
+    inject_async_exc,
+    log_suppressed,
+    token_matches,
+)
 
 _LOG = get_logger("engine")
 try: _sys0.set_int_max_str_digits(30000)
@@ -1080,6 +1087,7 @@ def simplify(expr):
 def _rule_ar_raw(r, st, lvl=0):
     """يترجم خطوات manualintegrate (قبل فحص الخطوة)."""
     from sympy.integrals import manualintegrate as mi
+    ctx = getattr(_TL, 'int_step_meta', None)
     pad = "  " * lvl
     n = type(r).__name__
     try:
@@ -1095,12 +1103,18 @@ def _rule_ar_raw(r, st, lvl=0):
             st.append(f"{pad}نقسم التكامل لمجموع تكاملات")
             for s_ in r.substeps: _rule_ar(s_, st, lvl + 1)
         elif n == 'URule':
-            st.append(f"{pad}بالتعويض: u = {S(r.u_func)} ، du = {_dcoef(sp.diff(r.u_func, r.variable))}d{r.variable}")
+            du_ = sp.diff(r.u_func, r.variable)
+            if ctx is not None:
+                ctx.append((len(st), dict(u=r.u_func, du=du_, var=r.variable)))
+            st.append(f"{pad}بالتعويض: u = {S(r.u_func)} ، du = {_dcoef(du_)}d{r.variable}")
             _rule_ar(r.substep, st, lvl + 1)
         elif n == 'PartsRule':
             v_ = sp.integrate(r.dv, r.variable); du_ = sp.diff(r.u, r.variable)
+            du_s = sp.simplify(du_); v_s = sp.simplify(v_)
+            if ctx is not None:
+                ctx.append((len(st), dict(u=r.u, dv=r.dv, du=du_s, v=v_s, var=r.variable)))
             st.append(f"{pad}بالتجزيء ∫u dv = u·v − ∫v du ، نختار u = {S(r.u)} (نشتقها) و dv = {S(r.dv)} dx (نكاملها)")
-            st.append(f"{pad}du = {_dcoef(sp.simplify(du_))}dx ، v = {S(sp.simplify(v_))}")
+            st.append(f"{pad}du = {_dcoef(du_s)}dx ، v = {S(v_s)}")
             st.append(f"{pad}نعوّض في القانون {S(sp.simplify(r.u * v_))} − ∫ {S(sp.simplify(v_ * du_))} dx")
             _rule_ar(r.second_step, st, lvl + 1)
         elif n == 'CyclicPartsRule':
@@ -1109,7 +1123,10 @@ def _rule_ar_raw(r, st, lvl=0):
             sg = 1
             for k_, pr in enumerate(r.parts_rules):
                 v_ = pr.v_step.eval(); du_ = sp.diff(pr.u, r.variable)
-                st.append(f"{pad}تجزيء {k_ + 1}: u = {S(pr.u)} ، dv = {S(pr.dv)} d{r.variable} ، فيطلع du = {_dcoef(sp.simplify(du_))}d{r.variable} و v = {S(sp.simplify(v_))}")
+                du_s = sp.simplify(du_); v_s = sp.simplify(v_)
+                if ctx is not None:
+                    ctx.append((len(st), dict(u=pr.u, dv=pr.dv, du=du_s, v=v_s, var=r.variable)))
+                st.append(f"{pad}تجزيء {k_ + 1}: u = {S(pr.u)} ، dv = {S(pr.dv)} d{r.variable} ، فيطلع du = {_dcoef(du_s)}d{r.variable} و v = {S(v_s)}")
             sm = sum(((-1) ** k_) * pr.u * pr.v_step.eval() for k_, pr in enumerate(r.parts_rules))
             st.append(f"{pad}بعد التجزيئين: K = {S(sp.simplify(sm))} + ({S(sp.simplify(r.coefficient))}) * K  حيث K = ∫ {I_} d{r.variable}")
             st.append(f"{pad}نجمع الـ K في طرف واحد: (1 − ({S(sp.simplify(r.coefficient))})) * K = {S(sp.simplify(sm))}")
@@ -1174,6 +1191,7 @@ def _rule_consistent(r):
 def _rule_ar(r, st, lvl=0):
     """كل خطوة تكامل بتتفحص علاقتها الرياضية (إعادة الكتابة، التجزيء، التعويض...) وإلا الخطوة بتتشال."""
     from sympy.integrals import manualintegrate as mi
+    ctx = getattr(_TL, 'int_step_meta', None)
     n0 = len(st); pad = "  " * lvl
     _rule_ar_raw(r, st, lvl)
     n = type(r).__name__
@@ -1182,6 +1200,8 @@ def _rule_ar(r, st, lvl=0):
         if ok is False:
             STEP_STATS['dropped'] += 1
             del st[n0:]
+            if ctx is not None:
+                ctx[:] = [item for item in ctx if item[0] < n0]
             st.append(f"{pad}∫ {S(r.integrand)} d{r.variable}: نحسبها مباشرة")
         elif len(st) - n0 >= 2 and n in ('PartsRule', 'URule', 'RewriteRule', 'AddRule', 'ConstantTimesRule'):
             F = mi.manualintegrate(r.integrand, r.variable)
@@ -1190,9 +1210,18 @@ def _rule_ar(r, st, lvl=0):
     except Exception:
         pass
 
-FORCEVAR = None
+def get_forcevar():
+    return getattr(_TLS, 'forcevar', None)
+
+def set_forcevar(val):
+    if val is None:
+        _TLS.__dict__.pop('forcevar', None)
+    else:
+        _TLS.forcevar = val
+
 def autovar(f):
-    if FORCEVAR: return sp.Symbol(FORCEVAR)
+    fv = get_forcevar()
+    if fv: return sp.Symbol(fv)
     fs = sorted(f.free_symbols, key=lambda q: q.name)
     if not fs or sp.Symbol('x') in fs: return sp.Symbol('x')
     for n in 'tyzu':
@@ -1228,8 +1257,6 @@ def _hasden(f, x):
     d = sp.together(f).as_numer_denom()[1]
     return d.has(x) and not d.is_Symbol
 
-_LASTH = None
-
 def fixtex_l(t):
     return t.replace('\\log', '\\ln')
 
@@ -1254,6 +1281,7 @@ def compact_tex(H, g, w):
 
 def try_usub(f, v):
     """تعويض u = g(x) بالتجربة: يرجّع (u_expr, F) أو None"""
+    _TLS.last_h = None
     w = sp.Symbol('w_')
     cands = []
     for node in sp.preorder_traversal(f):
@@ -1277,10 +1305,9 @@ def try_usub(f, v):
                 H = sp.integrate(h, w)
                 if H.has(sp.Integral): continue
                 F = sp.expand(H).subs(w, g)
-                global _LASTH
-                _LASTH = (H, g, w)
                 d = sp.diff(F, v)
                 if same(d, f):
+                    _TLS.last_h = (H, g, w)
                     return g, F
         except Exception:
             continue
@@ -1342,6 +1369,7 @@ def _integral_sym(expr, a=None, b=None):
     f = P(expr); st = []
     x = autovar(f)
     st.append(f"المطلوب: ∫ {S(f)} d{x}" + (f" من {a} إلى {b}" if a not in (None, '') else ""))
+    _step_meta_raw = []
     _us = None if _gauss(f, x) is not None else try_usub(f, x) if (f.has(sp.log) or f.has(sp.exp) or f.has(sp.sin) or f.has(sp.cos)) and _hasden(f, x) else None
     if _us:
         F = _us[1]; st.append(f"نعوّض u = {S(_us[0])} فيتحول التكامل لدالة أبسط في u")
@@ -1353,7 +1381,13 @@ def _integral_sym(expr, a=None, b=None):
         try:
             rule, _err = _run_capped(lambda: mi.integral_steps(f, x), 14)
             if _err is not None: raise RuntimeError('steps')
-            _n0 = len(st); _rule_ar(rule, st)
+            _n0 = len(st)
+            _old_smeta = getattr(_TL, 'int_step_meta', None)
+            _TL.int_step_meta = _step_meta_raw
+            try:
+                _rule_ar(rule, st)
+            finally:
+                _TL.int_step_meta = _old_smeta
             st[_n0:] = [re.sub(r'(?<![A-Za-z])_u\b', 'u', s_).replace('d_u', 'du') for s_ in st[_n0:]]
         except Exception:
             st.append(f"مفيش قاعدة مباشرة تنطبق على ∫ {S(f)} d{x}، فبنحسبها بالطريقة الرمزية ونتحقق منها بالاشتقاق")
@@ -1377,15 +1411,24 @@ def _integral_sym(expr, a=None, b=None):
     st.append(f"المتغير المستخدم: {x}") if str(x)!="x" else None
     F = F if (_us or F.has(sp.erf)) else sp.simplify(F)
     st.append(f"الدالة الأصلية: {S(F)} + C")
+    _dF = None
     if a in (None, ''):
         try:
-            if _num_same(sp.diff(F, x), f, x) is True:
+            _dF = sp.diff(F, x)
+            if _num_same(_dF, f, x) is True:
                 st.append(f"تحقق: نشتق الناتج d/d{x} فنرجع بالظبط للدالة الأصلية {S(f)} ✓")
         except Exception:
             pass
+    _sympy_ctx = dict(f=f, var=x, F=F)
+    if _step_meta_raw:
+        _sympy_ctx['step_meta'] = {st[i].strip(): meta for i, meta in _step_meta_raw if 0 <= i < len(st)}
+    if _dF is not None:
+        _sympy_ctx['dF'] = _dF
     if a not in (None, ''):
         A, B = P(a), P(b)
-        val = F.subs(x, B) - F.subs(x, A)
+        _fb_raw, _fa_raw = F.subs(x, B), F.subs(x, A)
+        val = _fb_raw - _fa_raw
+        _sympy_ctx.update(A=A, B=B, fb=_fb_raw, fa=_fa_raw)
         _sv = lambda z: (lambda: sp.simplify(z))
         def _simp(z):
             if sp.count_ops(z) > 40 or z.has(sp.log): return z
@@ -1425,9 +1468,10 @@ def _integral_sym(expr, a=None, b=None):
     else:
         _Fd = F if f.has(sp.log) else _logabs(F, x)
         if _Fd is not F and st and st[-1].startswith("الدالة الأصلية"): st[-1] = f"الدالة الأصلية: {S(_Fd)} + C"
+        _sympy_ctx['F'] = _Fd
         res = S(_Fd) + " + C"
         nv = nverify(F, f, x)
-        chk = True if nv else (False if nv is False else same(sp.diff(F, x), f))
+        chk = True if nv else (False if nv is False else same(_dF if _dF is not None else sp.diff(F, x), f))
     if a in (None, ''):
         chk_txt = ("تحقق: اشتقنا الناتج رقمياً عند عدة نقط ورجّع نفس الدالة ✓" if nv else
                    ("⚠ تحذير: التحقق بالاشتقاق ما نجحش، النتيجة ممكن تكون غلط. راجعها بإيدك." if nv is False else
@@ -1435,63 +1479,113 @@ def _integral_sym(expr, a=None, b=None):
     else:
         chk_txt = ""
     out = dict(ok=True, title="تكامل" + ("" if str(x)=='x' else f" (بالنسبة لـ {x})"), steps=st, result=res,
-                check=chk_txt)
-    if _us and a in (None, '') and _LASTH is not None and len(res) > 90:
-        ct = compact_tex(*_LASTH)
+                check=chk_txt, _sympy_ctx=_sympy_ctx)
+    last_h = getattr(_TLS, 'last_h', None)
+    if _us and a in (None, '') and last_h is not None and len(res) > 90:
+        ct = compact_tex(*last_h)
         if ct: out['latex'] = fixtex_l(ct)
     return out
 
 
 _CAPPED = []  # كل خيوط الحساب الحية (ومنها أحفاد _run_capped) عشان الإلغاء يوصلها كلها
+_CAPPED_HANDLES = []  # مقابض المهام النشطة داخل حوض الخيوط المتداخلة
 import threading as _threading
 _CAPPED_LOCK = _threading.Lock()
 _TLS = _threading.local()  # مهلة الغطاء الحالي (وقت مطلق) — الأغطية المتداخلة ترثها
-def _kill_compute():
+
+
+def _clear_capped_tls():
+    _TLS.__dict__.clear()
+    _TL.__dict__.clear()
+
+
+_CAPPED_POOL = BoundedWorkerPool(
+    "capped",
+    max_workers=8,
+    deadline_exc=_Deadline,
+    cleanup=_clear_capped_tls,
+)
+
+
+def _kill_compute(max_token=None, exclude_tokens=None):
     # يقتل كل خيط حساب لسه شغال: _Deadline BaseException فسيمبي مش بيمسكه.
-    # حقنة ممكن تتبلع من except فاضية جوه سيمبي، فبنكرر الحقن مع join محدود لحد ما يموت فعلاً.
+    # حقنة ممكن تتبلع من except فاضية جوه سيمبي، فبنكرر الحقن مع wait محدود لحد ما يموت فعلاً.
     n = 0
     for _round in range(3):
         with _CAPPED_LOCK:
-            alive = [th for th in _CAPPED if th.is_alive()]
-        if not alive: break
-        for th in alive:
-            if inject_async_exc(th, _Deadline) == 1:
+            targets = [
+                h for h in _CAPPED_HANDLES
+                if h.is_active()
+                and token_matches(h.request_token, max_token)
+                and (not exclude_tokens or h.request_token not in exclude_tokens)
+            ]
+        if not targets:
+            break
+        for h in targets:
+            if h.interrupt(_Deadline) == 1:
                 n += 1
-        for th in alive: th.join(0.3)
+        for h in targets:
+            h.wait(0.3)
     with _CAPPED_LOCK:
-        _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
+        _CAPPED_HANDLES[:] = [h for h in _CAPPED_HANDLES if h.is_active()]
+        active_threads = {h.thread for h in _CAPPED_HANDLES}
+        _CAPPED[:] = [t for t in _CAPPED if t in active_threads and t.is_alive()]
     return n
+
+
 def _run_capped(fn, secs):
-    import threading, time as _t
+    import time as _t
     # الغطاء الداخلي ميعمرش أكتر من الغلاف بتاعه: لو احنا جوه غطاء، المهلة الفعلية أقلها الباقي من الغلاف
     parent_end = getattr(_TLS, 'end', None)
+    parent_forcevar = get_forcevar()
     if parent_end is not None:
         secs = max(0.05, min(secs, parent_end - _t.time()))
-    box = {}
+    parent_token = get_request_token()
     my_end = _t.time() + secs
+
     def w():
-        prev = getattr(_TLS, 'end', None); _TLS.end = my_end
-        try: box['r'] = fn()
-        except BaseException as ex: box['e'] = ex
+        prev = getattr(_TLS, 'end', None)
+        _TLS.end = my_end
+        prev_fv = get_forcevar()
+        set_forcevar(parent_forcevar)
+        try:
+            return fn()
         finally:
-            if prev is None: _TLS.__dict__.pop('end', None)
-            else: _TLS.end = prev
-    th = threading.Thread(target=w, daemon=True)
-    with _CAPPED_LOCK:
-        _CAPPED[:] = [t for t in _CAPPED if t.is_alive()]
-        _CAPPED.append(th)
-    th.start()
-    th.join(secs)
-    # عند انتهاء الوقت: احقن وانتظر موت الخيط بحدود، وكرر لو الحقنة اتبلعت — مفيش خيط يتيم يفضل ياكل المعالج
-    for _round in range(3):
-        if not th.is_alive(): break
-        inject_async_exc(th, _Deadline)
-        th.join(0.3)
-    if th.is_alive(): return None, 'timeout'
-    if 'e' in box:
-        if isinstance(box['e'], _Deadline): return None, 'timeout'
-        return None, box['e']
-    return box['r'], None
+            if prev is None:
+                _TLS.__dict__.pop('end', None)
+            else:
+                _TLS.end = prev
+            set_forcevar(prev_fv)
+
+    def _on_start(handle):
+        with _CAPPED_LOCK:
+            _CAPPED_HANDLES.append(handle)
+            _CAPPED.append(handle.thread)
+
+    def _on_finish(handle):
+        with _CAPPED_LOCK:
+            if handle in _CAPPED_HANDLES:
+                _CAPPED_HANDLES.remove(handle)
+            if handle.thread in _CAPPED:
+                _CAPPED.remove(handle.thread)
+
+    res, err, timed_out = _CAPPED_POOL.run(
+        w,
+        timeout=secs,
+        deadline_exc=_Deadline,
+        grace_rounds=3,
+        grace_timeout=0.3,
+        request_token=parent_token,
+        on_start=_on_start,
+        on_finish=_on_finish,
+    )
+    if timed_out:
+        return None, 'timeout'
+    if err is not None:
+        if isinstance(err, _Deadline):
+            return None, 'timeout'
+        return None, err
+    return res, None
 
 def _numeric_definite(f, x, A, B):
     import mpmath as _mp
@@ -1574,18 +1668,17 @@ def _tricks_try(f, x, A, B):
 def _eval_inner_integrals(f):
     """استدعاء دالة معرّفة جوه تكامل (زي integral L(t^2) dt): التعويض بيدي تكامل محدد غير مقيّم
     كجزء من المقدار — قيّمه بنفس المسار العادي (مع افتراض موجبية الثوابت) قبل التكامل الخارجي."""
-    global FORCEVAR
     steps = []
     if not (isinstance(f, sp.Basic) and f.has(sp.Integral)): return f, steps
     for it in list(f.atoms(sp.Integral)):
         if not (len(it.limits) == 1 and len(it.limits[0]) == 3): continue
         try:
-            _fv0 = FORCEVAR
-            FORCEVAR = str(it.variables[0])
+            _fv0 = get_forcevar()
+            set_forcevar(str(it.variables[0]))
             try:
                 ri, rei = _run_capped(lambda q=it: integral(str(q.function), str(q.limits[0][1]), str(q.limits[0][2])), 10)
             finally:
-                FORCEVAR = _fv0
+                set_forcevar(_fv0)
             if rei is None and ri and ri.get('ok'):
                 rs = str(ri.get('result', '')).split('≈')[0].strip()
                 if rs and 'Integral' not in rs:
@@ -1997,31 +2090,13 @@ def _multi_numeric(f, spec):
     return go(n - 1, [0.0] * len(allv))
 
 def _run_limited(fn, secs):
-    """شغّل fn في thread ووقّفه لو عدّى الوقت (نرجع للحساب العددي)."""
-    import threading, time as _t
-    parent_end = getattr(_TLS, 'end', None)
-    if parent_end is not None:
-        secs = max(0.05, min(secs, parent_end - _t.time()))
-    box = {}
-    my_end = _t.time() + secs
-    def w():
-        prev = getattr(_TLS, 'end', None); _TLS.end = my_end
-        try: box['r'] = fn()
-        except BaseException as e: box['e'] = e
-        finally:
-            if prev is None: _TLS.__dict__.pop('end', None)
-            else: _TLS.end = prev
-    _CAPPED[:] = [q for q in _CAPPED if q.is_alive()]
-    t = threading.Thread(target=w, daemon=True); _CAPPED.append(t); t.start(); t.join(secs)
-    for _round in range(3):
-        if not t.is_alive(): break
-        inject_async_exc(t, _Deadline)
-        t.join(0.3)
-    if t.is_alive(): raise TimeoutError('slow')
-    if 'e' in box:
-        if isinstance(box['e'], _Deadline): raise TimeoutError('slow')
-        raise box['e']
-    return box['r']
+    """شغّل fn في حوض الخيوط المتداخلة ووقّفه لو عدّى الوقت (نرجع للحساب العددي)."""
+    res, err = _run_capped(fn, secs)
+    if err == 'timeout':
+        raise TimeoutError('slow')
+    if err is not None:
+        raise err
+    return res
 
 def multi_integral(expr, spec):
     """spec: قائمة [[var, lo, hi], ...] من الداخل للخارج."""
@@ -2193,7 +2268,8 @@ def analyze(expr):
         log_suppressed(_LOG, "analyze.asymptotes", exc)
     asy = list(dict.fromkeys(asy))
     st.append("خطوط التقارب: " + (" ، ".join(asy) or "لا يوجد")); out.append("التقارب: " + (" ، ".join(asy) or "لا يوجد"))
-    return dict(ok=True, title="تحليل الدالة", steps=st, result=" | ".join(out), check="")
+    return dict(ok=True, title="تحليل الدالة", steps=st, result=" | ".join(out), check="",
+                _sympy_ctx=dict(f=f, v=v, d1=d1, d2=d2))
 
 def critical(expr):
     f = P(expr); fv = sorted(f.free_symbols, key=str)

@@ -986,28 +986,198 @@ def practice(topic):
     return dict(ok=True, title="تدريب", steps=[], result="", problem=prob, expr=pr, topic=topic, level=lv, practice=True)
 
 
-def check_answer(topic, expr, user):
+def _practice_parse_error(exc, topic):
+    raw = str(exc or "").strip()
+    low = raw.lower()
+    if not raw or "اكتب المسألة" in raw or "المدخل فاضي" in raw or "empty" in low:
+        if topic == 'solve':
+            pt = "Digite ao menos uma raiz válida separada por vírgula (ex.: -2, 3)."
+            en = "Enter at least one valid root separated by commas (e.g. -2, 3)."
+        else:
+            pt = "Digite uma expressão matemática completa antes de verificar."
+            en = "Enter a complete mathematical expression before checking."
+    elif "الأقواس مش متساوية" in raw or "paren" in low or "bracket" in low:
+        pt = "Parênteses desbalanceados. Feche todos os parênteses abertos e tente novamente."
+        en = "Unbalanced parentheses. Close every open parenthesis and try again."
+    elif "محتاجة قيمة" in raw or "الأقواس فاضية" in raw:
+        pt = "Há uma função com parênteses vazios (ex.: sin()). Informe o argumento dentro dos parênteses."
+        en = "A function has empty parentheses (e.g. sin()). Enter an argument inside the parentheses."
+    elif "ناقصة" in raw or "آخرها" in raw or "unexpected eof" in low:
+        pt = "Expressão incompleta. Complete o termo após o último operador e tente novamente."
+        en = "Incomplete expression. Complete the term after the last operator and try again."
+    elif "علامتين" in raw:
+        pt = "Há operadores repetidos em sequência. Revise a sintaxe da expressão."
+        en = "There are consecutive operators. Check your expression syntax."
+    elif topic == 'solve':
+        pt = "Sintaxe inválida. Informe cada raiz válida separada por vírgula (ex.: -2, 3)."
+        en = "Invalid syntax. Enter each valid root separated by commas (e.g. -2, 3)."
+    else:
+        pt = "Sintaxe inválida. Revise operadores, parênteses e variáveis e tente novamente."
+        en = "Invalid syntax. Check operators, parentheses, and variables and try again."
+    return dict(
+        ok=False,
+        error=True,
+        correct=False,
+        expected="",
+        title="Syntax error",
+        steps=[],
+        result=en,
+        errorMessage=en,
+        errorPt=pt,
+        errorEn=en,
+    )
+
+
+def _practice_expected(topic, expr):
     if topic == 'solve':
-        f = P(expr); ans = sp.solve(f, x)
-        try:
-            U = [P(t) for t in re.split(r'[,;،]|\s+أو\s+|\bor\b', user) if t.strip()]
-        except Exception: U = []
-        ok = bool(U) and len(U) == len(set(map(sp.srepr, U))) and all(any(same(a_, u_) for a_ in ans) for u_ in U) and len(U) == len(ans)
-        return dict(ok=True, correct=bool(ok), expected=" ، ".join(S(a_) for a_ in ans), title="نتيجة التدريب", steps=[], result=("إجابة صحيحة 🎉" if ok else "إجابة غير صحيحة، الصح: " + " ، ".join(S(a_) for a_ in ans)))
+        f = P(expr)
+        ans = sp.solve(f, x)
+        return ans, ", ".join(S(a_) for a_ in ans)
     if topic == 'limit':
         fx, _, at = expr.partition('@')
         ans = sp.limit(P(fx), x, P(at)) if at else sp.limit(P(fx), x, 0)
-        U = P(user)
-        ok = same(ans, U)
-        return dict(ok=True, correct=bool(ok), expected=S(ans), title="نتيجة التدريب", steps=[], result=("إجابة صحيحة 🎉" if ok else "إجابة غير صحيحة، الصح: " + S(ans)))
+        return ans, S(ans)
     f = P(expr)
     if topic == 'diff':
         ans = sp.diff(f, x)
     else:
         ans = sp.integrate(f, x)
-    U = P(user)
+    return ans, S(ans)
+
+
+def check_answer(topic, expr, user):
+    raw_user = str(user or "").strip()
+    if not raw_user:
+        return _practice_parse_error(InputError("empty"), topic)
+    if topic == 'solve':
+        parts = re.split(r'[,;،]|\s+أو\s+|\bor\b', raw_user)
+        stripped = [t.strip() for t in parts]
+        if not stripped or any(not t for t in stripped):
+            return _practice_parse_error(InputError("empty"), topic)
+        try:
+            U = [P(t) for t in stripped]
+        except (InputError, Exception) as e:
+            return _practice_parse_error(e, topic)
+        ans, exp_str = _practice_expected(topic, expr)
+        ok = bool(U) and len(U) == len(set(map(sp.srepr, U))) and all(any(same(a_, u_) for a_ in ans) for u_ in U) and len(U) == len(ans)
+        return dict(ok=True, correct=bool(ok), expected=exp_str, title="نتيجة التدريب", steps=[], result=("إجابة صحيحة 🎉" if ok else "إجابة غير صحيحة، الصح: " + exp_str))
+    try:
+        U = P(raw_user)
+    except (InputError, Exception) as e:
+        return _practice_parse_error(e, topic)
+    ans, exp_str = _practice_expected(topic, expr)
+    if topic == 'limit':
+        ok = same(ans, U)
+        return dict(ok=True, correct=bool(ok), expected=exp_str, title="نتيجة التدريب", steps=[], result=("إجابة صحيحة 🎉" if ok else "إجابة غير صحيحة، الصح: " + exp_str))
     ok = same(ans, U) or (topic == 'int' and sp.simplify(ans - U).is_constant())
-    return dict(ok=True, correct=bool(ok), expected=S(ans), title="نتيجة التدريب", steps=[], result=("إجابة صحيحة 🎉" if ok else "إجابة غير صحيحة، الصح: " + S(ans)))
+    return dict(ok=True, correct=bool(ok), expected=exp_str, title="نتيجة التدريب", steps=[], result=("إجابة صحيحة 🎉" if ok else "إجابة غير صحيحة، الصح: " + exp_str))
+
+
+def practice_reveal(topic, expr):
+    try:
+        _, exp_str = _practice_expected(topic, expr)
+    except (InputError, Exception) as e:
+        return _practice_parse_error(e, topic)
+    return dict(
+        ok=True,
+        revealed=True,
+        correct=False,
+        expected=exp_str,
+        title="Expected answer",
+        steps=[],
+        result=exp_str,
+    )
+
+
+def practice_hint(topic, expr):
+    """Topic- and structure-aware Feynman method cue without revealing the final answer."""
+    try:
+        raw_expr = str(expr or "").strip()
+        if topic == 'limit':
+            fx_str, _, at_str = raw_expr.partition('@')
+            fx = P(fx_str)
+            at_val = P(at_str) if at_str.strip() else sp.Integer(0)
+            num, den = sp.fraction(sp.together(fx))
+            indet = False
+            try:
+                indet = (num.subs(x, at_val) == 0 and den.subs(x, at_val) == 0)
+            except Exception:
+                indet = False
+            has_trans = fx.has(sp.sin, sp.cos, sp.tan, sp.exp, sp.log)
+            if indet and has_trans:
+                pt = "A substituição direta gera a forma indeterminada 0/0 com função transcendente. Aplique a regra de L'Hôpital (derive numerador e denominador separadamente) ou use limites fundamentais."
+                en = "Direct substitution gives a 0/0 indeterminate form with a transcendental function. Apply L'Hopital's rule (differentiate numerator and denominator separately) or use a standard limit."
+            elif indet:
+                pt = "A substituição direta gera 0/0. Fatore o numerador e cancele o fator comum com o denominador antes de substituir o ponto do limite."
+                en = "Direct substitution gives 0/0. Factor the numerator and cancel the common factor with the denominator before substituting the limit point."
+            else:
+                pt = "Comece testando a substituição direta no ponto indicado; se surgir 0/0 ou infinito/infinito, simplifique algebricamente ou aplique L'Hôpital."
+                en = "Start by testing direct substitution at the target point; if you get 0/0 or infinity/infinity, simplify algebraically or apply L'Hopital's rule."
+        elif topic == 'solve':
+            f = P(raw_expr)
+            poly = sp.Poly(f, x) if f.is_polynomial(x) else None
+            deg = poly.degree() if poly is not None else 0
+            if deg == 2:
+                pt = "Equação quadrática: procure fatorar em (x - r1)(x - r2) = 0 ou aplique a fórmula de Bhaskara, depois informe as raízes separadas por vírgula."
+                en = "Quadratic equation: factor into (x - r1)(x - r2) = 0 or apply the quadratic formula, then enter the roots separated by commas."
+            elif deg >= 3:
+                pt = "Polinômio de grau maior ou igual a 3: teste divisores inteiros do termo constante (Teorema das Raízes Racionais), divida pelo fator (x - r) encontrado e repita até obter todas as raízes."
+                en = "Polynomial of degree 3 or higher: test integer divisors of the constant term (Rational Root Theorem), divide out (x - r) to lower the degree, and repeat until all roots are found."
+            else:
+                pt = "Isole x aplicando operações inversas passo a passo e confira cada raiz encontrada na equação original."
+                en = "Isolate x by applying inverse operations step by step and check each root in the original equation."
+        elif topic == 'diff':
+            f = P(raw_expr)
+            num, den = sp.fraction(f)
+            if den.has(x) and num.has(x):
+                pt = "Identifique o quociente u(x)/v(x) e aplique a regra do quociente: (u'·v - u·v') / v^2."
+                en = "Identify the quotient u(x)/v(x) and apply the quotient rule: (u'·v - u·v') / v^2."
+            elif f.is_Mul and sum(1 for arg in f.args if arg.has(x)) >= 2:
+                pt = "Separe a expressão em dois fatores u(x) e v(x) e aplique a regra do produto (u·v)' = u'·v + u·v', usando a regra da cadeia em qualquer função composta."
+                en = "Split the expression into two factors u(x) and v(x) and apply the product rule (u·v)' = u'·v + u·v', using the chain rule on any composite factor."
+            elif f.has(sp.sin, sp.cos, sp.tan, sp.exp, sp.log, sp.atan):
+                pt = "Reconheça a função externa e a expressão interna e aplique a regra da cadeia: derive a externa mantendo a interna e multiplique pela derivada da interna."
+                en = "Identify the outer function and the inner expression and apply the chain rule: differentiate the outer keeping the inner fixed, then multiply by the derivative of the inner."
+            else:
+                pt = "Aplique a regra da potência termo a termo: multiplique pelo expoente e diminua o expoente em 1 (a derivada de uma constante é 0)."
+                en = "Apply the power rule term by term: multiply by the exponent and reduce the exponent by 1 (the derivative of a constant is 0)."
+        else:
+            f = P(raw_expr)
+            num, den = sp.fraction(f)
+            if den.has(x):
+                poly_den = sp.Poly(den, x) if den.is_polynomial(x) else None
+                if poly_den is not None and poly_den.degree() == 2 and not num.has(x):
+                    pt = "O denominador é um quadrático sem x no numerador. Complete o quadrado no denominador para chegar à forma 1/((x + p)^2 + q^2), que integra em arctan."
+                    en = "The denominator is a quadratic with no x in the numerator. Complete the square in the denominator to reach 1/((x + p)^2 + q^2), which integrates to arctan."
+                else:
+                    pt = "Tente substituição u igual ao denominador: relacione du ao numerador para transformar a integral em integral de (1/u) du = ln|u| + C."
+                    en = "Try u-substitution with u equal to the denominator: match du to the numerator to rewrite the integral as integral of (1/u) du = ln|u| + C."
+            elif f.is_Mul and sum(1 for arg in f.args if arg.has(x)) >= 2:
+                if f.has(sp.exp) and f.has(sp.sin, sp.cos):
+                    pt = "Produto de exponencial com trigonométrica: integre por partes duas vezes mantendo a mesma escolha de u e dv, depois isole a integral original."
+                    en = "Product of an exponential and a trig function: integrate by parts twice with the same choice of u and dv, then solve algebraically for the original integral."
+                else:
+                    pt = "Use integração por partes: integral(u dv) = u·v - integral(v du). Escolha u pela ordem LIATE (logaritmo antes de potência de x)."
+                    en = "Use integration by parts: integral(u dv) = u·v - integral(v du). Choose u using LIATE (logarithm before powers of x)."
+            elif f.has(sp.sin, sp.cos, sp.exp):
+                pt = "Faça substituição linear u = k·x (du = k dx), integre a função básica e divida pelo coeficiente k, sem esquecer + C."
+                en = "Use linear substitution u = k·x (du = k dx), integrate the basic function, and divide by the coefficient k, remembering + C."
+            else:
+                pt = "Integre termo a termo pela regra inversa da potência: some 1 ao expoente, divida pelo novo expoente e adicione a constante + C."
+                en = "Integrate term by term using the reverse power rule: add 1 to each exponent, divide by the new exponent, and add the constant + C."
+        return dict(
+            ok=True,
+            title="Hint",
+            steps=[],
+            result=en,
+            hintText=en,
+            hintPt=pt,
+            hintEn=en,
+            topic=topic,
+            expr=raw_expr,
+        )
+    except (InputError, Exception) as e:
+        return _practice_parse_error(e, topic)
 
 
 _NF_MAX = 10 ** 15
