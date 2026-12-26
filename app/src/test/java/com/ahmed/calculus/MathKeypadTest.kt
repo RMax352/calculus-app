@@ -517,6 +517,13 @@ class MathKeypadTest {
         val graphActions = buildGraphDrawerRows(GraphDrawerTab.FUNCTIONS)
             .flatten()
             .filterIsInstance<DrawerKeySpec.Action>()
+        val graphFrac = graphActions.first { it.label == "a/b" }
+        assertEquals(listOf(MathKeyToken.Fraction), graphFrac.tokens)
+        val graphLParen = graphActions.first { it.label == "(" }
+        assertEquals(
+            listOf(MathKeyToken.Paren(open = false)),
+            graphLParen.variants.first { it.label == ")" }.tokens
+        )
         val graphPow = graphActions.first { it.label == "xʸ" }
         assertEquals(
             listOf(MathKeyToken.PowerWithExponent("2")),

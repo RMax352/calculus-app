@@ -1051,12 +1051,20 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
         ),
         listOf(
             DrawerKeySpec.Action(
-                label = "(",
-                tokens = listOf(MathKeyToken.Paren(open = true))
+                label = "a/b",
+                latex = "\\frac{a}{b}",
+                tokens = listOf(MathKeyToken.Fraction)
             ),
             DrawerKeySpec.Action(
-                label = ")",
-                tokens = listOf(MathKeyToken.Paren(open = false))
+                label = "(",
+                tokens = listOf(MathKeyToken.Paren(open = true)),
+                variants = listOf(
+                    KeyVariant(
+                        label = ")",
+                        tokens = listOf(MathKeyToken.Paren(open = false)),
+                        latex = ")"
+                    )
+                )
             ),
             DrawerKeySpec.Action(
                 label = "xʸ",
