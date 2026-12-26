@@ -73,9 +73,7 @@ class BaselineProfileSyncTest {
             "Lcom/ahmed/calculus/CalculusNavigator;",
             "Lcom/ahmed/calculus/NavControllerCalculusNavigator;",
             "Lcom/ahmed/calculus/core/handoff/GraphHandoffPayload;",
-            "Lcom/ahmed/calculus/core/handoff/CalculatorHandoffPayload;",
-            "Lcom/ahmed/calculus/ui/screens/graph/GraphViewModel;",
-            "Lcom/ahmed/calculus/ui/screens/tools/ToolsViewModel;"
+            "Lcom/ahmed/calculus/core/handoff/CalculatorHandoffPayload;"
         )
         for (descriptor in requiredStartupClasses) {
             assertTrue(

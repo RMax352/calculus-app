@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -224,15 +225,18 @@ fun CalculusApp(
             )
         }
 
+        val activityViewModelStoreOwner = checkNotNull(LocalViewModelStoreOwner.current) {
+            "No ViewModelStoreOwner was provided via LocalViewModelStoreOwner"
+        }
+
         val calculatorViewModel: CalculatorViewModel = viewModel(
+            viewModelStoreOwner = activityViewModelStoreOwner,
             factory = CalculatorViewModel.Factory(
                 sympyBridge = sympyBridge,
                 settingsRepository = settingsRepository,
                 historyRepository = historyRepository
             )
         )
-        val graphViewModel: GraphViewModel = viewModel()
-        val toolsViewModel: ToolsViewModel = viewModel()
 
         ModalNavigationDrawer(
             modifier = Modifier.semantics { testTagsAsResourceId = true },
@@ -330,6 +334,9 @@ fun CalculusApp(
                 }
 
                 composable(Routes.GRAPH) {
+                    val graphViewModel: GraphViewModel = viewModel(
+                        viewModelStoreOwner = activityViewModelStoreOwner
+                    )
                     GraphScreen(
                         initialHandoff = pendingGraphHandoff,
                         onConsumeInitialHandoff = { pendingGraphHandoff = null },
@@ -341,6 +348,9 @@ fun CalculusApp(
                 }
 
                 composable(Routes.TOOLS) {
+                    val toolsViewModel: ToolsViewModel = viewModel(
+                        viewModelStoreOwner = activityViewModelStoreOwner
+                    )
                     ToolsScreen(
                         settings = settings,
                         sympyBridge = sympyBridge,
