@@ -7,6 +7,9 @@ on:
   pull_request:
     branches: [main, compose-m3e]
 
+permissions:
+  contents: read
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
@@ -173,12 +176,12 @@ jobs:
           echo "Changed files in PR:"
           echo "$CHANGED_FILES"
 
-          if echo "$CHANGED_FILES" | grep -qE '^(app/build\.gradle|build\.gradle|settings\.gradle|gradle\.properties|gradle/wrapper/.*|app/proguard-rules\.pro|app/src/main/AndroidManifest\.xml|app/src/main/java/.*|app/src/main/python/.*|app/src/main/res/.*|app/src/release/.*|rust/Cargo\.toml|rust/Cargo\.lock|rust/calc-core/Cargo\.toml|rust/calc-core/src/.*|baselineprofile/.*|\.github/workflows/ci\.yml)$'; then
+          if echo "$CHANGED_FILES" | grep -qE '^(app/build\.gradle|build\.gradle|settings\.gradle|gradle\.properties|gradle/wrapper/.*|app/proguard-rules\.pro|app/src/main/AndroidManifest\.xml|app/src/main/assets/.*|app/src/main/java/.*|app/src/main/python/.*|app/src/main/res/.*|app/src/release/.*|rust/Cargo\.toml|rust/Cargo\.lock|rust/calc-core/Cargo\.toml|rust/calc-core/src/.*|baselineprofile/.*|\.github/workflows/ci\.yml)$'; then
             echo "should_run=true" >> "$GITHUB_OUTPUT"
-            echo "Build/runtime/resource/native/profile files changed: release-apk-verify enabled"
+            echo "Build/runtime/asset/resource/native/profile files changed: release-apk-verify enabled"
           else
             echo "should_run=false" >> "$GITHUB_OUTPUT"
-            echo "No build/runtime/resource/native/profile changes: skipping release-apk-verify on PR"
+            echo "No build/runtime/asset/resource/native/profile changes: skipping release-apk-verify on PR"
           fi
 
   release-apk-verify:
