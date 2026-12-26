@@ -170,6 +170,120 @@ class TestRecursiveAudits(unittest.TestCase):
             self.assertEqual(unguarded, ['tests/sub/silent_suite.py'])
 
 
+class TestPep701Audit(unittest.TestCase):
+    def _audit_source(self, src, filename='sample.py'):
+        with tempfile.TemporaryDirectory() as tmp:
+            py_dir = os.path.join(tmp, 'app', 'src', 'main', 'python')
+            tests_dir = os.path.join(tmp, 'tests')
+            os.makedirs(py_dir)
+            os.makedirs(tests_dir)
+            with open(os.path.join(py_dir, filename), 'w', encoding='utf-8') as fh:
+                fh.write(src)
+            with mock.patch.object(run_ci_suites, 'REPO_ROOT', tmp), \
+                    mock.patch.object(run_ci_suites, 'PYTHON_DIR', py_dir), \
+                    mock.patch.object(run_ci_suites, 'TESTS_DIR', tests_dir):
+                return run_ci_suites.audit_python310_ast()
+
+    def test_rejects_backslash_in_fstring_expression_string(self):
+        n_files, errors = self._audit_source('x = 1\ns = f"{\'a\\nb\'}"\n')
+        self.assertEqual(n_files, 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIn('2', errors[0][1])
+
+    def test_rejects_raw_string_backslash_in_fstring_expression(self):
+        n_files, errors = self._audit_source("s = f\"{r'\\frac{1}{2}'}\"\n")
+        self.assertEqual(n_files, 1)
+        self.assertEqual(len(errors), 1)
+        self.assertIn('1', errors[0][1])
+
+    def test_rejects_explicit_line_continuation_in_fstring_expression(self):
+        for src in (
+            's = f"{1 + \\\n2}"\n',
+            's = f"""{1 + \\\n2}"""\n',
+        ):
+            n_files, errors = self._audit_source(src)
+            self.assertEqual(n_files, 1)
+            self.assertGreaterEqual(len(errors), 1, msg='Expected error for %r' % (src,))
+            self.assertIn('backslash', errors[0][1])
+            self.assertIn('line ', errors[0][1])
+
+    def test_rejects_backslash_in_format_spec_nested_expression(self):
+        n_files, errors = self._audit_source('s = f"{x:{\'\\n\'}}"\n')
+        self.assertEqual(n_files, 1)
+        self.assertEqual(len(errors), 1)
+
+    def test_rejects_backslash_in_nested_fstring_literal(self):
+        n_files, errors = self._audit_source('s = f"{rf\'\\n\'}"\n')
+        self.assertEqual(n_files, 1)
+        self.assertEqual(len(errors), 1)
+
+    def test_rejects_reused_outer_quote_delimiters(self):
+        cases = [
+            's = f"{"hello"}"\n',
+            "s = f'{'hello'}'\n",
+            's = f"""{"""hello"""}"""\n',
+            's = f"{f"{x}"}"\n',
+            's = f"{f\'{f"{x}"}\'}"\n',
+            's = f"{\'a"b\'}"\n',
+            's = f"{f\'a"b\'}"\n',
+        ]
+        for src in cases:
+            n_files, errors = self._audit_source(src)
+            self.assertEqual(n_files, 1)
+            self.assertGreaterEqual(len(errors), 1, msg='Expected error for %r' % (src,))
+
+    def test_rejects_comments_in_fstring_expressions(self):
+        for src in (
+            's = f"{1 # comment\n}"\n',
+            's = f"""{1 # comment\n}"""\n',
+            's = f"""{x = # debug comment\n}"""\n',
+        ):
+            n_files, errors = self._audit_source(src)
+            self.assertEqual(n_files, 1)
+            self.assertGreaterEqual(len(errors), 1, msg='Expected error for %r' % (src,))
+
+    def test_rejects_unescaped_newlines_in_single_quoted_fstring_expressions(self):
+        for src in (
+            's = f"{\n1\n}"\n',
+            "s = f'{\n1 + 2\n}'\n",
+            's = f"{\'\'\'a\nb\'\'\'}"\n',
+            's = f"{f\'\'\'a\nb\'\'\'}"\n',
+        ):
+            n_files, errors = self._audit_source(src)
+            self.assertEqual(n_files, 1)
+            self.assertGreaterEqual(len(errors), 1, msg='Expected error for %r' % (src,))
+
+    def test_accepts_valid_python310_fstrings(self):
+        src = (
+            'a, b, x, y = 1, 2, 3, 4\n'
+            'd = {"k": 10}\n'
+            'seq = [1, 2, 3]\n'
+            's1 = rf"\\frac{{{a}}}{{{b}}} + \\int_{0}^{1} x\\,dx"\n'
+            's2 = rf"{x:\\n}"\n'
+            's3 = f"{x:{y:\\n}}"\n'
+            's4 = f"{d[\'k\']:>10}"\n'
+            's5 = f"{seq[1:2]}"\n'
+            's6 = f"{(z := 5):d}"\n'
+            's7 = f"{(lambda v: v + 1)(x)}"\n'
+            's8 = f"""{"hello"} and {\'world\'}"""\n'
+            's9 = f"""{f"{x}"}"""\n'
+            's10 = f"""{\n'
+            '    a +\n'
+            '    b\n'
+            '}"""\n'
+            's11 = f"{f\'{x}\'}"\n'
+            's12 = f"# literal {\'a#b\'} {x:#x}"\n'
+            's13 = f"line \\\ncontinuation {x}"\n'
+        )
+        n_files, errors = self._audit_source(src)
+        self.assertEqual(n_files, 1)
+        self.assertEqual(errors, [])
+
+    def test_pep701_helper_skips_cleanly_when_tokens_unavailable(self):
+        with mock.patch.object(run_ci_suites, '_HAS_PEP701_TOKENS', False):
+            self.assertEqual(run_ci_suites._audit_pep701_fstrings('s = f"{"hello"}"\n'), [])
+
+
 if __name__ == '__main__':
     suite = unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])
     result = unittest.TextTestRunner(verbosity=2).run(suite)
