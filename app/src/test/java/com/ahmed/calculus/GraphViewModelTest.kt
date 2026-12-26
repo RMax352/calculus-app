@@ -3,6 +3,8 @@ package com.ahmed.calculus.ui.screens.graph
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import com.ahmed.calculus.core.expr.MathKeyToken
+import com.ahmed.calculus.core.expr.OpKind
 import com.ahmed.calculus.core.handoff.GraphCurvePayload
 import com.ahmed.calculus.core.handoff.GraphHandoffMode
 import com.ahmed.calculus.core.handoff.GraphHandoffPayload
@@ -412,6 +414,106 @@ class GraphViewModelTest {
             assertEquals("x^2 + y^2 = 16", vm.uiState.value.curves.first().exprRaw)
             assertEquals("implicit", fake.eval2dRequests.last().exprs.first().mode)
             assertTrue(vm.uiState.value.params.isEmpty())
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun bodeAndNyquist_rejectNonNumericEmptyAndZeroDenominatorWithoutFallback() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val fake = FakeGraphEvaluator()
+
+        try {
+            val vm = createViewModel(store, fake, dispatcher)
+            advanceUntilIdle()
+
+            // Switch to Bode mode -> default valid coefficients ("1" and "1, 1, 1") evaluate once
+            vm.setLanguage("en")
+            vm.setMode(GraphMode.BODE)
+            advanceUntilIdle()
+            assertEquals(1, fake.controlRequests.size)
+            assertTrue(vm.uiState.value.controlResult?.ok == true)
+
+            // 1. Enter non-numeric polynomial text "s^2 + s + 1" in Den(s)
+            vm.startEditing(null, GraphEditField.BODE_DEN)
+            vm.onClearEditor()
+            vm.onInsertToken(MathKeyToken.Variable("s"))
+            vm.onInsertToken(MathKeyToken.Power)
+            vm.onInsertToken(MathKeyToken.Digit('2'))
+            vm.onInsertToken(MathKeyToken.Operator(OpKind.ADD))
+            vm.onInsertToken(MathKeyToken.Variable("s"))
+            vm.onInsertToken(MathKeyToken.Operator(OpKind.ADD))
+            vm.onInsertToken(MathKeyToken.Digit('1'))
+            advanceUntilIdle()
+
+            assertEquals(1, fake.controlRequests.size) // Never invoked with fallback [1.0, 1.0]
+            val nonNumericEn = vm.uiState.value.controlResult
+            assertNotNull(nonNumericEn)
+            assertFalse(nonNumericEn!!.ok)
+            assertTrue(nonNumericEn.error!!.contains("Den(s)"))
+            assertTrue(nonNumericEn.error!!.contains("Invalid"))
+
+            // Switching language to pt-BR re-localizes the error without invoking evaluator
+            vm.setLanguage("pt-BR")
+            advanceUntilIdle()
+            assertEquals(1, fake.controlRequests.size)
+            val nonNumericPt = vm.uiState.value.controlResult
+            assertNotNull(nonNumericPt)
+            assertFalse(nonNumericPt!!.ok)
+            assertTrue(nonNumericPt.error!!.contains("Den(s)"))
+            assertTrue(nonNumericPt.error!!.contains("inválido"))
+
+            // 2. Empty numerator in Nyquist mode -> localized error, no fallback [1.0]
+            vm.setControlSubMode(ControlSubMode.NYQUIST)
+            vm.startEditing(null, GraphEditField.BODE_NUM)
+            vm.onClearEditor()
+            advanceUntilIdle()
+
+            assertEquals(1, fake.controlRequests.size)
+            val emptyNumPt = vm.uiState.value.controlResult
+            assertNotNull(emptyNumPt)
+            assertFalse(emptyNumPt!!.ok)
+            assertTrue(emptyNumPt.error!!.contains("Num(s)"))
+
+            // 3. All-zero denominator -> rejected without calling evaluator
+            vm.setLanguage("en")
+            vm.startEditing(null, GraphEditField.BODE_NUM)
+            vm.onInsertToken(MathKeyToken.Digit('1'))
+            vm.startEditing(null, GraphEditField.BODE_DEN)
+            vm.onClearEditor()
+            vm.onInsertToken(MathKeyToken.Digit('0'))
+            vm.onInsertToken(MathKeyToken.Operator(OpKind.COMMA))
+            vm.onInsertToken(MathKeyToken.Digit('0'))
+            advanceUntilIdle()
+
+            assertEquals(1, fake.controlRequests.size)
+            val zeroDenEn = vm.uiState.value.controlResult
+            assertNotNull(zeroDenEn)
+            assertFalse(zeroDenEn!!.ok)
+            assertTrue(zeroDenEn.error!!.contains("zero"))
+
+            // 4. Valid coefficients "1, 2, 1" recover and invoke evaluator with exact coefficients
+            vm.startEditing(null, GraphEditField.BODE_DEN)
+            vm.onClearEditor()
+            vm.onInsertToken(MathKeyToken.Digit('1'))
+            vm.onInsertToken(MathKeyToken.Operator(OpKind.COMMA))
+            vm.onInsertToken(MathKeyToken.Digit('2'))
+            vm.onInsertToken(MathKeyToken.Operator(OpKind.COMMA))
+            vm.onInsertToken(MathKeyToken.Digit('1'))
+            advanceUntilIdle()
+
+            assertTrue(fake.controlRequests.size >= 2)
+            assertTrue(
+                fake.controlRequests.drop(1).all {
+                    it.kind == "nyquist" &&
+                        it.num == listOf(1.0) &&
+                        it.den == listOf(1.0, 2.0, 1.0)
+                }
+            )
+            assertTrue(vm.uiState.value.controlResult?.ok == true)
         } finally {
             store.clear()
         }

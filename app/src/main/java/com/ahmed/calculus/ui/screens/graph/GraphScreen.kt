@@ -155,6 +155,10 @@ fun GraphScreen(
         keyboardController?.hide()
     }
 
+    LaunchedEffect(settings.language.code) {
+        vm.setLanguage(settings.language.code)
+    }
+
     LaunchedEffect(state.keypadVisible) {
         if (state.keypadVisible) {
             keyboardController?.hide()
@@ -1264,7 +1268,7 @@ private fun CurveCard(
                 Spacer(Modifier.width(8.dp))
 
                 val prefixLatex = when (mode) {
-                    GraphMode.TWO_D -> "f_${index + 1}(x) ="
+                    GraphMode.TWO_D -> GraphExprHelper.twoDCurvePrefixLatex(curve.exprRaw, index)
                     GraphMode.IMPLICIT -> if (curve.exprRaw.contains('=')) "" else "F(x,y) ="
                     GraphMode.POLAR -> "r(\\theta) ="
                     GraphMode.PARAM -> "x(t) ="
@@ -1308,6 +1312,8 @@ private fun CurveCard(
                 }
             }
 
+            val isExplicitTwoD = mode == GraphMode.TWO_D && GraphExprHelper.isExplicitTwoDCurve(curve.exprRaw)
+
             // Second row: derivative/integral chips on left, dedicated 48dp visibility & delete buttons on right
             Row(
                 modifier = Modifier
@@ -1320,7 +1326,7 @@ private fun CurveCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    if (mode == GraphMode.TWO_D && !GraphExprHelper.containsVarY(curve.exprRaw) && !curve.exprRaw.contains('=')) {
+                    if (isExplicitTwoD) {
                         FilterChip(
                             selected = curve.showDeriv,
                             onClick = onToggleDeriv,
@@ -1374,6 +1380,7 @@ private fun CurveCard(
                     Box(
                         modifier = Modifier
                             .weight(1f)
+                            .sizeIn(minHeight = 48.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .background(
                                 if (isSelected && editingField == GraphEditField.EXPR_Y) {
@@ -1384,7 +1391,8 @@ private fun CurveCard(
                             )
                             .clickable(onClick = onEditExprY)
                             .padding(vertical = 4.dp, horizontal = 4.dp)
-                            .horizontalScroll(rememberScrollState())
+                            .horizontalScroll(rememberScrollState()),
+                        contentAlignment = Alignment.CenterStart
                     ) {
                         LatexView(
                             tex = GraphExprHelper.toLatexDisplay(curve.exprYRaw),
@@ -1395,7 +1403,7 @@ private fun CurveCard(
                 }
             }
 
-            if (mode == GraphMode.TWO_D && curve.integralEnabled) {
+            if (isExplicitTwoD && curve.integralEnabled) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1417,41 +1425,17 @@ private fun CurveCard(
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                    Surface(
-                        onClick = onEditIntA,
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        val aRaw = curve.integralA.ifBlank { "a" }
-                        LatexView(
-                            tex = aRaw.replace("π", "\\pi").replace("pi", "\\pi"),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            textSizeSp = 13f,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            displayMode = false,
-                            paddingPx = 1,
-                            fallbackText = aRaw,
-                            scaleWithMathFont = false
-                        )
-                    }
+                    DomainPill(
+                        text = GraphExprHelper.formatBoundDisplay(curve.integralA, "a"),
+                        isActive = isSelected && keypadVisible && editingField == GraphEditField.INTEGRAL_A,
+                        onClick = onEditIntA
+                    )
                     Text(",", style = MaterialTheme.typography.labelMedium)
-                    Surface(
-                        onClick = onEditIntB,
-                        shape = RoundedCornerShape(8.dp),
-                        color = MaterialTheme.colorScheme.surfaceContainerHigh
-                    ) {
-                        val bRaw = curve.integralB.ifBlank { "b" }
-                        LatexView(
-                            tex = bRaw.replace("π", "\\pi").replace("pi", "\\pi"),
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                            textSizeSp = 13f,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            displayMode = false,
-                            paddingPx = 1,
-                            fallbackText = bRaw,
-                            scaleWithMathFont = false
-                        )
-                    }
+                    DomainPill(
+                        text = GraphExprHelper.formatBoundDisplay(curve.integralB, "b"),
+                        isActive = isSelected && keypadVisible && editingField == GraphEditField.INTEGRAL_B,
+                        onClick = onEditIntB
+                    )
                     Text("]", style = MaterialTheme.typography.labelMedium)
                 }
             }
@@ -1572,9 +1556,16 @@ private fun BodeExpressionSection(
                 onClick = { onEditField(GraphEditField.PHASE_DY) }
             )
         } else {
+            Text(
+                text = strings.bodeCoeffFormatHint,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 4.dp)
+            )
             ControlInputRow(
                 label = if (isPt) "Num(s) [coefs]:" else "Num(s) [coeffs]:",
                 labelLatex = "\\mathrm{Num}(s) =",
+                hint = strings.bodeNumHint,
                 value = state.bodeNum,
                 isActive = state.keypadVisible && state.editingField == GraphEditField.BODE_NUM,
                 onClick = { onEditField(GraphEditField.BODE_NUM) }
@@ -1582,10 +1573,38 @@ private fun BodeExpressionSection(
             ControlInputRow(
                 label = if (isPt) "Den(s) [coefs]:" else "Den(s) [coeffs]:",
                 labelLatex = "\\mathrm{Den}(s) =",
+                hint = strings.bodeDenHint,
                 value = state.bodeDen,
                 isActive = state.keypadVisible && state.editingField == GraphEditField.BODE_DEN,
                 onClick = { onEditField(GraphEditField.BODE_DEN) }
             )
+            val transferLatex = remember(state.bodeNum, state.bodeDen) {
+                GraphExprHelper.formatTransferFunctionLatex(state.bodeNum, state.bodeDen)
+            }
+            if (transferLatex != null) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        LatexView(
+                            tex = transferLatex,
+                            textSizeSp = 15f,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            displayMode = false,
+                            paddingPx = 1,
+                            scaleWithMathFont = false
+                        )
+                    }
+                }
+            }
         }
 
         state.controlResult?.error?.let { err ->
@@ -1604,7 +1623,8 @@ private fun ControlInputRow(
     value: String,
     isActive: Boolean,
     onClick: () -> Unit,
-    labelLatex: String? = null
+    labelLatex: String? = null,
+    hint: String? = null
 ) {
     Surface(
         onClick = onClick,
@@ -1614,7 +1634,9 @@ private fun ControlInputRow(
         } else {
             MaterialTheme.colorScheme.surface
         },
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .sizeIn(minHeight = 48.dp)
     ) {
         Row(
             modifier = Modifier
@@ -1641,11 +1663,22 @@ private fun ControlInputRow(
                 )
             }
             Spacer(Modifier.width(8.dp))
-            Text(
-                text = value.ifBlank { "—" },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = value.ifBlank { "—" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                if (!hint.isNullOrBlank()) {
+                    Text(
+                        text = hint,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
         }
     }
 }
@@ -1667,45 +1700,50 @@ private fun DomainPill(
         } else {
             MaterialTheme.colorScheme.surfaceContainerHigh
         },
-        modifier = if (isActive) {
-            Modifier.border(
-                width = 1.dp,
-                color = MaterialTheme.colorScheme.primary,
-                shape = RoundedCornerShape(50)
-            )
-        } else {
-            Modifier
-        }
+        modifier = Modifier
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .let { base ->
+                if (isActive) {
+                    base.border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.primary,
+                        shape = RoundedCornerShape(50)
+                    )
+                } else {
+                    base
+                }
+            }
     ) {
         val contentColor = if (isActive) {
             MaterialTheme.colorScheme.onPrimaryContainer
         } else {
             MaterialTheme.colorScheme.onSurface
         }
-        if (containsSymbol) {
-            val tex = remember(text) {
-                text.replace("π", "\\pi")
-                    .replace("θ", "\\theta")
-                    .replace("τ", "\\tau")
+        Box(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            if (containsSymbol) {
+                val tex = remember(text) {
+                    GraphExprHelper.boundDisplayToLatex(text)
+                }
+                LatexView(
+                    tex = tex,
+                    textSizeSp = 13f,
+                    color = contentColor,
+                    displayMode = false,
+                    paddingPx = 1,
+                    fallbackText = text,
+                    scaleWithMathFont = false
+                )
+            } else {
+                Text(
+                    text = text,
+                    style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                    color = contentColor,
+                    maxLines = 1
+                )
             }
-            LatexView(
-                tex = tex,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                textSizeSp = 13f,
-                color = contentColor,
-                displayMode = false,
-                paddingPx = 1,
-                fallbackText = text,
-                scaleWithMathFont = false
-            )
-        } else {
-            Text(
-                text = text,
-                style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
-                color = contentColor,
-                maxLines = 1,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-            )
         }
     }
 }

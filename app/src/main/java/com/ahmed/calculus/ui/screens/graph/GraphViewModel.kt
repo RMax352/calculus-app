@@ -8,7 +8,9 @@ import com.ahmed.calculus.core.handoff.GraphCurvePayload
 import com.ahmed.calculus.core.handoff.GraphHandoffMode
 import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.handoff.HandoffSanitizer
+import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.rust.ControlRequest
+import com.ahmed.calculus.core.rust.ControlResult
 import com.ahmed.calculus.core.rust.CriticalPoint
 import com.ahmed.calculus.core.rust.Eval2dRequest
 import com.ahmed.calculus.core.rust.Eval3dRequest
@@ -41,6 +43,7 @@ class GraphViewModel(
     constructor() : this(RustGraphEvaluator, Dispatchers.Default)
 
     private var curveSeq = 1
+    private var languageCode: String = "pt-BR"
     private val editBuffer = ExprBuffer()
 
     private val modeCurves = mutableMapOf<GraphMode, List<GraphCurveEntry>>(
@@ -103,6 +106,18 @@ class GraphViewModel(
             latex = GraphExprHelper.toLatexDisplay(exprRaw),
             colorArgb = color
         )
+    }
+
+    fun setLanguage(langCode: String) {
+        if (languageCode == langCode) return
+        languageCode = langCode
+        val snap = _uiState.value
+        if (snap.mode == GraphMode.BODE &&
+            snap.controlSubMode != ControlSubMode.PHASE &&
+            snap.controlResult?.ok == false
+        ) {
+            requestEvaluate()
+        }
     }
 
     fun requestEvaluate(interactive: Boolean = false) {
@@ -195,8 +210,26 @@ class GraphViewModel(
             GraphMode.BODE -> {
                 val req = when (snap.controlSubMode) {
                     ControlSubMode.BODE, ControlSubMode.NYQUIST -> {
-                        val num = GraphExprHelper.parseCoeffList(snap.bodeNum).ifEmpty { listOf(1.0) }
-                        val den = GraphExprHelper.parseCoeffList(snap.bodeDen).ifEmpty { listOf(1.0, 1.0) }
+                        val numValidation = GraphExprHelper.parseCoeffListStrict(
+                            snap.bodeNum,
+                            requireNonZero = false
+                        )
+                        val denValidation = GraphExprHelper.parseCoeffListStrict(
+                            snap.bodeDen,
+                            requireNonZero = true
+                        )
+                        val validationError = formatBodeValidationError(numValidation, denValidation)
+                        if (validationError != null) {
+                            _uiState.update {
+                                it.copy(
+                                    controlResult = ControlResult(ok = false, error = validationError),
+                                    isEvaluating = false
+                                )
+                            }
+                            return
+                        }
+                        val num = (numValidation as CoeffListValidation.Valid).coeffs
+                        val den = (denValidation as CoeffListValidation.Valid).coeffs
                         ControlRequest(
                             kind = snap.controlSubMode.wireKind,
                             num = num,
@@ -222,6 +255,30 @@ class GraphViewModel(
                 _uiState.update { it.copy(controlResult = res, isEvaluating = false) }
             }
         }
+    }
+
+    private fun formatBodeValidationError(
+        numValidation: CoeffListValidation,
+        denValidation: CoeffListValidation
+    ): String? {
+        val strings = AppStrings.forLanguage(languageCode)
+        if (numValidation is CoeffListValidation.Invalid) {
+            return when (numValidation.reason) {
+                CoeffListError.EMPTY -> strings.bodeErrorEmptyNum
+                CoeffListError.INVALID_TOKEN -> strings.bodeErrorInvalidNum(numValidation.token.orEmpty())
+                CoeffListError.NON_FINITE -> strings.bodeErrorNonFiniteNum(numValidation.token.orEmpty())
+                CoeffListError.ALL_ZERO -> strings.bodeErrorEmptyNum
+            }
+        }
+        if (denValidation is CoeffListValidation.Invalid) {
+            return when (denValidation.reason) {
+                CoeffListError.EMPTY -> strings.bodeErrorEmptyDen
+                CoeffListError.INVALID_TOKEN -> strings.bodeErrorInvalidDen(denValidation.token.orEmpty())
+                CoeffListError.NON_FINITE -> strings.bodeErrorNonFiniteDen(denValidation.token.orEmpty())
+                CoeffListError.ALL_ZERO -> strings.bodeErrorZeroDen
+            }
+        }
+        return null
     }
 
     fun setMode(newMode: GraphMode) {
