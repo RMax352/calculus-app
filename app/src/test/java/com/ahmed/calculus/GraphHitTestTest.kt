@@ -440,4 +440,37 @@ class GraphHitTestTest {
         )
         assertNull(miss)
     }
+
+    @Test
+    fun findNearestCurvePoint2d_supportsPackedFloatArraySegments() {
+        val curves = listOf(curveEntry("imp1", GraphPalette.CurveColors[0], visible = true))
+        val eval = Eval2dResult(
+            ok = true,
+            curves = listOf(
+                CurveData(
+                    id = "imp1",
+                    packedSegments = listOf(
+                        floatArrayOf(-2.0f, 3.0f, 2.0f, 3.0f),
+                        floatArrayOf(-2.0f, -3.0f, 2.0f, -3.0f)
+                    )
+                )
+            )
+        )
+
+        val upperHit = GraphHitTest.findNearestCurvePoint2d(
+            tapX = 500f,
+            tapY = 370f,
+            canvasWidthPx = canvasW,
+            canvasHeightPx = canvasH,
+            viewport = viewport,
+            curves = curves,
+            eval2dResult = eval,
+            hitRadiusPx = hitRadiusPx
+        )
+        assertNotNull(upperHit)
+        assertEquals("curve", upperHit!!.kind)
+        assertEquals(0.0, upperHit.x, 1e-4)
+        assertEquals(3.0, upperHit.y, 1e-4)
+        assertEquals(listOf("imp1"), upperHit.curveIds)
+    }
 }
