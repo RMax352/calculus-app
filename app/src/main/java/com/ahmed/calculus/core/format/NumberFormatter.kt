@@ -78,6 +78,37 @@ object NumberFormatter {
         return formatted.replace('.', ',')
     }
 
+    /**
+     * Returns true when [approximation] should be displayed below [exactResult] under the active
+     * [settings]. Normalizes both values with [formatDecimalString] so exact decimals do not
+     * trigger a redundant approximation line when [DecimalSeparator.COMMA] or alternate notations
+     * are active.
+     */
+    fun shouldShowApproximation(
+        approximation: String,
+        exactResult: String,
+        settings: AppSettings
+    ): Boolean = shouldShowApproximation(
+        approximation = approximation,
+        exactResult = exactResult,
+        notation = settings.outputNotation,
+        precision = settings.precision,
+        decimalSeparator = settings.decimalSeparator
+    )
+
+    fun shouldShowApproximation(
+        approximation: String,
+        exactResult: String,
+        notation: OutputNotation = OutputNotation.NORMAL,
+        precision: Int = 10,
+        decimalSeparator: DecimalSeparator = DecimalSeparator.DOT
+    ): Boolean {
+        val normalizedApprox = formatDecimalString(approximation, notation, precision, decimalSeparator)
+        if (normalizedApprox.isEmpty()) return false
+        val normalizedExact = formatDecimalString(exactResult, notation, precision, decimalSeparator)
+        return normalizedApprox != normalizedExact
+    }
+
     private fun stripTrailingZeros(s: String): String {
         val trimmed = if (s.contains('.')) {
             s.trimEnd('0').trimEnd('.')

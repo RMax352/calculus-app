@@ -12,6 +12,7 @@ import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -354,7 +356,7 @@ fun CalculatorScreen(
                                 ) {
                                     LatexView(
                                         tex = sympyRes.rootsTex,
-                                        textSizeSp = 20f * settings.fontScale,
+                                        textSizeSp = 20f,
                                         color = MaterialTheme.colorScheme.primary,
                                         displayMode = true
                                     )
@@ -386,7 +388,7 @@ fun CalculatorScreen(
 
                             val formattedDecimal = NumberFormatter.formatDecimalString(sympyRes.decimal, settings)
                             val approx = formattedDecimal.ifBlank { uiState.liveScalar }
-                            if (approx.isNotBlank() && approx != sympyRes.result) {
+                            if (NumberFormatter.shouldShowApproximation(approx, sympyRes.result, settings)) {
                                 Text(
                                     text = "≈ $approx",
                                     style = tokens.approxScalarReadoutStyle,
@@ -588,70 +590,76 @@ private fun InlineHistoryPanel(
                 )
             }
         } else {
-            LazyColumn(
-                contentPadding = PaddingValues(vertical = 4.dp)
-            ) {
-                items(items, key = { it.id }) { item ->
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(item) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (item.latex.isNotBlank()) {
-                            Box(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .horizontalScroll(rememberScrollState())
-                            ) {
-                                LatexView(
-                                    tex = item.latex,
-                                    textSizeSp = 15f,
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val maxResultWidth = ((maxWidth - 32.dp).coerceAtLeast(0.dp)) * 0.45f
+                LazyColumn(
+                    contentPadding = PaddingValues(vertical = 4.dp)
+                ) {
+                    items(items, key = { it.id }) { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(item) }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (item.latex.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .horizontalScroll(rememberScrollState())
+                                ) {
+                                    LatexView(
+                                        tex = item.latex,
+                                        textSizeSp = 15f,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        displayMode = false,
+                                        paddingPx = 1,
+                                        fallbackText = item.expression,
+                                        scaleWithMathFont = false
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = item.expression,
+                                    style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurface,
-                                    displayMode = false,
-                                    paddingPx = 1,
-                                    fallbackText = item.expression,
-                                    scaleWithMathFont = false
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
-                        } else {
-                            Text(
-                                text = item.expression,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(8.dp))
-                        if (item.resultLatex.isNotBlank()) {
-                            Box(
-                                modifier = Modifier.horizontalScroll(rememberScrollState())
-                            ) {
-                                LatexView(
-                                    tex = "= ${item.resultLatex}",
-                                    textSizeSp = 15f,
+                            Spacer(modifier = Modifier.width(8.dp))
+                            if (item.resultLatex.isNotBlank()) {
+                                Box(
+                                    modifier = Modifier
+                                        .widthIn(max = maxResultWidth)
+                                        .horizontalScroll(rememberScrollState())
+                                ) {
+                                    LatexView(
+                                        tex = "= ${item.resultLatex}",
+                                        textSizeSp = 15f,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        displayMode = false,
+                                        paddingPx = 1,
+                                        fallbackText = "= ${item.result}",
+                                        scaleWithMathFont = false
+                                    )
+                                }
+                            } else {
+                                Text(
+                                    text = "= ${item.result}",
+                                    style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.primary,
-                                    displayMode = false,
-                                    paddingPx = 1,
-                                    fallbackText = "= ${item.result}",
-                                    scaleWithMathFont = false
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.widthIn(max = maxResultWidth)
                                 )
                             }
-                        } else {
-                            Text(
-                                text = "= ${item.result}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
+                        HorizontalDivider(color = LocalCalculusColors.current.subtleBorder)
                     }
-                    HorizontalDivider(color = LocalCalculusColors.current.subtleBorder)
                 }
             }
         }
