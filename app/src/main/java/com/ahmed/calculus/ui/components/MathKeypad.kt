@@ -10,6 +10,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -82,6 +84,7 @@ import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.settings.KeyShapeStyle
 import com.ahmed.calculus.ui.UiTestTags
+import com.ahmed.calculus.ui.theme.LocalAdaptiveLayout
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
 import com.ahmed.calculus.ui.theme.LocalUiStrings
 
@@ -169,9 +172,13 @@ internal data class KeypadLayoutMetrics(
     val variantChipHeight: Dp = 48.dp
 )
 
+internal fun defaultKeypadDrawerExpanded(isCompactHeight: Boolean): Boolean =
+    !isCompactHeight
+
 internal fun keypadLayoutMetricsFor(
     style: KeyShapeStyle,
-    isDrawerOpen: Boolean
+    isDrawerOpen: Boolean,
+    isCompactHeight: Boolean = false
 ): KeypadLayoutMetrics = when (style) {
     KeyShapeStyle.COMPACT -> KeypadLayoutMetrics(
         rowSpacing = 4.dp,
@@ -179,12 +186,21 @@ internal fun keypadLayoutMetricsFor(
         drawerGap = 4.dp,
         primaryKeyHeight = 48.dp
     )
-    KeyShapeStyle.GEOMETRIC, KeyShapeStyle.ROUNDED -> KeypadLayoutMetrics(
-        rowSpacing = 6.dp,
-        colSpacing = 8.dp,
-        drawerGap = 6.dp,
-        primaryKeyHeight = if (isDrawerOpen) 48.dp else 54.dp
-    )
+    KeyShapeStyle.GEOMETRIC, KeyShapeStyle.ROUNDED -> if (isCompactHeight) {
+        KeypadLayoutMetrics(
+            rowSpacing = 4.dp,
+            colSpacing = 8.dp,
+            drawerGap = 4.dp,
+            primaryKeyHeight = 48.dp
+        )
+    } else {
+        KeypadLayoutMetrics(
+            rowSpacing = 6.dp,
+            colSpacing = 8.dp,
+            drawerGap = 6.dp,
+            primaryKeyHeight = if (isDrawerOpen) 48.dp else 54.dp
+        )
+    }
 }
 
 internal fun keypadButtonTextStyle(role: KeyRole, typography: Typography): TextStyle = when (role) {
@@ -309,22 +325,31 @@ fun MathKeypad(
     showCalculusStrip: Boolean = true,
     decimalSeparator: DecimalSeparator = DecimalSeparator.DOT,
     isSolving: Boolean = false,
+    allowInternalVerticalScroll: Boolean = true,
     onInsertToken: (MathKeyToken) -> Unit,
     onBackspace: () -> Unit,
     onClear: () -> Unit,
     onSubmit: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
+    val strings = LocalUiStrings.current
+    val isCompactHeight = LocalAdaptiveLayout.current.isCompactHeight
     var activeCalcTab by rememberSaveable { mutableStateOf(CalcDrawerTab.ALGEBRA) }
     var activeGraphTab by rememberSaveable { mutableStateOf(GraphDrawerTab.FUNCTIONS) }
-    var drawerExpanded by rememberSaveable { mutableStateOf(true) }
+    var drawerExpanded by rememberSaveable(isCompactHeight) {
+        mutableStateOf(defaultKeypadDrawerExpanded(isCompactHeight))
+    }
     var invActive by rememberSaveable { mutableStateOf(false) }
     var hypActive by rememberSaveable { mutableStateOf(false) }
 
     val hasDrawerMode = showCalculusStrip || showGraphKeys
     val isDrawerOpen = hasDrawerMode && drawerExpanded
 
-    val metrics = keypadLayoutMetricsFor(keyShapeStyle, isDrawerOpen)
+    val metrics = keypadLayoutMetricsFor(
+        style = keyShapeStyle,
+        isDrawerOpen = isDrawerOpen,
+        isCompactHeight = isCompactHeight
+    )
     val rowSpacing = metrics.rowSpacing
     val colSpacing = metrics.colSpacing
     val keyHeight = metrics.primaryKeyHeight
@@ -370,8 +395,16 @@ fun MathKeypad(
         }
     }
 
+    val keypadColumnModifier = if (isCompactHeight && allowInternalVerticalScroll) {
+        modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+    } else {
+        modifier.fillMaxWidth()
+    }
+
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = keypadColumnModifier,
         verticalArrangement = Arrangement.spacedBy(rowSpacing)
     ) {
         if (showCalculusStrip) {

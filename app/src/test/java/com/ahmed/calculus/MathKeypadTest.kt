@@ -83,6 +83,57 @@ class MathKeypadTest {
     }
 
     @Test
+    fun compactHeight_collapsesDrawerByDefaultAndUses4dpRowGapsWith48dpTargets() {
+        assertFalse(defaultKeypadDrawerExpanded(isCompactHeight = true))
+        assertTrue(defaultKeypadDrawerExpanded(isCompactHeight = false))
+
+        val minTouchHeight = 48.dp
+        for (style in KeyShapeStyle.entries) {
+            for (isDrawerOpen in listOf(false, true)) {
+                val metrics = keypadLayoutMetricsFor(
+                    style = style,
+                    isDrawerOpen = isDrawerOpen,
+                    isCompactHeight = true
+                )
+                assertEquals(
+                    "Compact-height rowSpacing must be 4dp for $style (drawerOpen=$isDrawerOpen)",
+                    4.dp,
+                    metrics.rowSpacing
+                )
+                assertEquals(
+                    "Compact-height drawerGap must be 4dp for $style (drawerOpen=$isDrawerOpen)",
+                    4.dp,
+                    metrics.drawerGap
+                )
+                assertEquals(
+                    "Compact-height primaryKeyHeight must be 48dp for $style (drawerOpen=$isDrawerOpen)",
+                    48.dp,
+                    metrics.primaryKeyHeight
+                )
+                assertTrue(metrics.drawerKeyHeight >= minTouchHeight)
+                assertTrue(metrics.layerControlBarHeight >= minTouchHeight)
+                assertTrue(metrics.tabButtonHeight >= minTouchHeight)
+                assertTrue(metrics.controlIconPillWidth >= minTouchHeight)
+                assertTrue(metrics.controlIconPillHeight >= minTouchHeight)
+                assertTrue(metrics.variantChipMinWidth >= minTouchHeight)
+                assertTrue(metrics.variantChipHeight >= minTouchHeight)
+            }
+
+            // Collapsed height in compact landscape: 48dp bar + 5*48dp primary rows + 5*4dp gaps = 308dp
+            val collapsed = keypadLayoutMetricsFor(
+                style = style,
+                isDrawerOpen = false,
+                isCompactHeight = true
+            )
+            val totalCollapsedHeight =
+                collapsed.layerControlBarHeight +
+                    collapsed.primaryKeyHeight * 5 +
+                    collapsed.rowSpacing * 5
+            assertEquals(308.dp, totalCollapsedHeight)
+        }
+    }
+
+    @Test
     fun bilingualLanguageSwitching_updatesAllDrawerTabsAndAccessibilityDescriptions() {
         val pt = AppStrings.forLanguage(AppLanguage.PT_BR.code)
         val en = AppStrings.forLanguage(AppLanguage.EN.code)

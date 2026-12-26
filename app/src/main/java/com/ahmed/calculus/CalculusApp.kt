@@ -3,18 +3,22 @@ package com.ahmed.calculus
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Bookmarks
@@ -46,13 +50,10 @@ import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-<<<<<<< HEAD
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
-=======
-import androidx.compose.ui.layout.onSizeChanged
->>>>>>> origin/pr/82
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -175,9 +176,6 @@ private data class DrawerEntry(
     val icon: ImageVector
 )
 
-<<<<<<< HEAD
-@OptIn(ExperimentalComposeUiApi::class)
-=======
 private const val DRAWER_DRAG_EPSILON_PX = 0.5f
 
 internal fun shouldComposeDrawerBody(
@@ -196,7 +194,7 @@ internal fun shouldComposeDrawerBody(
     return abs(currentOffset) < drawerWidthPx - DRAWER_DRAG_EPSILON_PX
 }
 
->>>>>>> origin/pr/82
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun CalculusApp(
     settings: AppSettings,
@@ -399,67 +397,77 @@ private fun ColumnScope.DeferredDrawerBody(
         )
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-    ) {
-        Text(
-            text = strings.appName,
-            style = MaterialTheme.typography.displaySmall,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.primary
-        )
-        Spacer(modifier = Modifier.height(6.dp))
-        DrawerSympyReadinessRow(
-            isSympyReadyFlow = sympyBridge.isReady,
-            readyText = strings.sympyReady,
-            loadingText = strings.sympyLoading
-        )
-    }
-
-    HorizontalDivider(
-        modifier = Modifier.padding(horizontal = 16.dp),
-        color = calcColors.subtleBorder
-    )
-    Spacer(modifier = Modifier.height(10.dp))
-
-    for (entry in drawerEntries) {
-        NavigationDrawerItem(
-            icon = {
-                Icon(
-                    imageVector = entry.icon,
-                    contentDescription = entry.label
-                )
-            },
-            label = {
-                Text(
-                    text = entry.label,
-                    style = MaterialTheme.typography.titleSmall
-                )
-            },
-            selected = currentRoute == entry.route,
-            onClick = { onNavigateToRoute(entry.route) },
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        Column(
             modifier = Modifier
-                .padding(NavigationDrawerItemDefaults.ItemPadding)
-                .testTag(UiTestTags.drawerItem(entry.route))
-        )
-    }
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .heightIn(min = maxHeight),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp)
+                ) {
+                    Text(
+                        text = strings.appName,
+                        style = MaterialTheme.typography.displaySmall,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    DrawerSympyReadinessRow(
+                        isSympyReadyFlow = sympyBridge.isReady,
+                        readyText = strings.sympyReady,
+                        loadingText = strings.sympyLoading
+                    )
+                }
 
-    Spacer(modifier = Modifier.weight(1f))
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 20.dp, vertical = 16.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Spacer(modifier = Modifier.width(2.dp))
-        Text(
-            text = "100% Offline • Rust + SymPy",
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
+                HorizontalDivider(
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                    color = calcColors.subtleBorder
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                for (entry in drawerEntries) {
+                    NavigationDrawerItem(
+                        icon = {
+                            Icon(
+                                imageVector = entry.icon,
+                                contentDescription = entry.label
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = entry.label,
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                        },
+                        selected = currentRoute == entry.route,
+                        onClick = { onNavigateToRoute(entry.route) },
+                        modifier = Modifier
+                            .padding(NavigationDrawerItemDefaults.ItemPadding)
+                            .testTag(UiTestTags.drawerItem(entry.route))
+                    )
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Spacer(modifier = Modifier.width(2.dp))
+                Text(
+                    text = "100% Offline • Rust + SymPy",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
