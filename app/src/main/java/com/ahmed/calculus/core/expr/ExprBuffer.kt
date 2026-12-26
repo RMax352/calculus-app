@@ -516,7 +516,7 @@ class ExprBuffer {
         if (trimmed.isEmpty()) return
 
         // Top-level calculus phrases: d/dx (...), integral ... dx, lim x->a ..., sum n from a to b of ...
-        Regex("""^\s*d\s*/\s*d([a-zA-Z])\s*(?:\((.+)\)|(.+))\s*$""", RegexOption.DOT_MATCHES_ALL)
+        MathExprSyntax.DERIVATIVE_CMD_REGEX
             .matchEntire(trimmed)?.let { m ->
                 val v = m.groupValues[1]
                 val body = (m.groupValues[2].ifEmpty { m.groupValues[3] }).trim()
@@ -527,7 +527,7 @@ class ExprBuffer {
                 return
             }
 
-        Regex("""^\s*integral\s+from\s+(.+?)\s+to\s+(.+?)\s+(?:of\s+)?(.+?)\s*d([a-zA-Z])\s*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        MathExprSyntax.DEFINITE_INTEGRAL_CMD_REGEX
             .matchEntire(trimmed)?.let { m ->
                 val loSlot = newSlot()
                 val hiSlot = newSlot()
@@ -540,7 +540,7 @@ class ExprBuffer {
                 return
             }
 
-        Regex("""^\s*integral\s+(.+?)\s*d([a-zA-Z])\s*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        MathExprSyntax.INDEFINITE_INTEGRAL_CMD_REGEX
             .matchEntire(trimmed)?.let { m ->
                 val bodySlot = newSlot()
                 parseIntoSlot(m.groupValues[1].trim(), bodySlot)
@@ -549,7 +549,7 @@ class ExprBuffer {
                 return
             }
 
-        Regex("""^\s*lim\s+([a-zA-Z])\s*(?:->|→)\s*(\S+)\s+(.+)\s*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        MathExprSyntax.LIMIT_CMD_REGEX
             .matchEntire(trimmed)?.let { m ->
                 val targetSlot = newSlot()
                 val bodySlot = newSlot()
@@ -560,7 +560,7 @@ class ExprBuffer {
                 return
             }
 
-        Regex("""^\s*sum\s+([a-zA-Z])\s+from\s+(.+?)\s+to\s+(.+?)\s+of\s+(.+)\s*$""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+        MathExprSyntax.SUM_CMD_REGEX
             .matchEntire(trimmed)?.let { m ->
                 val loSlot = newSlot()
                 val hiSlot = newSlot()
@@ -573,10 +573,7 @@ class ExprBuffer {
                 return
             }
 
-        Regex(
-            """^\s*(factor|expand|ilaplace|laplace|det|inv|simplify|solve)\s+(.+)\s*$""",
-            setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)
-        ).matchEntire(trimmed)?.let { m ->
+        MathExprSyntax.SYMBOLIC_CMD_REGEX.matchEntire(trimmed)?.let { m ->
             val cmdName = m.groupValues[1].lowercase()
             val bodySlot = newSlot()
             parseIntoSlot(m.groupValues[2].trim(), bodySlot)
