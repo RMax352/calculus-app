@@ -211,7 +211,7 @@ class GraphViewModel(
                 val xBounds = GraphExprHelper.resolveDomainBounds(snap.domain3dXMin, snap.domain3dXMax)
                 val yBounds = GraphExprHelper.resolveDomainBounds(snap.domain3dYMin, snap.domain3dYMax)
                 if (xBounds == null || yBounds == null) {
-                    val errMsg = "Invalid domain: require xMin < xMax and yMin < yMax"
+                    val errMsg = ERROR_INVALID_3D_DOMAIN
                     _renderState.update {
                         it.copy(
                             eval3dResult = Eval3dResult(
@@ -776,9 +776,14 @@ class GraphViewModel(
         name: String,
         value: Double,
         snapToStep: Boolean = true,
-        interactive: Boolean = true
+        interactive: Boolean = true,
+        pauseAnimation: Boolean = true
     ) {
         invalidateTrace()
+        if (pauseAnimation && _uiState.value.playingParam != null) {
+            lastAnimNanos = 0L
+            _uiState.update { it.copy(playingParam = null) }
+        }
         _paramState.update { paramSnap ->
             val currentCfg = paramSnap.paramConfigs[name] ?: ParamConfig(
                 value = paramSnap.params[name] ?: ParamConfig.DEFAULT_VALUE
@@ -833,6 +838,13 @@ class GraphViewModel(
         return true
     }
 
+    fun pauseParamAnimation() {
+        if (_uiState.value.playingParam == null) return
+        lastAnimNanos = 0L
+        _uiState.update { it.copy(playingParam = null) }
+        requestEvaluate(interactive = false)
+    }
+
     fun togglePlayParam(name: String) {
         lastAnimNanos = 0L
         var stopped = false
@@ -861,7 +873,7 @@ class GraphViewModel(
         val curDir = paramDirection[name] ?: 1.0
         val (nextVal, nextDir) = cfg.stepBounce(curDir, dt)
         paramDirection[name] = nextDir
-        updateParam(name, nextVal, snapToStep = false, interactive = true)
+        updateParam(name, nextVal, snapToStep = false, interactive = true, pauseAnimation = false)
     }
 
     fun applyImplicitPreset(expr: String) {
@@ -1578,5 +1590,9 @@ class GraphViewModel(
                 }
             }
         }
+    }
+
+    companion object {
+        const val ERROR_INVALID_3D_DOMAIN = "INVALID_3D_DOMAIN"
     }
 }
