@@ -3,6 +3,7 @@ package com.ahmed.calculus.ui.screens.graph
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
+import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.handoff.GraphCurvePayload
 import com.ahmed.calculus.core.handoff.GraphHandoffMode
 import com.ahmed.calculus.core.handoff.GraphHandoffPayload
@@ -10,6 +11,7 @@ import com.ahmed.calculus.core.handoff.GraphIntegralBounds
 import com.ahmed.calculus.core.rust.BodeData
 import com.ahmed.calculus.core.rust.ControlRequest
 import com.ahmed.calculus.core.rust.ControlResult
+import com.ahmed.calculus.core.rust.CriticalPoint
 import com.ahmed.calculus.core.rust.CurveData
 import com.ahmed.calculus.core.rust.Eval2dRequest
 import com.ahmed.calculus.core.rust.Eval2dResult
@@ -39,8 +41,12 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class GraphViewModelTest {
@@ -72,7 +78,31 @@ class GraphViewModelTest {
 
         override fun trace2d(request: Trace2dRequest): Trace2dResult {
             traceRequests.add(request)
-            return Trace2dResult(ok = true, x = request.x, y = request.x * request.x, dy = 2.0 * request.x)
+            return when (request.mode) {
+                "polar" -> {
+                    val theta = request.x
+                    val r = 2.0 * cos(3.0 * theta)
+                    Trace2dResult(
+                        ok = true,
+                        x = r * cos(theta),
+                        y = r * sin(theta),
+                        dy = null,
+                        param = theta,
+                        r = r
+                    )
+                }
+                "param" -> {
+                    val t = request.x
+                    Trace2dResult(
+                        ok = true,
+                        x = 2.0 * t,
+                        y = t * t,
+                        dy = t,
+                        param = t
+                    )
+                }
+                else -> Trace2dResult(ok = true, x = request.x, y = request.x * request.x, dy = 2.0 * request.x)
+            }
         }
 
         override fun evalTable(request: EvalTableRequest): EvalTableResult {
@@ -463,5 +493,288 @@ class GraphViewModelTest {
         } finally {
             store.clear()
         }
+    }
+
+    @Test
+    fun mixed2dPlot_selectingExplicitCurveTracesExplicitOnScreenAndWorldX() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val fake = FakeGraphEvaluator()
+
+        try {
+            val vm = createViewModel(store, fake, dispatcher)
+            advanceUntilIdle()
+
+            // First visible curve is implicit, second visible curve is explicit
+            vm.consumeInitialExpression(
+                GraphHandoffPayload(
+                    mode = GraphHandoffMode.TWO_D,
+                    curves = listOf(
+                        GraphCurvePayload("x^2 + y^2 = 9"),
+                        GraphCurvePayload("x^2")
+                    )
+                )
+            )
+            advanceUntilIdle()
+
+            val implicitCurve = vm.uiState.value.curves[0]
+            val explicitCurve = vm.uiState.value.curves[1]
+            assertEquals("implicit", GraphExprHelper.toCurveSpec(implicitCurve, GraphMode.TWO_D)?.mode)
+            assertEquals("cart", GraphExprHelper.toCurveSpec(explicitCurve, GraphMode.TWO_D)?.mode)
+
+            // Select the explicit curve (starts editing and sets selectedCurveId, then close keypad)
+            vm.startEditing(explicitCurve.id, GraphEditField.EXPR_X)
+            vm.closeKeypad()
+            assertEquals(explicitCurve.id, vm.uiState.value.selectedCurveId)
+
+            vm.toggleTraceMode()
+            val vp = vm.uiState.value.viewport
+            val sx = GraphHitTest.worldToScreenX(2.0, 800f, vp)
+            val sy = GraphHitTest.worldToScreenY(4.0, 600f, vp)
+            vm.traceAtScreen(sx, sy, 800f, 600f, 48f)
+            advanceUntilIdle()
+
+            assertEquals("cart", fake.traceRequests.last().mode)
+            assertEquals(explicitCurve.id, vm.uiState.value.traceCurveId)
+            assertNull(fake.traceRequests.last().y)
+
+            vm.traceAtWorldX(1.5)
+            advanceUntilIdle()
+
+            assertEquals("cart", fake.traceRequests.last().mode)
+            assertEquals(explicitCurve.id, vm.uiState.value.traceCurveId)
+            assertEquals(1.5, vm.uiState.value.traceResult!!.x, 1e-9)
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun jumpTraceToParam_retainsPolarAndParametricParameters() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val fake = FakeGraphEvaluator()
+
+        try {
+            val vm = createViewModel(store, fake, dispatcher)
+            advanceUntilIdle()
+
+            // Polar mode: theta = pi/3 -> r = 2*cos(pi) = -2
+            vm.setMode(GraphMode.POLAR)
+            advanceUntilIdle()
+            val theta = PI / 3.0
+            vm.jumpTraceToParam(theta)
+            advanceUntilIdle()
+
+            val polarTrace = vm.uiState.value.traceResult
+            assertNotNull(polarTrace)
+            assertTrue(vm.uiState.value.traceMode)
+            assertEquals(theta, polarTrace!!.param!!, 1e-9)
+            assertEquals(-2.0, polarTrace.r!!, 1e-9)
+            assertEquals(vm.uiState.value.curves.first().id, vm.uiState.value.traceCurveId)
+
+            // Parametric mode: t = 2.5 -> x = 5.0, y = 6.25, dy = 2.5
+            vm.setMode(GraphMode.PARAM)
+            advanceUntilIdle()
+            vm.jumpTraceToParam(2.5)
+            advanceUntilIdle()
+
+            val paramTrace = vm.uiState.value.traceResult
+            assertNotNull(paramTrace)
+            assertEquals(2.5, paramTrace!!.param!!, 1e-9)
+            assertNull(paramTrace.r)
+            assertEquals(5.0, paramTrace.x, 1e-9)
+            assertEquals(6.25, paramTrace.y, 1e-9)
+            assertEquals(2.5, paramTrace.dy!!, 1e-9)
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun graphMutations_invalidateActiveAndInFlightTrace() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val store = ViewModelStore()
+        val fake = FakeGraphEvaluator()
+
+        try {
+            val vm = createViewModel(store, fake, dispatcher)
+            advanceUntilIdle()
+
+            vm.consumeInitialExpression("a*x^2")
+            advanceUntilIdle()
+            val curveId = vm.uiState.value.curves.first().id
+            vm.toggleTraceMode()
+
+            // 1. toggleCurveVisible clears trace and cancels in-flight traceJob
+            vm.traceAtWorldX(1.0)
+            advanceUntilIdle()
+            assertNotNull(vm.uiState.value.traceResult)
+            assertEquals(curveId, vm.uiState.value.traceCurveId)
+
+            vm.traceAtWorldX(2.0) // in-flight before advanceUntilIdle
+            vm.toggleCurveVisible(curveId)
+            assertNull(vm.uiState.value.traceResult)
+            assertNull(vm.uiState.value.traceCurveId)
+            advanceUntilIdle()
+            assertNull(vm.uiState.value.traceResult)
+            assertNull(vm.uiState.value.traceCurveId)
+
+            // Re-enable curve visibility
+            vm.toggleCurveVisible(curveId)
+            advanceUntilIdle()
+
+            // 2. updateParam clears trace
+            vm.traceAtWorldX(1.0)
+            advanceUntilIdle()
+            assertNotNull(vm.uiState.value.traceResult)
+            vm.updateParam("a", 2.0)
+            assertNull(vm.uiState.value.traceResult)
+            assertNull(vm.uiState.value.traceCurveId)
+            advanceUntilIdle()
+
+            // 3. updateParamConfig clears trace
+            vm.traceAtWorldX(1.0)
+            advanceUntilIdle()
+            assertNotNull(vm.uiState.value.traceResult)
+            assertTrue(vm.updateParamConfig("a", min = -10.0, max = 10.0, step = 0.5, value = 2.5))
+            assertNull(vm.uiState.value.traceResult)
+            assertNull(vm.uiState.value.traceCurveId)
+            advanceUntilIdle()
+
+            // 4. applyEditBuffer (EXPR_X) clears trace
+            vm.traceAtWorldX(1.0)
+            advanceUntilIdle()
+            assertNotNull(vm.uiState.value.traceResult)
+            vm.startEditing(curveId, GraphEditField.EXPR_X)
+            vm.onInsertToken(MathKeyToken.Digit('1'))
+            assertNull(vm.uiState.value.traceResult)
+            assertNull(vm.uiState.value.traceCurveId)
+            vm.closeKeypad()
+            advanceUntilIdle()
+
+            // 5. applyEditBuffer (EXPR_Y, DOMAIN_T_MIN, DOMAIN_T_MAX) in PARAM mode clears trace
+            vm.setMode(GraphMode.PARAM)
+            advanceUntilIdle()
+            val paramCurveId = vm.uiState.value.curves.first().id
+            vm.toggleTraceMode()
+
+            for (field in listOf(
+                GraphEditField.EXPR_Y,
+                GraphEditField.DOMAIN_T_MIN,
+                GraphEditField.DOMAIN_T_MAX
+            )) {
+                vm.traceAtWorldX(1.0)
+                advanceUntilIdle()
+                assertNotNull("Expected trace before editing $field", vm.uiState.value.traceResult)
+                vm.startEditing(paramCurveId, field)
+                vm.onInsertToken(MathKeyToken.Digit('1'))
+                assertNull("Expected traceResult cleared on $field", vm.uiState.value.traceResult)
+                assertNull("Expected traceCurveId cleared on $field", vm.uiState.value.traceCurveId)
+                vm.closeKeypad()
+                advanceUntilIdle()
+            }
+
+            // 6. applyImplicitPreset clears trace
+            vm.setMode(GraphMode.IMPLICIT)
+            advanceUntilIdle()
+            vm.toggleTraceMode()
+            vm.traceAtWorldX(1.0)
+            advanceUntilIdle()
+            assertNotNull(vm.uiState.value.traceResult)
+            vm.applyImplicitPreset("x^2 - y^2 = 1")
+            assertNull(vm.uiState.value.traceResult)
+            assertNull(vm.uiState.value.traceCurveId)
+            advanceUntilIdle()
+        } finally {
+            store.clear()
+        }
+    }
+
+    @Test
+    fun graphCanvasTraceGuardAndReadoutFormat_matchModeAndVisibility() {
+        val visibleExplicit = GraphCurveEntry(
+            id = "c1",
+            exprRaw = "x^2",
+            latex = "x^2",
+            colorArgb = GraphPalette.CurveColors[0],
+            visible = true
+        )
+        val hiddenExplicit = visibleExplicit.copy(visible = false)
+        val visibleImplicit = GraphCurveEntry(
+            id = "c2",
+            exprRaw = "x^2 + y^2 = 9",
+            latex = "x^2 + y^2 = 9",
+            colorArgb = GraphPalette.CurveColors[1],
+            visible = true
+        )
+
+        val traceOk = Trace2dResult(ok = true, x = 2.0, y = 4.0, dy = 4.0)
+
+        // Visibility guard: visible curve passes; hidden curve or mismatched ID returns null
+        val visibleState = GraphUiState(
+            mode = GraphMode.TWO_D,
+            curves = listOf(visibleExplicit),
+            traceMode = true,
+            traceResult = traceOk,
+            traceCurveId = "c1"
+        )
+        assertEquals(visibleExplicit, activeTraceCurve(visibleState))
+        assertNull(activeTraceCurve(visibleState.copy(curves = listOf(hiddenExplicit))))
+        assertNull(activeTraceCurve(visibleState.copy(traceCurveId = "missing")))
+        assertNull(activeTraceCurve(visibleState.copy(traceCurveId = null)))
+
+        // Polar readout: theta, r, x, y
+        val polarText = formatTraceReadout(
+            mode = GraphMode.POLAR,
+            tracedCurve = visibleExplicit.copy(exprRaw = "2*cos(3*theta)"),
+            trace = Trace2dResult(ok = true, x = -1.0, y = -1.732, param = 1.047, r = -2.0),
+            isPortuguese = false
+        )
+        assertEquals("θ=1.047  r=-2  x=-1  y=-1.732", polarText)
+
+        // Parametric readout: t, x, y, dy/dx
+        val paramText = formatTraceReadout(
+            mode = GraphMode.PARAM,
+            tracedCurve = visibleExplicit.copy(exprRaw = "2*t", exprYRaw = "t^2"),
+            trace = Trace2dResult(ok = true, x = 6.0, y = 9.0, dy = 3.0, param = 3.0),
+            isPortuguese = false
+        )
+        assertEquals("t=3  x=6  y=9  dy/dx=3", paramText)
+
+        // Implicit readout (both IMPLICIT mode and implicit curve in TWO_D): x, y, dy/dx
+        val implicitText = formatTraceReadout(
+            mode = GraphMode.IMPLICIT,
+            tracedCurve = visibleImplicit,
+            trace = Trace2dResult(ok = true, x = 1.8, y = 2.4, dy = -0.75),
+            isPortuguese = false
+        )
+        assertEquals("x=1.8  y=2.4  dy/dx=-0.75", implicitText)
+
+        val mixedImplicitText = formatTraceReadout(
+            mode = GraphMode.TWO_D,
+            tracedCurve = visibleImplicit,
+            trace = Trace2dResult(ok = true, x = 1.8, y = 2.4, dy = -0.75),
+            isPortuguese = false
+        )
+        assertEquals("x=1.8  y=2.4  dy/dx=-0.75", mixedImplicitText)
+
+        // Explicit readout with localized snap tag: [Raiz] x, y, f'
+        val explicitText = formatTraceReadout(
+            mode = GraphMode.TWO_D,
+            tracedCurve = visibleExplicit,
+            trace = Trace2dResult(
+                ok = true,
+                x = 0.0,
+                y = 0.0,
+                dy = 0.0,
+                snapped = CriticalPoint("root", 0.0, 0.0)
+            ),
+            isPortuguese = true
+        )
+        assertEquals("[Raiz] x=0  y=0  f'=0", explicitText)
     }
 }

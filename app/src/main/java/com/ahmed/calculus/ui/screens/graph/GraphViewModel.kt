@@ -129,6 +129,7 @@ class GraphViewModel(
                     .filter { it.visible }
                     .mapNotNull { GraphExprHelper.toCurveSpec(it, snap.mode) }
                 if (specs.isEmpty()) {
+                    invalidateTrace()
                     _uiState.update {
                         it.copy(
                             eval2dResult = null,
@@ -239,6 +240,7 @@ class GraphViewModel(
         }
         val (defStart, defEnd, defStep) = defaultTableRangeFor(newMode, nextCurves, nextSelectedId)
         traceJob?.cancel()
+        traceJob = null
         inspectJob?.cancel()
         _uiState.update {
             it.copy(
@@ -248,6 +250,7 @@ class GraphViewModel(
                 viewport = baseViewport.fitAspect(it.canvasWidthPx, it.canvasHeightPx),
                 traceMode = false,
                 traceResult = null,
+                traceCurveId = null,
                 inspectedPoint = null,
                 keypadVisible = false,
                 showTableSheet = false,
@@ -344,6 +347,8 @@ class GraphViewModel(
 
         modeCurves[targetMode] = updatedList
         val (defStart, defEnd, defStep) = defaultTableRangeFor(targetMode, updatedList, targetId)
+        traceJob?.cancel()
+        traceJob = null
         _uiState.update {
             it.copy(
                 mode = targetMode,
@@ -352,6 +357,7 @@ class GraphViewModel(
                 viewport = GraphViewport.Default.fitAspect(it.canvasWidthPx, it.canvasHeightPx),
                 traceMode = false,
                 traceResult = null,
+                traceCurveId = null,
                 inspectedPoint = null,
                 keypadVisible = false,
                 showTableSheet = false,
@@ -425,12 +431,18 @@ class GraphViewModel(
         val state = _uiState.value
         val next = state.curves.filterNot { it.id == id }
         modeCurves[state.mode] = next
+        val deletingTraced = state.traceCurveId == id
+        if (deletingTraced) {
+            traceJob?.cancel()
+            traceJob = null
+        }
         _uiState.update {
             it.copy(
                 curves = next,
                 selectedCurveId = if (it.selectedCurveId == id) next.firstOrNull()?.id else it.selectedCurveId,
                 keypadVisible = if (it.selectedCurveId == id) false else it.keypadVisible,
                 traceResult = if (it.traceCurveId == id) null else it.traceResult,
+                traceCurveId = if (it.traceCurveId == id) null else it.traceCurveId,
                 inspectedPoint = if (it.inspectedPoint?.curveIds?.contains(id) == true) null else it.inspectedPoint
             )
         }
@@ -443,6 +455,7 @@ class GraphViewModel(
         val next = state.curves.map { if (it.id == id) it.copy(visible = !it.visible) else it }
         val nowHidden = next.firstOrNull { it.id == id }?.visible == false
         modeCurves[state.mode] = next
+        invalidateTrace()
         _uiState.update {
             it.copy(
                 curves = next,
@@ -542,6 +555,7 @@ class GraphViewModel(
                     if (it.id == cid) it.copy(exprRaw = rawText, latex = displayLatex) else it
                 }
                 modeCurves[state.mode] = next
+                invalidateTrace()
                 _uiState.update {
                     it.copy(
                         curves = next,
@@ -556,6 +570,7 @@ class GraphViewModel(
                     if (it.id == cid) it.copy(exprYRaw = rawText) else it
                 }
                 modeCurves[state.mode] = next
+                invalidateTrace()
                 _uiState.update {
                     it.copy(
                         curves = next,
@@ -593,6 +608,7 @@ class GraphViewModel(
                     }
                 }
                 modeCurves[state.mode] = next
+                invalidateTrace()
                 _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText) }
             }
             GraphEditField.DOMAIN_T_MAX -> if (cid != null) {
@@ -609,6 +625,7 @@ class GraphViewModel(
                     }
                 }
                 modeCurves[state.mode] = next
+                invalidateTrace()
                 _uiState.update { it.copy(curves = next, editorLatex = cursorLatex, editorPlain = rawText) }
             }
             GraphEditField.DOMAIN_3D_X_MIN -> {
@@ -676,6 +693,7 @@ class GraphViewModel(
         snapToStep: Boolean = true,
         interactive: Boolean = true
     ) {
+        invalidateTrace()
         _uiState.update { state ->
             val currentCfg = state.paramConfigs[name] ?: ParamConfig(
                 value = state.params[name] ?: ParamConfig.DEFAULT_VALUE
@@ -716,6 +734,7 @@ class GraphViewModel(
         )
         if (validation !is ParamBoundsValidation.Valid) return false
         val nextCfg = validation.config
+        invalidateTrace()
         _uiState.update { state ->
             val updatedParams = LinkedHashMap(state.params).apply { put(name, nextCfg.value) }
             val updatedConfigs = LinkedHashMap(state.paramConfigs).apply { put(name, nextCfg) }
@@ -784,6 +803,7 @@ class GraphViewModel(
         if (state.keypadVisible && state.editingField == GraphEditField.EXPR_X) {
             editBuffer.setExpression(expr)
         }
+        invalidateTrace()
         _uiState.update {
             it.copy(
                 curves = nextList,
@@ -1022,16 +1042,23 @@ class GraphViewModel(
                 )
             }
             if (res.ok) {
+                val enriched = if ((spec.mode == "polar" || spec.mode == "param") &&
+                    res.param == null && paramValue.isFinite()
+                ) {
+                    res.copy(param = paramValue)
+                } else {
+                    res
+                }
                 var didPan = false
                 _uiState.update { cur ->
                     val vp = cur.viewport
-                    val outX = res.x.isFinite() && (res.x < vp.xMin || res.x > vp.xMax)
-                    val outY = res.y.isFinite() && (res.y < vp.yMin || res.y > vp.yMax)
+                    val outX = enriched.x.isFinite() && (enriched.x < vp.xMin || enriched.x > vp.xMax)
+                    val outY = enriched.y.isFinite() && (enriched.y < vp.yMin || enriched.y > vp.yMax)
                     val nextVp = if (outX || outY) {
                         didPan = true
                         vp.panByWorld(
-                            dx = if (res.x.isFinite()) res.x - vp.centerX else 0.0,
-                            dy = if (res.y.isFinite()) res.y - vp.centerY else 0.0
+                            dx = if (enriched.x.isFinite()) enriched.x - vp.centerX else 0.0,
+                            dy = if (enriched.y.isFinite()) enriched.y - vp.centerY else 0.0
                         )
                     } else {
                         vp
@@ -1039,7 +1066,7 @@ class GraphViewModel(
                     cur.copy(
                         viewport = nextVp,
                         traceMode = true,
-                        traceResult = res,
+                        traceResult = enriched,
                         traceCurveId = targetCurve.id
                     )
                 }
@@ -1214,13 +1241,35 @@ class GraphViewModel(
             _uiState.update { it.copy(inspectedPoint = null) }
         }
     }
+    private fun invalidateTrace() {
+        traceJob?.cancel()
+        traceJob = null
+        _uiState.update { state ->
+            if (state.traceResult == null && state.traceCurveId == null) {
+                state
+            } else {
+                state.copy(traceResult = null, traceCurveId = null)
+            }
+        }
+    }
+
+    private fun resolveActiveVisibleCurve(state: GraphUiState): GraphCurveEntry? =
+        state.curves.firstOrNull { it.id == state.selectedCurveId && it.visible }
+            ?: state.curves.firstOrNull { it.visible }
+
     fun toggleTraceMode() {
         inspectJob?.cancel()
+        val turningOff = _uiState.value.traceMode
+        if (turningOff) {
+            traceJob?.cancel()
+            traceJob = null
+        }
         _uiState.update { state ->
             val next = !state.traceMode
             state.copy(
                 traceMode = next,
                 traceResult = if (!next) null else state.traceResult,
+                traceCurveId = if (!next) null else state.traceCurveId,
                 inspectedPoint = if (next) null else state.inspectedPoint
             )
         }
@@ -1246,11 +1295,10 @@ class GraphViewModel(
             eval2dResult = state.eval2dResult,
             hitRadiusPx = hitRadiusPx
         )
+        val activeCurve = resolveActiveVisibleCurve(state)
         val implicitIds = visibleImplicitCurveIds(state)
         val hit2d = criticalHit ?: if (implicitIds.isNotEmpty() &&
-            (state.mode == GraphMode.IMPLICIT ||
-                state.selectedCurveId in implicitIds ||
-                state.curves.firstOrNull { it.visible }?.id in implicitIds)
+            (state.mode == GraphMode.IMPLICIT || activeCurve?.id in implicitIds)
         ) {
             GraphHitTest.findNearestCurvePoint2d(
                 tapX = screenX,
@@ -1285,11 +1333,10 @@ class GraphViewModel(
         val state = _uiState.value
         if (state.mode !in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)) return
         val fallbackY = state.traceResult?.y?.takeIf { it.isFinite() } ?: state.viewport.centerY
+        val activeCurve = resolveActiveVisibleCurve(state)
         val implicitIds = visibleImplicitCurveIds(state)
         val hit2d = if (implicitIds.isNotEmpty() &&
-            (state.mode == GraphMode.IMPLICIT ||
-                state.selectedCurveId in implicitIds ||
-                state.curves.firstOrNull { it.visible }?.id in implicitIds)
+            (state.mode == GraphMode.IMPLICIT || activeCurve?.id in implicitIds)
         ) {
             findNearestImplicitPointForWorldX(state, implicitIds, worldX, fallbackY)
         } else {
@@ -1415,8 +1462,15 @@ class GraphViewModel(
                 )
             }
             if (res.ok) {
+                val enriched = if ((spec.mode == "polar" || spec.mode == "param") &&
+                    res.param == null && queryX.isFinite()
+                ) {
+                    res.copy(param = queryX)
+                } else {
+                    res
+                }
                 _uiState.update {
-                    it.copy(traceResult = res, traceCurveId = targetCurve.id)
+                    it.copy(traceResult = enriched, traceCurveId = targetCurve.id)
                 }
             }
         }

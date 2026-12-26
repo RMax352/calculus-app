@@ -116,6 +116,10 @@ pub struct Trace2dOutput {
     pub y: f64,
     pub dy: Option<f64>,
     pub snapped: Option<CriticalPoint>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub param: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub r: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -831,6 +835,8 @@ pub fn trace_2d(input: Trace2dInput) -> Result<Trace2dOutput, String> {
                 y,
                 dy: if dy_val.is_finite() { Some(dy_val) } else { None },
                 snapped,
+                param: None,
+                r: None,
             })
         }
         "polar" => {
@@ -846,6 +852,8 @@ pub fn trace_2d(input: Trace2dInput) -> Result<Trace2dOutput, String> {
                 y: py,
                 dy: None,
                 snapped,
+                param: if eval_x.is_finite() { Some(eval_x) } else { None },
+                r: if r.is_finite() { Some(r) } else { None },
             })
         }
         "param" => {
@@ -871,6 +879,8 @@ pub fn trace_2d(input: Trace2dInput) -> Result<Trace2dOutput, String> {
                 y: py,
                 dy: slope,
                 snapped,
+                param: if eval_x.is_finite() { Some(eval_x) } else { None },
+                r: None,
             })
         }
         "implicit" => trace_implicit(&input),
@@ -957,6 +967,8 @@ fn trace_implicit(input: &Trace2dInput) -> Result<Trace2dOutput, String> {
             y: seed_y,
             dy: None,
             snapped,
+            param: None,
+            r: None,
         });
     }
 
@@ -1029,6 +1041,8 @@ fn trace_implicit(input: &Trace2dInput) -> Result<Trace2dOutput, String> {
             y: seed_y,
             dy: None,
             snapped,
+            param: None,
+            r: None,
         });
     }
 
@@ -1056,6 +1070,8 @@ fn trace_implicit(input: &Trace2dInput) -> Result<Trace2dOutput, String> {
         y,
         dy,
         snapped,
+        param: None,
+        r: None,
     })
 }
 
@@ -1500,5 +1516,79 @@ mod tests {
         let json = r#"{"expr":"x^2","mode":"cart","x":2.0,"xMin":-5.0,"xMax":5.0}"#;
         let parsed: Trace2dInput = serde_json::from_str(json).unwrap();
         assert!(parsed.y.is_none());
+    }
+
+    #[test]
+    fn test_trace2d_polar_and_param_return_parameter_and_signed_radius() {
+        // Polar with negative signed r: r(theta) = 2*cos(3*theta) at theta = pi/3 -> r = -2
+        let theta = std::f64::consts::FRAC_PI_3;
+        let polar = trace_2d(Trace2dInput {
+            expr: "2*cos(3*theta)".to_string(),
+            mode: "polar".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
+            x: theta,
+            y: None,
+            x_min: -5.0,
+            x_max: 5.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        })
+        .unwrap();
+        assert!(polar.ok);
+        assert!((polar.param.expect("expected polar param theta") - theta).abs() < 1e-12);
+        assert!((polar.r.expect("expected polar signed r") - (-2.0)).abs() < 1e-12);
+        assert!((polar.x - (-2.0 * theta.cos())).abs() < 1e-12);
+        assert!((polar.y - (-2.0 * theta.sin())).abs() < 1e-12);
+        assert!(polar.dy.is_none());
+
+        let polar_json = serde_json::to_string(&polar).unwrap();
+        assert!(polar_json.contains("\"param\":"));
+        assert!(polar_json.contains("\"r\":"));
+
+        // Parametric: x(t) = 2*t, y(t) = t^2 at t = 3 -> x = 6, y = 9, dy/dx = 3
+        let param = trace_2d(Trace2dInput {
+            expr: "2*t".to_string(),
+            mode: "param".to_string(),
+            expr_y: "t^2".to_string(),
+            params: HashMap::new(),
+            x: 3.0,
+            y: None,
+            x_min: 0.0,
+            x_max: 5.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        })
+        .unwrap();
+        assert!(param.ok);
+        assert!((param.param.expect("expected parametric t") - 3.0).abs() < 1e-12);
+        assert!(param.r.is_none());
+        assert!((param.x - 6.0).abs() < 1e-12);
+        assert!((param.y - 9.0).abs() < 1e-12);
+        assert!((param.dy.expect("expected parametric dy/dx") - 3.0).abs() < 1e-4);
+
+        let param_json = serde_json::to_string(&param).unwrap();
+        assert!(param_json.contains("\"param\":3.0"));
+        assert!(!param_json.contains("\"r\":"));
+
+        // Cartesian output omits optional param and r for backwards-compatible JSON
+        let cart = trace_2d(Trace2dInput {
+            expr: "x^2".to_string(),
+            mode: "cart".to_string(),
+            expr_y: String::new(),
+            params: HashMap::new(),
+            x: 2.0,
+            y: None,
+            x_min: -5.0,
+            x_max: 5.0,
+            snap_points: vec![],
+            snap_radius: 0.0,
+        })
+        .unwrap();
+        assert!(cart.param.is_none());
+        assert!(cart.r.is_none());
+        let cart_json = serde_json::to_string(&cart).unwrap();
+        assert!(!cart_json.contains("\"param\""));
+        assert!(!cart_json.contains("\"r\""));
     }
 }

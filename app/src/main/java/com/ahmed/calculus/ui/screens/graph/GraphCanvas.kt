@@ -72,6 +72,7 @@ import com.ahmed.calculus.core.rust.Eval3dResult
 import com.ahmed.calculus.core.rust.NyquistData
 import com.ahmed.calculus.core.rust.PhaseData
 import com.ahmed.calculus.core.rust.Point2D
+import com.ahmed.calculus.core.rust.Trace2dResult
 import com.ahmed.calculus.ui.theme.LocalCalculusDesignTokens
 import com.ahmed.calculus.ui.theme.LocalUiStrings
 import kotlinx.coroutines.Job
@@ -503,10 +504,10 @@ fun GraphCanvas(
 
         // Trace coordinate readout badge
         val trace = state.traceResult
-        if (state.traceMode && trace != null && trace.ok &&
+        val tracedCurve = activeTraceCurve(state)
+        if (trace != null && tracedCurve != null &&
             state.mode in setOf(GraphMode.TWO_D, GraphMode.IMPLICIT, GraphMode.POLAR, GraphMode.PARAM)
         ) {
-            val snapTag = GraphHitTest.formatKindLabel(trace.snapped?.kind, isPortuguese)
             Surface(
                 modifier = Modifier
                     .align(Alignment.TopStart)
@@ -516,10 +517,13 @@ fun GraphCanvas(
                 color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
                 tonalElevation = 3.dp
             ) {
-                val dyStr = trace.dy?.let { "  f'=${fmtCompact(it)}" }.orEmpty()
-                val prefix = if (snapTag != null) "[$snapTag] " else ""
                 Text(
-                    text = "${prefix}x=${fmtCompact(trace.x)}  y=${fmtCompact(trace.y)}$dyStr",
+                    text = formatTraceReadout(
+                        mode = state.mode,
+                        tracedCurve = tracedCurve,
+                        trace = trace,
+                        isPortuguese = isPortuguese
+                    ),
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -723,6 +727,46 @@ private fun niceStep(span: Double, targetTicks: Int = 6): Double {
         else -> 10.0
     }
     return nice * base
+}
+
+internal fun activeTraceCurve(state: GraphUiState): GraphCurveEntry? {
+    val trace = state.traceResult ?: return null
+    val curveId = state.traceCurveId ?: return null
+    if (!state.traceMode || !trace.ok) return null
+    return state.curves.firstOrNull { it.id == curveId && it.visible }
+}
+
+internal fun formatTraceReadout(
+    mode: GraphMode,
+    tracedCurve: GraphCurveEntry,
+    trace: Trace2dResult,
+    isPortuguese: Boolean
+): String {
+    val snapTag = GraphHitTest.formatKindLabel(trace.snapped?.kind, isPortuguese)
+    val prefix = if (snapTag != null) "[$snapTag] " else ""
+    val isImplicitCurve = mode == GraphMode.IMPLICIT ||
+        GraphExprHelper.toCurveSpec(tracedCurve, mode)?.mode == "implicit"
+
+    return when {
+        mode == GraphMode.POLAR -> {
+            val thetaPart = trace.param?.let { "θ=${fmtCompact(it)}  " }.orEmpty()
+            val rPart = trace.r?.let { "r=${fmtCompact(it)}  " }.orEmpty()
+            "${prefix}${thetaPart}${rPart}x=${fmtCompact(trace.x)}  y=${fmtCompact(trace.y)}"
+        }
+        mode == GraphMode.PARAM -> {
+            val tPart = trace.param?.let { "t=${fmtCompact(it)}  " }.orEmpty()
+            val dyPart = trace.dy?.let { "  dy/dx=${fmtCompact(it)}" }.orEmpty()
+            "${prefix}${tPart}x=${fmtCompact(trace.x)}  y=${fmtCompact(trace.y)}$dyPart"
+        }
+        isImplicitCurve -> {
+            val dyPart = trace.dy?.let { "  dy/dx=${fmtCompact(it)}" }.orEmpty()
+            "${prefix}x=${fmtCompact(trace.x)}  y=${fmtCompact(trace.y)}$dyPart"
+        }
+        else -> {
+            val dyPart = trace.dy?.let { "  f'=${fmtCompact(it)}" }.orEmpty()
+            "${prefix}x=${fmtCompact(trace.x)}  y=${fmtCompact(trace.y)}$dyPart"
+        }
+    }
 }
 
 private fun fmtCompact(v: Double): String {
@@ -1120,7 +1164,8 @@ private fun DrawScope.draw2dScene(
 
     // Trace crosshair
     val trace = state.traceResult
-    if (state.traceMode && trace != null && trace.ok && trace.x.isFinite() && trace.y.isFinite()) {
+    val tracedCurve = activeTraceCurve(state)
+    if (trace != null && tracedCurve != null && trace.x.isFinite() && trace.y.isFinite()) {
         val tp = GraphHitTest.worldToScreen(trace.x, trace.y, size, vp)
         drawLine(
             color = axisColor.copy(alpha = 0.55f),

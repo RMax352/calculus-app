@@ -200,4 +200,35 @@ class RustModelsTest {
         val interactiveReq = ControlRequest(kind = "phase", dx = "-y", dy = "x", interactive = true)
         assertTrue(interactiveReq.toJsonString().contains("\"interactive\":true"))
     }
+
+    @Test
+    fun parseTrace2dOutput_parsesOptionalParamAndRadius() {
+        val polarJson = """{"ok":true,"x":-1.0,"y":-1.732,"dy":null,"snapped":null,"param":1.04719755,"r":-2.0}"""
+        val polar = RustBridge.parseTrace2dOutput(polarJson)
+        assertTrue(polar.ok)
+        assertEquals(-1.0, polar.x, 1e-12)
+        assertEquals(-1.732, polar.y, 1e-12)
+        assertNull(polar.dy)
+        assertEquals(1.04719755, polar.param!!, 1e-8)
+        assertEquals(-2.0, polar.r!!, 1e-12)
+
+        val paramJson = """{"ok":true,"x":6.0,"y":9.0,"dy":3.0,"snapped":null,"param":3.0}"""
+        val param = RustBridge.parseTrace2dOutput(paramJson)
+        assertTrue(param.ok)
+        assertEquals(3.0, param.param!!, 1e-12)
+        assertNull(param.r)
+        assertEquals(3.0, param.dy!!, 1e-12)
+
+        val legacyJson = """{"ok":true,"x":2.0,"y":4.0,"dy":4.0,"snapped":null}"""
+        val legacy = RustBridge.parseTrace2dOutput(legacyJson)
+        assertTrue(legacy.ok)
+        assertNull(legacy.param)
+        assertNull(legacy.r)
+
+        val explicitNullJson = """{"ok":true,"x":2.0,"y":4.0,"dy":null,"snapped":null,"param":null,"r":null}"""
+        val explicitNull = RustBridge.parseTrace2dOutput(explicitNullJson)
+        assertTrue(explicitNull.ok)
+        assertNull(explicitNull.param)
+        assertNull(explicitNull.r)
+    }
 }
