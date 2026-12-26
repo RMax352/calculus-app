@@ -46,9 +46,7 @@ fun CalculusTheme(
         settings.useDynamicColor,
         systemDark
     ) {
-        val useDynamic = settings.useDynamicColor &&
-            dynamicSupported &&
-            settings.themeMode.supportsDynamicColor
+        val useDynamic = dynamicSupported && settings.isDynamicColorActive(dynamicSupported)
         when (settings.themeMode) {
             ThemeMode.TRUE_OLED -> {
                 val base = if (useDynamic) {

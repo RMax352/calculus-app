@@ -4,6 +4,7 @@ import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.sympy.SympyBridge
 import com.ahmed.calculus.core.sympy.SympyResult
+import com.ahmed.calculus.core.text.SearchNormalizer
 import com.ahmed.calculus.ui.screens.tools.ActiveEditorField
 import com.ahmed.calculus.ui.screens.tools.BeamLoad
 import com.ahmed.calculus.ui.screens.tools.BeamLoadKind
@@ -152,6 +153,16 @@ class ToolsCatalogTest {
         assertTrue(ToolsCatalog.search("suvat", isPt = true).any { it.id == ToolId.KINEMATICS })
         assertTrue(ToolsCatalog.search("inflexão", isPt = true).any { it.id == ToolId.FUNC_ANALYZE })
         assertTrue(ToolsCatalog.search("autovalores", isPt = true).any { it.id == ToolId.MATRIX })
+
+        // Shared NFD normalizer & multi-token accent-insensitive matching
+        assertEquals(
+            SearchNormalizer.normalize("  Integração  de  Potência  "),
+            ToolsCatalog.normalizeQuery("  Integração  de  Potência  ")
+        )
+        assertEquals("integracao", ToolsCatalog.normalizeQuery("Integração"))
+        assertTrue(ToolsCatalog.search("estatistica media", isPt = true).any { it.id == ToolId.STATS })
+        assertTrue(ToolsCatalog.search("conversor potencia", isPt = true).any { it.id == ToolId.UNITS })
+        assertTrue(ToolsCatalog.search("calculo avancado serie", isPt = true).any { it.id == ToolId.TAYLOR_FOURIER })
 
         assertTrue(ToolsCatalog.search("zzzzzz_nonexistent_tool", isPt = true).isEmpty())
     }

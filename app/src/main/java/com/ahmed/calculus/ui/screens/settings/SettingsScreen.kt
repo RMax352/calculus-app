@@ -203,9 +203,11 @@ fun SettingsScreen(
                     }
 
                     val canUseDynamicColor = settings.themeMode.supportsDynamicColor
-                    val canUseSeedPalette = settings.themeMode.supportsSeedPalette
+                    val canSelectSeedPalette = settings.themeMode.supportsSeedPalette
+                    val dynamicColorActive = settings.isDynamicColorActive(dynamicSupported)
+                    val seedPaletteActive = settings.isSeedPaletteActive(dynamicSupported)
 
-                    if (!canUseDynamicColor || !canUseSeedPalette) {
+                    if (!canUseDynamicColor || !canSelectSeedPalette) {
                         Text(
                             text = strings.settingsDarkEmeraldPaletteNote,
                             style = MaterialTheme.typography.bodySmall,
@@ -254,12 +256,19 @@ fun SettingsScreen(
                     Text(
                         text = strings.settingsPalette,
                         style = MaterialTheme.typography.titleSmall,
-                        modifier = Modifier.alpha(if (canUseSeedPalette) 1f else 0.45f)
+                        modifier = Modifier.alpha(if (seedPaletteActive) 1f else 0.45f)
                     )
+                    if (dynamicColorActive) {
+                        Text(
+                            text = strings.settingsDynamicColorPaletteNote,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .alpha(if (canUseSeedPalette) 1f else 0.45f)
+                            .alpha(if (seedPaletteActive) 1f else 0.45f)
                             .selectableGroup(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -270,7 +279,7 @@ fun SettingsScreen(
                             SeedPalette.AMBER to strings.paletteAmber
                         )
                         for ((palette, label) in palettes) {
-                            val selected = settings.seedPalette == palette
+                            val selected = seedPaletteActive && settings.seedPalette == palette
                             Column(
                                 modifier = Modifier
                                     .weight(1f)
@@ -278,7 +287,7 @@ fun SettingsScreen(
                                     .clip(RoundedCornerShape(14.dp))
                                     .selectable(
                                         selected = selected,
-                                        enabled = canUseSeedPalette,
+                                        enabled = canSelectSeedPalette,
                                         role = Role.RadioButton,
                                         onClick = {
                                             scope.launch {
