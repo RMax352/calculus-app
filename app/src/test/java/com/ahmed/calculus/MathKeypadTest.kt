@@ -266,4 +266,25 @@ class MathKeypadTest {
         assertEquals("\\cosh", trigFuncLatex("cos", inv = false, hyp = true))
         assertEquals("\\tanh^{-1}", trigFuncLatex("tan", inv = true, hyp = true))
     }
+
+    @Test
+    fun drawerKeyAndMicroHintLatexTextSizeSp_coverAllBranches() {
+        // drawerKeyLatexTextSizeSp branches
+        assertEquals(12.5f, drawerKeyLatexTextSizeSp("\\frac{\\square}{\\square}"), 0.001f)
+        assertEquals(12.5f, drawerKeyLatexTextSizeSp("\\int"), 0.001f)
+        assertEquals(12.5f, drawerKeyLatexTextSizeSp("\\sum"), 0.001f)
+        assertEquals(13.5f, drawerKeyLatexTextSizeSp("\\sqrt{\\square}"), 0.001f)
+        assertEquals(12.5f, drawerKeyLatexTextSizeSp("\\sin^{-1}"), 0.001f)
+        assertEquals(16f, drawerKeyLatexTextSizeSp("x"), 0.001f)
+        assertEquals(16f, drawerKeyLatexTextSizeSp("ln"), 0.001f)
+        assertEquals(14.5f, drawerKeyLatexTextSizeSp("\\sin"), 0.001f)
+        assertEquals(14.5f, drawerKeyLatexTextSizeSp("x^{2}"), 0.001f)
+
+        // microHintLatexTextSizeSp branches
+        assertEquals(8.5f, microHintLatexTextSizeSp("\\frac{d}{dt}"), 0.001f)
+        assertEquals(8.5f, microHintLatexTextSizeSp("\\int_{a}^{b}"), 0.001f)
+        assertEquals(9.5f, microHintLatexTextSizeSp("\\sqrt[3]{\\square}"), 0.001f)
+        assertEquals(10f, microHintLatexTextSizeSp("y"), 0.001f)
+        assertEquals(10f, microHintLatexTextSizeSp("x^{3}"), 0.001f)
+    }
 }

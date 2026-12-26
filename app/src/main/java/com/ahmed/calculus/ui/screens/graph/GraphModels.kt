@@ -696,15 +696,7 @@ object GraphExprHelper {
         return parts.mapNotNull { it.toDoubleOrNull() }
     }
 
-    fun toLatexDisplay(raw: String): String {
-        val trimmed = raw.trim()
-        if (trimmed.isEmpty()) return "\\square"
-        return runCatching {
-            val buf = ExprBuffer()
-            buf.setExpression(trimmed)
-            buf.toLatex(showCursor = false).ifBlank { "\\square" }
-        }.getOrElse { trimmed }
-    }
+    fun toLatexDisplay(raw: String): String = ExprBuffer.toLatexDisplay(raw)
 
     fun sanitizeIncomingExpr(raw: String): String {
         var s = raw.trim()

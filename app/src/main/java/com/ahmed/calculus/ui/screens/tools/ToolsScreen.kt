@@ -1792,7 +1792,7 @@ private fun MatrixCellBox(
                     maxLines = 1
                 )
             } else {
-                val cellTex = remember(cellText) { rawExprToLatex(cellText) }
+                val cellTex = remember(cellText) { ExprBuffer.toLatexDisplay(cellText) }
                 LatexView(
                     tex = cellTex,
                     textSizeSp = 14f,
@@ -2953,12 +2953,7 @@ private fun PracticeSection(
                             fontWeight = FontWeight.SemiBold
                         )
                         val cleanTex = remember(state.practiceProblemExpr) {
-                            runCatching {
-                                val raw = state.practiceProblemExpr.substringBefore('@')
-                                val buf = ExprBuffer()
-                                buf.setExpression(raw)
-                                buf.toLatex(showCursor = false)
-                            }.getOrElse { state.practiceProblemExpr }
+                            ExprBuffer.toLatexDisplay(state.practiceProblemExpr.substringBefore('@'))
                         }
                         Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                             LatexView(
@@ -3019,11 +3014,7 @@ private fun PracticeSection(
                         }
                         if (chk.expected.isNotBlank()) {
                             val expTex = remember(chk.expected) {
-                                runCatching {
-                                    val buf = ExprBuffer()
-                                    buf.setExpression(chk.expected)
-                                    buf.toLatex(showCursor = false)
-                                }.getOrElse { chk.expected }
+                                ExprBuffer.toLatexDisplay(chk.expected)
                             }
                             Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
                                 LatexView(
@@ -3081,16 +3072,6 @@ internal fun toolsQuickTokensFor(toolId: ToolId): List<QuickKeypadToken> = when 
         QuickKeypadToken("y", MathKeyToken.Variable("y"), latex = "y"),
         QuickKeypadToken("t", MathKeyToken.Variable("t"), latex = "t")
     )
-}
-
-internal fun rawExprToLatex(raw: String): String {
-    val trimmed = raw.trim()
-    if (trimmed.isBlank()) return "\\square"
-    return runCatching {
-        val buf = ExprBuffer()
-        buf.setExpression(trimmed)
-        buf.toLatex(showCursor = false).ifBlank { trimmed }
-    }.getOrElse { trimmed }
 }
 
 @Composable
@@ -3226,18 +3207,8 @@ private fun ClickableLatexField(
         if (isActive) {
             val active = activeEditorLatex.ifBlank { tokens.latexCursorTex }
             active to MathSpeechFormatter.fromLatex(activeEditorLatex.ifBlank { "\\square" }, isPortuguese)
-        } else if (rawExpr.isBlank()) {
-            "\\square" to MathSpeechFormatter.fromLatex("\\square", isPortuguese)
         } else {
-            runCatching {
-                val buf = ExprBuffer()
-                buf.setExpression(rawExpr)
-                val latex = buf.toLatex(showCursor = false).ifBlank { "\\square" }
-                val spoken = buf.toSpokenText(isPortuguese)
-                latex to spoken
-            }.getOrElse {
-                rawExpr to MathSpeechFormatter.fromLatex(rawExpr, isPortuguese)
-            }
+            ExprBuffer.toDisplayLatexAndSpoken(rawExpr, isPortuguese)
         }
     }
     val combinedDescription = if (fieldLabel.isNotBlank()) {

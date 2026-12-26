@@ -60,7 +60,6 @@ import androidx.compose.ui.window.PopupProperties
 import com.ahmed.calculus.core.expr.ConstKind
 import com.ahmed.calculus.core.expr.MathKeyToken
 import com.ahmed.calculus.core.expr.OpKind
-import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.settings.KeyShapeStyle
@@ -217,7 +216,7 @@ internal fun microHintLatexTextSizeSp(latex: String): Float = when {
 @Composable
 fun MathKeypad(
     modifier: Modifier = Modifier,
-    strings: UiStrings = AppStrings.PtBr,
+    strings: UiStrings = LocalUiStrings.current,
     keyShapeStyle: KeyShapeStyle = KeyShapeStyle.GEOMETRIC,
     hapticsEnabled: Boolean = true,
     showGraphKeys: Boolean = false,
@@ -230,7 +229,6 @@ fun MathKeypad(
     onSubmit: () -> Unit,
 ) {
     val haptic = LocalHapticFeedback.current
-    val strings = LocalUiStrings.current
     var activeCalcTab by rememberSaveable { mutableStateOf(CalcDrawerTab.ALGEBRA) }
     var activeGraphTab by rememberSaveable { mutableStateOf(GraphDrawerTab.FUNCTIONS) }
     var drawerExpanded by rememberSaveable { mutableStateOf(true) }

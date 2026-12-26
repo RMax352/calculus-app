@@ -59,6 +59,82 @@ class ToolsCatalogTest {
         }
     }
 
+    private fun assertValidCatalogLatex(context: String, text: String) {
+        assertEquals(
+            "Unbalanced \$ delimiters in $context: $text",
+            0,
+            text.count { it == '$' } % 2
+        )
+        assertFalse(
+            "Escaped prime \\' found in $context: $text",
+            text.contains("\\'")
+        )
+        assertFalse(
+            "Arabic leaked in $context: $text",
+            arabicRegex.containsMatchIn(text)
+        )
+    }
+
+    @Test
+    fun all15ToolsAndAll12PresetLists_haveValidLocalizedLatexAndDisplayFallbacks() {
+        ToolsCatalog.allTools.forEach { tool ->
+            assertValidCatalogLatex("${tool.id}.subtitleLatexPt", tool.subtitleLatexPt)
+            assertValidCatalogLatex("${tool.id}.subtitleLatexEn", tool.subtitleLatexEn)
+            val displayPt = tool.subtitleDisplay(isPt = true)
+            val displayEn = tool.subtitleDisplay(isPt = false)
+            assertTrue("PT subtitleDisplay blank for ${tool.id}", displayPt.isNotBlank())
+            assertTrue("EN subtitleDisplay blank for ${tool.id}", displayEn.isNotBlank())
+            assertEquals(tool.subtitleLatexPt.ifBlank { tool.subtitlePt }, displayPt)
+            assertEquals(tool.subtitleLatexEn.ifBlank { tool.subtitleEn }, displayEn)
+            assertValidCatalogLatex("${tool.id}.subtitleDisplay(pt)", displayPt)
+            assertValidCatalogLatex("${tool.id}.subtitleDisplay(en)", displayEn)
+        }
+
+        val exprPresetLists = listOf(
+            "analyzePresets" to ToolsCatalog.analyzePresets,
+            "taylorPresets" to ToolsCatalog.taylorPresets,
+            "fourierPresets" to ToolsCatalog.fourierPresets,
+            "tangentPresets" to ToolsCatalog.tangentPresets,
+            "areaPresets" to ToolsCatalog.areaPresets,
+            "complexPresets" to ToolsCatalog.complexPresets,
+            "statsPresets" to ToolsCatalog.statsPresets
+        )
+        val allPresetEntries: List<Pair<String, List<Array<String>>>> = exprPresetLists.map { (name, list) ->
+            name to list.map { arrayOf(it.labelPt, it.labelEn, it.labelLatexPt, it.labelLatexEn, it.displayLabel(true), it.displayLabel(false)) }
+        } + listOf(
+            "beamPresets" to ToolsCatalog.beamPresets.map { arrayOf(it.labelPt, it.labelEn, it.labelLatexPt, it.labelLatexEn, it.displayLabel(true), it.displayLabel(false)) },
+            "forcesPresets" to ToolsCatalog.forcesPresets.map { arrayOf(it.labelPt, it.labelEn, it.labelLatexPt, it.labelLatexEn, it.displayLabel(true), it.displayLabel(false)) },
+            "suvatPresets" to ToolsCatalog.suvatPresets.map { arrayOf(it.labelPt, it.labelEn, it.labelLatexPt, it.labelLatexEn, it.displayLabel(true), it.displayLabel(false)) },
+            "projectilePresets" to ToolsCatalog.projectilePresets.map { arrayOf(it.labelPt, it.labelEn, it.labelLatexPt, it.labelLatexEn, it.displayLabel(true), it.displayLabel(false)) },
+            "unitPresets" to ToolsCatalog.unitPresets.map { arrayOf(it.labelPt, it.labelEn, it.labelLatexPt, it.labelLatexEn, it.displayLabel(true), it.displayLabel(false)) }
+        )
+
+        assertEquals(12, allPresetEntries.size)
+        for ((listName, presets) in allPresetEntries) {
+            assertTrue("$listName must not be empty", presets.isNotEmpty())
+            presets.forEachIndexed { idx, fields ->
+                val labelPt = fields[0]
+                val labelEn = fields[1]
+                val latexPt = fields[2]
+                val latexEn = fields[3]
+                val displayPt = fields[4]
+                val displayEn = fields[5]
+                assertTrue("$listName[$idx].labelPt blank", labelPt.isNotBlank())
+                assertTrue("$listName[$idx].labelEn blank", labelEn.isNotBlank())
+                assertTrue("$listName[$idx].displayLabel(pt) blank", displayPt.isNotBlank())
+                assertTrue("$listName[$idx].displayLabel(en) blank", displayEn.isNotBlank())
+                assertEquals(latexPt.ifBlank { labelPt }, displayPt)
+                assertEquals(latexEn.ifBlank { labelEn }, displayEn)
+                assertValidCatalogLatex("$listName[$idx].labelPt", labelPt)
+                assertValidCatalogLatex("$listName[$idx].labelEn", labelEn)
+                assertValidCatalogLatex("$listName[$idx].labelLatexPt", latexPt)
+                assertValidCatalogLatex("$listName[$idx].labelLatexEn", latexEn)
+                assertValidCatalogLatex("$listName[$idx].displayLabel(pt)", displayPt)
+                assertValidCatalogLatex("$listName[$idx].displayLabel(en)", displayEn)
+            }
+        }
+    }
+
     @Test
     fun searchMatchesPtBrEnAndAccentInsensitiveKeywords() {
         assertEquals(15, ToolsCatalog.search("", isPt = true).size)

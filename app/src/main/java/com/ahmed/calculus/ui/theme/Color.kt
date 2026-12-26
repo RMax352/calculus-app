@@ -83,36 +83,6 @@ val EmeraldLightScheme = lightColorScheme(
     onError = Color(0xFFFFFFFF)
 )
 
-val EmeraldDarkScheme = darkColorScheme(
-    primary = Color(0xFF7ED9AF),
-    onPrimary = Color(0xFF003824),
-    primaryContainer = Color(0xFF005236),
-    onPrimaryContainer = Color(0xFF9DF5CA),
-    secondary = Color(0xFFB2CCBD),
-    onSecondary = Color(0xFF1E352A),
-    secondaryContainer = Color(0xFF344B40),
-    onSecondaryContainer = Color(0xFFCEE9D9),
-    tertiary = Color(0xFFFFA451),
-    onTertiary = Color(0xFF4B2100),
-    tertiaryContainer = Color(0xFF6B3200),
-    onTertiaryContainer = Color(0xFFFFDCC2),
-    background = Color(0xFF0F1512),
-    onBackground = Color(0xFFDFE4DF),
-    surface = Color(0xFF0F1512),
-    onSurface = Color(0xFFDFE4DF),
-    surfaceVariant = Color(0xFF404943),
-    onSurfaceVariant = Color(0xFFC0C9C1),
-    surfaceContainerLowest = Color(0xFF0A0F0D),
-    surfaceContainerLow = Color(0xFF171D19),
-    surfaceContainer = Color(0xFF1B211D),
-    surfaceContainerHigh = Color(0xFF252B27),
-    surfaceContainerHighest = Color(0xFF303632),
-    outline = Color(0xFF8A938C),
-    outlineVariant = Color(0xFF404943),
-    error = Color(0xFFFFB4AB),
-    onError = Color(0xFF690005)
-)
-
 /**
  * Signature Deep Forest Emerald theme (#003320 surface palette).
  */

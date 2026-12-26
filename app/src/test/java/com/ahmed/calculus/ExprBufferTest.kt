@@ -866,4 +866,32 @@ class ExprBufferTest {
             )
         }
     }
+
+    @Test
+    fun toLatexDisplayAndToDisplayLatexAndSpoken_handleBlankValidAndGraphParity() {
+        assertEquals("\\square", ExprBuffer.toLatexDisplay(""))
+        assertEquals("\\square", ExprBuffer.toLatexDisplay("   "))
+        assertEquals("\\square", GraphExprHelper.toLatexDisplay("   "))
+
+        val (blankTexPt, blankSpokenPt) = ExprBuffer.toDisplayLatexAndSpoken("   ", isPortuguese = true)
+        assertEquals("\\square", blankTexPt)
+        assertTrue("Blank spoken PT must not be blank", blankSpokenPt.isNotBlank())
+
+        val (blankTexEn, blankSpokenEn) = ExprBuffer.toDisplayLatexAndSpoken("", isPortuguese = false)
+        assertEquals("\\square", blankTexEn)
+        assertTrue("Blank spoken EN must not be blank", blankSpokenEn.isNotBlank())
+
+        val samples = listOf("x^2 + 1", "sin(x)/x", " 2*x^3 - 3*x ", "1/2")
+        for (raw in samples) {
+            val expectedBuf = ExprBuffer().apply { setExpression(raw.trim()) }
+            val expectedLatex = expectedBuf.toLatex(showCursor = false)
+            val expectedSpokenPt = expectedBuf.toSpokenText(isPortuguese = true)
+            val expectedSpokenEn = expectedBuf.toSpokenText(isPortuguese = false)
+
+            assertEquals(expectedLatex, ExprBuffer.toLatexDisplay(raw))
+            assertEquals(expectedLatex, GraphExprHelper.toLatexDisplay(raw))
+            assertEquals(expectedLatex to expectedSpokenPt, ExprBuffer.toDisplayLatexAndSpoken(raw, isPortuguese = true))
+            assertEquals(expectedLatex to expectedSpokenEn, ExprBuffer.toDisplayLatexAndSpoken(raw, isPortuguese = false))
+        }
+    }
 }

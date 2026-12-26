@@ -1416,5 +1416,31 @@ class ExprBuffer {
 
     companion object {
         private val KNOWN_FUNCS: Set<String> = MathFunctionRegistry.KNOWN_FUNCS
+
+        fun toLatexDisplay(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) return "\\square"
+            return runCatching {
+                val buf = ExprBuffer()
+                buf.setExpression(trimmed)
+                buf.toLatex(showCursor = false).ifBlank { "\\square" }
+            }.getOrElse { trimmed }
+        }
+
+        fun toDisplayLatexAndSpoken(raw: String, isPortuguese: Boolean): Pair<String, String> {
+            val trimmed = raw.trim()
+            if (trimmed.isEmpty()) {
+                return "\\square" to MathSpeechFormatter.fromLatex("\\square", isPortuguese)
+            }
+            return runCatching {
+                val buf = ExprBuffer()
+                buf.setExpression(trimmed)
+                val latex = buf.toLatex(showCursor = false).ifBlank { "\\square" }
+                val spoken = buf.toSpokenText(isPortuguese)
+                latex to spoken
+            }.getOrElse {
+                trimmed to MathSpeechFormatter.fromLatex(trimmed, isPortuguese)
+            }
+        }
     }
 }
