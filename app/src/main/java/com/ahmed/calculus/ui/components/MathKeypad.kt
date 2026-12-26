@@ -8,9 +8,14 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -66,6 +71,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -1257,6 +1263,11 @@ private fun LayerControlBar(
     }
 }
 
+internal val LAYER_TAB_BAR_CORNER_RADIUS: Dp = 18.dp
+internal val LAYER_TAB_PILL_INSET: Dp = 3.dp
+internal val LAYER_TAB_PILL_INNER_GAP: Dp = 1.dp
+internal val LAYER_TAB_PILL_CORNER_RADIUS: Dp = LAYER_TAB_BAR_CORNER_RADIUS - LAYER_TAB_PILL_INSET
+
 @Composable
 private fun SegmentedLayerTabs(
     tabs: List<Pair<String, String>>,
@@ -1268,46 +1279,62 @@ private fun SegmentedLayerTabs(
 ) {
     val colors = MaterialTheme.colorScheme
     val border = LocalCalculusColors.current.subtleBorder
+    val outerShape = RoundedCornerShape(LAYER_TAB_BAR_CORNER_RADIUS)
+    val pillShape = RoundedCornerShape(LAYER_TAB_PILL_CORNER_RADIUS)
+    val indication = LocalIndication.current
 
     Surface(
         modifier = modifier,
-        shape = RoundedCornerShape(18.dp),
+        shape = outerShape,
         color = colors.surfaceContainer,
         border = BorderStroke(1.dp, border)
     ) {
         Row(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(horizontal = 2.dp),
-            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                .clip(outerShape)
+                .selectableGroup(),
             verticalAlignment = Alignment.CenterVertically
         ) {
             tabs.forEachIndexed { index, (label, tag) ->
                 val selected = index == selectedIndex && drawerExpanded
                 val bg = if (selected) colors.primaryContainer else Color.Transparent
                 val fg = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
-                Surface(
-                    onClick = { onSelectTab(index) },
+                val startPad = if (index == 0) LAYER_TAB_PILL_INSET else LAYER_TAB_PILL_INNER_GAP
+                val endPad = if (index == tabs.lastIndex) LAYER_TAB_PILL_INSET else LAYER_TAB_PILL_INNER_GAP
+                val interactionSource = remember { MutableInteractionSource() }
+                Box(
                     modifier = Modifier
                         .weight(1f)
                         .height(metrics.tabButtonHeight)
-                        .testTag(tag),
-                    shape = RoundedCornerShape(16.dp),
-                    color = bg,
-                    contentColor = fg
-                ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 4.dp)
-                    ) {
-                        Text(
-                            text = label,
-                            style = layerTabTextStyle(selected, MaterialTheme.typography),
-                            maxLines = 1,
-                            softWrap = false,
-                            overflow = TextOverflow.Ellipsis
+                        .testTag(tag)
+                        .selectable(
+                            selected = selected,
+                            interactionSource = interactionSource,
+                            indication = null,
+                            role = Role.Tab,
+                            onClick = { onSelectTab(index) }
                         )
-                    }
+                        .padding(
+                            start = startPad,
+                            end = endPad,
+                            top = LAYER_TAB_PILL_INSET,
+                            bottom = LAYER_TAB_PILL_INSET
+                        )
+                        .clip(pillShape)
+                        .background(bg)
+                        .indication(interactionSource, indication),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        style = layerTabTextStyle(selected, MaterialTheme.typography),
+                        color = fg,
+                        maxLines = 1,
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 4.dp)
+                    )
                 }
             }
         }

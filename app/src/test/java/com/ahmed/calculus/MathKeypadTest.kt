@@ -54,6 +54,19 @@ class MathKeypadTest {
                 )
             }
         }
+        val metrics = keypadLayoutMetricsFor(KeyShapeStyle.GEOMETRIC, isDrawerOpen = true)
+        assertEquals(
+            LAYER_TAB_BAR_CORNER_RADIUS - LAYER_TAB_PILL_INSET,
+            LAYER_TAB_PILL_CORNER_RADIUS
+        )
+        assertTrue(
+            "Segmented tab pill inset must leave room for the 1dp outer border",
+            LAYER_TAB_PILL_INSET >= 2.dp
+        )
+        assertTrue(
+            "Visual pill height must sit strictly inside the outer bar height",
+            metrics.layerControlBarHeight - LAYER_TAB_PILL_INSET * 2 < metrics.layerControlBarHeight
+        )
     }
 
     @Test
