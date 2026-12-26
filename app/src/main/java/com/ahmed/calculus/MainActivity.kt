@@ -23,6 +23,8 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import java.util.concurrent.atomic.AtomicBoolean
 
 private class AppRuntime(private val appContext: Context) {
@@ -46,7 +48,14 @@ private class AppRuntime(private val appContext: Context) {
         if (!prewarmStarted.compareAndSet(false, true)) return
         JLatexMathInitializer.initAsync(appContext)
         translatorDeferred.start()
-        sympyBridge.ensureStarted()
+        ioScope.launch {
+            delay(SYMPY_PREWARM_DELAY_MS)
+            sympyBridge.ensureStarted()
+        }
+    }
+
+    private companion object {
+        const val SYMPY_PREWARM_DELAY_MS = 1_500L
     }
 }
 
