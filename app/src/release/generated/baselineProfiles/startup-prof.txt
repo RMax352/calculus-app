@@ -9,9 +9,7 @@
 # App cold-start classes
 Lcom/ahmed/calculus/AppRuntime$translatorDeferred$1;
 Lcom/ahmed/calculus/AppRuntime;
-Lcom/ahmed/calculus/CalculusAppKt$CalculusApp$1$1$1$1$2;
-Lcom/ahmed/calculus/CalculusAppKt$CalculusApp$1$1$1$1$4;
-Lcom/ahmed/calculus/CalculusAppKt$CalculusApp$1$1$1$1;
+Lcom/ahmed/calculus/CalculusAppKt$CalculusApp$1$1$1$2;
 Lcom/ahmed/calculus/CalculusAppKt$CalculusApp$1$1$1;
 Lcom/ahmed/calculus/CalculusAppKt$CalculusApp$1$1$2$1$1$1;
 Lcom/ahmed/calculus/CalculusAppKt$CalculusApp$1$1$2$1$1$2;
@@ -24,7 +22,6 @@ Lcom/ahmed/calculus/CalculusAppKt$CalculusApp$1$1$openDrawer$1$1$1;
 Lcom/ahmed/calculus/CalculusAppKt$CalculusApp$1$1;
 Lcom/ahmed/calculus/CalculusAppKt$CalculusApp$1;
 Lcom/ahmed/calculus/CalculusAppKt;
-Lcom/ahmed/calculus/DrawerEntry;
 Lcom/ahmed/calculus/MainActivity$Companion;
 Lcom/ahmed/calculus/MainActivity$onCreate$1$1$1;
 Lcom/ahmed/calculus/MainActivity$onCreate$1$2$1;
@@ -193,8 +190,6 @@ Lcom/ahmed/calculus/ui/screens/calculator/CalculatorViewModel;
 Lcom/ahmed/calculus/ui/screens/calculator/CalculatorViewModelKt;
 Lcom/ahmed/calculus/ui/screens/calculator/ComposableSingletons$CalculatorScreenKt$lambda-1$1;
 Lcom/ahmed/calculus/ui/screens/calculator/ComposableSingletons$CalculatorScreenKt;
-Lcom/ahmed/calculus/ui/theme/AdaptiveLayoutKt$ProvideAdaptiveLayout$1$1;
-Lcom/ahmed/calculus/ui/theme/AdaptiveLayoutKt$ProvideAdaptiveLayout$1;
 Lcom/ahmed/calculus/ui/theme/AdaptiveLayoutKt;
 Lcom/ahmed/calculus/ui/theme/AdaptiveLayoutState;
 Lcom/ahmed/calculus/ui/theme/CalculusColors;

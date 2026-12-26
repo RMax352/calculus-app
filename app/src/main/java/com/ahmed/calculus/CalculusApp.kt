@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -32,7 +33,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,6 +45,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -55,6 +59,7 @@ import com.ahmed.calculus.core.handoff.GraphHandoffPayload
 import com.ahmed.calculus.core.history.HistoryRepository
 import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.i18n.Translator
+import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.core.settings.SettingsRepository
 import com.ahmed.calculus.core.sympy.SympyBridge
@@ -72,6 +77,7 @@ import com.ahmed.calculus.ui.theme.ProvideAdaptiveLayout
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 
 internal object Routes {
     const val CALCULATOR = "calculator"
@@ -160,6 +166,24 @@ private data class DrawerEntry(
     val icon: ImageVector
 )
 
+private const val DRAWER_DRAG_EPSILON_PX = 0.5f
+
+internal fun shouldComposeDrawerBody(
+    isOpen: Boolean,
+    isAnimationRunning: Boolean,
+    targetValue: DrawerValue,
+    currentOffset: Float,
+    drawerWidthPx: Float
+): Boolean {
+    if (isOpen || isAnimationRunning || targetValue != DrawerValue.Closed) {
+        return true
+    }
+    if (currentOffset.isNaN() || drawerWidthPx <= 0f) {
+        return false
+    }
+    return abs(currentOffset) < drawerWidthPx - DRAWER_DRAG_EPSILON_PX
+}
+
 @Composable
 fun CalculusApp(
     settings: AppSettings,
@@ -184,7 +208,6 @@ fun CalculusApp(
         }
 
         val strings = AppStrings.forLanguage(settings.language.code)
-        val calcColors = LocalCalculusColors.current
 
         val navigator: CalculusNavigator = remember(navController) {
             NavControllerCalculusNavigator(navController)
@@ -208,16 +231,6 @@ fun CalculusApp(
             }
         }
 
-        val drawerEntries = remember(strings) {
-            listOf(
-                DrawerEntry(Routes.CALCULATOR, strings.navCalculator, Icons.Rounded.Calculate),
-                DrawerEntry(Routes.GRAPH, strings.navGraph, Icons.AutoMirrored.Rounded.ShowChart),
-                DrawerEntry(Routes.TOOLS, strings.navTools, Icons.Rounded.Build),
-                DrawerEntry(Routes.LIBRARY, strings.navLibrary, Icons.Rounded.Bookmarks),
-                DrawerEntry(Routes.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
-            )
-        }
-
         val calculatorViewModel: CalculatorViewModel = viewModel(
             factory = CalculatorViewModel.Factory(
                 sympyBridge = sympyBridge,
@@ -232,69 +245,32 @@ fun CalculusApp(
             drawerState = drawerState,
             gesturesEnabled = currentRoute != Routes.GRAPH,
             drawerContent = {
+                var drawerWidthPx by remember { mutableFloatStateOf(0f) }
+                val composeDrawerBody by remember(drawerState) {
+                    derivedStateOf {
+                        shouldComposeDrawerBody(
+                            isOpen = drawerState.isOpen,
+                            isAnimationRunning = drawerState.isAnimationRunning,
+                            targetValue = drawerState.targetValue,
+                            currentOffset = drawerState.currentOffset,
+                            drawerWidthPx = drawerWidthPx
+                        )
+                    }
+                }
                 ModalDrawerSheet(
+                    modifier = Modifier.onSizeChanged { drawerWidthPx = it.width.toFloat() },
                     drawerContainerColor = MaterialTheme.colorScheme.surfaceContainerLow,
                     drawerShape = RoundedCornerShape(topEnd = 28.dp, bottomEnd = 28.dp)
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .statusBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
-                    ) {
-                        Text(
-                            text = strings.appName,
-                            style = MaterialTheme.typography.displaySmall,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                    if (composeDrawerBody) {
+                        DeferredDrawerBody(
+                            strings = strings,
+                            currentRoute = currentRoute,
+                            sympyBridge = sympyBridge,
+                            onNavigateToRoute = navigateToRoute
                         )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        DrawerSympyReadinessRow(
-                            isSympyReadyFlow = sympyBridge.isReady,
-                            readyText = strings.sympyReady,
-                            loadingText = strings.sympyLoading
-                        )
-                    }
-
-                    HorizontalDivider(
-                        modifier = Modifier.padding(horizontal = 16.dp),
-                        color = calcColors.subtleBorder
-                    )
-                    Spacer(modifier = Modifier.height(10.dp))
-
-                    for (entry in drawerEntries) {
-                        NavigationDrawerItem(
-                            icon = {
-                                Icon(
-                                    imageVector = entry.icon,
-                                    contentDescription = entry.label
-                                )
-                            },
-                            label = {
-                                Text(
-                                    text = entry.label,
-                                    style = MaterialTheme.typography.titleSmall
-                                )
-                            },
-                            selected = currentRoute == entry.route,
-                            onClick = { navigateToRoute(entry.route) },
-                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.weight(1f))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Spacer(modifier = Modifier.width(2.dp))
-                        Text(
-                            text = "100% Offline • Rust + SymPy",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    } else {
+                        Spacer(modifier = Modifier.fillMaxWidth())
                     }
                 }
             }
@@ -379,6 +355,86 @@ fun CalculusApp(
             }
         }
         }
+    }
+}
+
+@Composable
+private fun ColumnScope.DeferredDrawerBody(
+    strings: UiStrings,
+    currentRoute: String,
+    sympyBridge: SympyBridge,
+    onNavigateToRoute: (String) -> Unit
+) {
+    val calcColors = LocalCalculusColors.current
+    val drawerEntries = remember(strings) {
+        listOf(
+            DrawerEntry(Routes.CALCULATOR, strings.navCalculator, Icons.Rounded.Calculate),
+            DrawerEntry(Routes.GRAPH, strings.navGraph, Icons.AutoMirrored.Rounded.ShowChart),
+            DrawerEntry(Routes.TOOLS, strings.navTools, Icons.Rounded.Build),
+            DrawerEntry(Routes.LIBRARY, strings.navLibrary, Icons.Rounded.Bookmarks),
+            DrawerEntry(Routes.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
+        )
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+    ) {
+        Text(
+            text = strings.appName,
+            style = MaterialTheme.typography.displaySmall,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.primary
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        DrawerSympyReadinessRow(
+            isSympyReadyFlow = sympyBridge.isReady,
+            readyText = strings.sympyReady,
+            loadingText = strings.sympyLoading
+        )
+    }
+
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 16.dp),
+        color = calcColors.subtleBorder
+    )
+    Spacer(modifier = Modifier.height(10.dp))
+
+    for (entry in drawerEntries) {
+        NavigationDrawerItem(
+            icon = {
+                Icon(
+                    imageVector = entry.icon,
+                    contentDescription = entry.label
+                )
+            },
+            label = {
+                Text(
+                    text = entry.label,
+                    style = MaterialTheme.typography.titleSmall
+                )
+            },
+            selected = currentRoute == entry.route,
+            onClick = { onNavigateToRoute(entry.route) },
+            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+        )
+    }
+
+    Spacer(modifier = Modifier.weight(1f))
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Spacer(modifier = Modifier.width(2.dp))
+        Text(
+            text = "100% Offline • Rust + SymPy",
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

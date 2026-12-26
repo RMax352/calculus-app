@@ -1,5 +1,6 @@
 package com.ahmed.calculus
 
+import androidx.compose.material3.DrawerValue
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -215,5 +216,94 @@ class CalculusNavigationTest {
 
         assertTrue(nav.popCurrent())
         assertEquals(Routes.LIBRARY, nav.currentRoute)
+    }
+
+    @Test
+    fun deferredDrawerBody_isSkippedWhenClosedBeforeAndAfterLayout() {
+        assertFalse(
+            shouldComposeDrawerBody(
+                isOpen = false,
+                isAnimationRunning = false,
+                targetValue = DrawerValue.Closed,
+                currentOffset = Float.NaN,
+                drawerWidthPx = 0f
+            )
+        )
+        assertFalse(
+            shouldComposeDrawerBody(
+                isOpen = false,
+                isAnimationRunning = false,
+                targetValue = DrawerValue.Closed,
+                currentOffset = -945f,
+                drawerWidthPx = 945f
+            )
+        )
+        assertFalse(
+            shouldComposeDrawerBody(
+                isOpen = false,
+                isAnimationRunning = false,
+                targetValue = DrawerValue.Closed,
+                currentOffset = -944.7f,
+                drawerWidthPx = 945f
+            )
+        )
+        assertFalse(
+            shouldComposeDrawerBody(
+                isOpen = false,
+                isAnimationRunning = false,
+                targetValue = DrawerValue.Closed,
+                currentOffset = 945f,
+                drawerWidthPx = 945f
+            )
+        )
+    }
+
+    @Test
+    fun deferredDrawerBody_composesWhenOpenAnimatingTargetingOpenOrDragged() {
+        assertTrue(
+            shouldComposeDrawerBody(
+                isOpen = true,
+                isAnimationRunning = false,
+                targetValue = DrawerValue.Open,
+                currentOffset = 0f,
+                drawerWidthPx = 945f
+            )
+        )
+        assertTrue(
+            shouldComposeDrawerBody(
+                isOpen = false,
+                isAnimationRunning = true,
+                targetValue = DrawerValue.Closed,
+                currentOffset = -945f,
+                drawerWidthPx = 945f
+            )
+        )
+        assertTrue(
+            shouldComposeDrawerBody(
+                isOpen = false,
+                isAnimationRunning = false,
+                targetValue = DrawerValue.Open,
+                currentOffset = Float.NaN,
+                drawerWidthPx = 0f
+            )
+        )
+        assertTrue(
+            shouldComposeDrawerBody(
+                isOpen = false,
+                isAnimationRunning = false,
+                targetValue = DrawerValue.Closed,
+                currentOffset = -940f,
+                drawerWidthPx = 945f
+            )
+        )
+        assertTrue(
+            shouldComposeDrawerBody(
+                isOpen = false,
+                isAnimationRunning = false,
+                targetValue = DrawerValue.Closed,
+                currentOffset = 940f,
+                drawerWidthPx = 945f
+            )
+        )
     }
 }
