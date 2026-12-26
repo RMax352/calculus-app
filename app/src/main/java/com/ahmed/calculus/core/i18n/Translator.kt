@@ -301,14 +301,29 @@ class Translator(jsonString: String) {
             translateText(res.verificationText, lang).ifBlank { trCheck }
         }
 
+        val cleanErrPt = sanitizeZeroArabic(res.errorPt)
+        val cleanErrEn = sanitizeZeroArabic(res.errorEn)
+        val chosenErr = if (pt) cleanErrPt.ifBlank { cleanErrEn } else cleanErrEn.ifBlank { cleanErrPt }
+        val finalErrMsg = chosenErr.ifBlank { translateText(res.errorMessage, lang) }
+
+        val cleanHintPt = sanitizeZeroArabic(res.hintPt)
+        val cleanHintEn = sanitizeZeroArabic(res.hintEn)
+        val chosenHint = if (pt) cleanHintPt.ifBlank { cleanHintEn } else cleanHintEn.ifBlank { cleanHintPt }
+        val finalHintText = chosenHint.ifBlank { translateText(res.hintText, lang) }
+
         return res.copy(
             title = translateText(res.title, lang),
-            result = translateText(res.result, lang),
+            result = if (chosenErr.isNotBlank() && (!res.ok || res.error)) chosenErr else translateText(res.result, lang),
             check = trCheck,
             latex = sanitizeLatex(res.latex),
             rootsTex = sanitizeLatex(res.rootsTex),
             errRaw = translateText(res.errRaw, lang),
-            errorMessage = translateText(res.errorMessage, lang),
+            errorMessage = finalErrMsg,
+            errorPt = cleanErrPt,
+            errorEn = cleanErrEn,
+            hintText = finalHintText,
+            hintPt = cleanHintPt,
+            hintEn = cleanHintEn,
             problem = translateText(res.problem, lang),
             expected = translateText(res.expected, lang),
             steps = translatedSteps,

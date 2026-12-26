@@ -1433,7 +1433,8 @@ def run(kind, a="", b="", c="", d="", include_curves=True):
         out['latex'] = ''; out['result'] = 'غير معرّف (قسمة على صفر أو خارج مجال الدالة)'
     try: _roots_tex(out)
     except Exception: out.pop('rootsTex', None)
-    out = _terse(out)
+    if kind not in ('check', 'practice_hint', 'practice_reveal'):
+        out = _terse(out)
     if kind == 'smart' and not (isinstance(out.get('result'), str) and out['result'].strip()):
         out['result'] = 'مفيش ناتج للعملية دي. جرّب تكتب المسألة بشكل تاني.' if not out.get('ok') else 'النتيجة في الخطوات'
         out['latex'] = ''
@@ -1529,6 +1530,8 @@ def _run(kind, a, b, c, d, include_curves=True):
     elif kind == 'proj': r, k, aa = _adv().projectile(a), 'proj', a
     elif kind == 'equiv': r, k, aa = _adv().equiv(a, b), 'equiv', a
     elif kind == 'practice': return finalize(_adv().practice(a), 'practice', a)
+    elif kind == 'practice_hint': return _adv().practice_hint(a, b)
+    elif kind == 'practice_reveal': return _adv().practice_reveal(a, b)
     elif kind == 'check': return _adv().check_answer(a, b, c)
     else:
         raise InputError("نوع غير معروف")

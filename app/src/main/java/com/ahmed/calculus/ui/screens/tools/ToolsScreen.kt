@@ -30,11 +30,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
@@ -42,6 +44,8 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material.icons.rounded.SwapVert
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WarningAmber
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -483,7 +487,15 @@ fun ToolsScreen(
                             onSelectLevel = vm::selectPracticeLevel,
                             onNewProblem = { vm.generatePracticeProblem(sympyBridge, lang) },
                             onEditAnswer = { vm.openFieldEditor(ActiveEditorField.PracticeAnswer, state.practiceUserAnswer) },
-                            onCheckAnswer = { vm.checkPracticeAnswer(sympyBridge, lang) }
+                            onCheckAnswer = { vm.checkPracticeAnswer(sympyBridge, lang) },
+                            onRequestHint = { vm.requestPracticeHint(sympyBridge, lang) },
+                            onRevealAnswer = { vm.revealPracticeAnswer(sympyBridge, lang) },
+                            onOpenSteps = {
+                                vm.openPracticeSteps(sympyBridge, lang) { stepsRes ->
+                                    stepsSheetResult = stepsRes
+                                    stepsSheetPlotHandoff = null
+                                }
+                            }
                         )
                     }
 
@@ -2825,7 +2837,10 @@ private fun PracticeSection(
     onSelectLevel: (Int) -> Unit,
     onNewProblem: () -> Unit,
     onEditAnswer: () -> Unit,
-    onCheckAnswer: () -> Unit
+    onCheckAnswer: () -> Unit,
+    onRequestHint: () -> Unit,
+    onRevealAnswer: () -> Unit,
+    onOpenSteps: () -> Unit
 ) {
     ElevatedCard(modifier = Modifier.fillMaxWidth()) {
         Column(
@@ -2981,6 +2996,14 @@ private fun PracticeSection(
                     fieldLabel = answerLabel.removeSuffix(":")
                 )
 
+                if (state.practiceActiveTopic == "solve") {
+                    Text(
+                        text = strings.practiceCommaHint,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
                 Button(
                     onClick = onCheckAnswer,
                     modifier = Modifier.fillMaxWidth(),
@@ -2988,49 +3011,185 @@ private fun PracticeSection(
                 ) {
                     Text(strings.practiceCheckAnswer)
                 }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    FilledTonalButton(
+                        onClick = onRequestHint,
+                        modifier = Modifier.weight(1f),
+                        enabled = !state.isLoading
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lightbulb,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.practiceHint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    OutlinedButton(
+                        onClick = onRevealAnswer,
+                        modifier = Modifier.weight(1f),
+                        enabled = !state.isLoading
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Visibility,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(strings.practiceShowAnswer, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            state.practiceHintResult?.let { hintRes ->
+                val cleanHintRes = remember(hintRes, state.practiceHintLang, lang, translator) {
+                    resolveLocalizedSympyResult(hintRes, state.practiceHintLang, lang, translator)
+                }
+                val hintBody = Translator.sanitizeZeroArabic(
+                    cleanHintRes.hintText.ifBlank { cleanHintRes.result }.trim()
+                )
+                if (hintBody.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lightbulb,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = strings.practiceHint,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onTertiaryContainer
+                                )
+                            }
+                            Text(
+                                text = hintBody,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onTertiaryContainer
+                            )
+                        }
+                    }
+                }
             }
 
             state.practiceCheckResult?.let { chk ->
                 val clean = remember(chk, state.practiceCheckLang, lang, translator) {
                     resolveLocalizedSympyResult(chk, state.practiceCheckLang, lang, translator)
                 }
-                val isOk = clean.correct
+                val isSyntaxError = !clean.ok || clean.error
+                val isRevealed = !isSyntaxError && state.practiceAnswerRevealed
+                val isOk = !isSyntaxError && !isRevealed && clean.correct
+
+                val containerColor = when {
+                    isSyntaxError -> MaterialTheme.colorScheme.tertiaryContainer
+                    isRevealed -> MaterialTheme.colorScheme.secondaryContainer
+                    isOk -> MaterialTheme.colorScheme.primaryContainer
+                    else -> MaterialTheme.colorScheme.errorContainer
+                }
+                val contentColor = when {
+                    isSyntaxError -> MaterialTheme.colorScheme.onTertiaryContainer
+                    isRevealed -> MaterialTheme.colorScheme.onSecondaryContainer
+                    isOk -> MaterialTheme.colorScheme.onPrimaryContainer
+                    else -> MaterialTheme.colorScheme.onErrorContainer
+                }
+                val badgeIcon = when {
+                    isSyntaxError -> Icons.Rounded.WarningAmber
+                    isRevealed -> Icons.Rounded.Visibility
+                    isOk -> Icons.Rounded.CheckCircle
+                    else -> Icons.Rounded.ErrorOutline
+                }
+                val badgeTitle = when {
+                    isSyntaxError -> strings.practiceSyntaxError
+                    isRevealed -> strings.practiceExpectedAnswer
+                    isOk -> strings.practiceCorrect
+                    else -> strings.practiceIncorrect
+                }
+
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = if (isOk) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.errorContainer,
+                    color = containerColor,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(
-                                imageVector = if (isOk) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                                imageVector = badgeIcon,
                                 contentDescription = null,
-                                tint = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+                                tint = contentColor
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (isOk) strings.practiceCorrect else strings.practiceIncorrect,
+                                text = badgeTitle,
                                 style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                color = contentColor
                             )
                         }
-                        if (chk.expected.isNotBlank()) {
-                            val expTex = remember(chk.expected) {
-                                runCatching {
-                                    val buf = ExprBuffer()
-                                    buf.setExpression(chk.expected)
-                                    buf.toLatex(showCursor = false)
-                                }.getOrElse { chk.expected }
+
+                        if (isSyntaxError) {
+                            val syntaxDetail = Translator.sanitizeZeroArabic(
+                                clean.errorMessage.ifBlank { clean.result }.trim()
+                            ).ifBlank { strings.practiceSyntaxErrorDetail }
+                            Text(
+                                text = syntaxDetail,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = contentColor
+                            )
+                        } else {
+                            val localizedExpected = Translator.sanitizeZeroArabic(clean.expected).trim()
+                            if (localizedExpected.isNotBlank()) {
+                                if (!isRevealed) {
+                                    Text(
+                                        text = strings.practiceExpectedAnswer,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = contentColor
+                                    )
+                                }
+                                val expTex = remember(localizedExpected) {
+                                    runCatching {
+                                        val buf = ExprBuffer()
+                                        buf.setExpression(localizedExpected)
+                                        buf.toLatex(showCursor = false)
+                                    }.getOrElse { localizedExpected }
+                                }
+                                Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
+                                    LatexView(
+                                        tex = expTex,
+                                        textSizeSp = 18f,
+                                        color = contentColor
+                                    )
+                                }
                             }
-                            Box(modifier = Modifier.horizontalScroll(rememberScrollState())) {
-                                LatexView(
-                                    tex = expTex,
-                                    textSizeSp = 18f,
-                                    color = if (isOk) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onErrorContainer
+                            FilledTonalButton(
+                                onClick = onOpenSteps,
+                                enabled = !state.isLoading
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
                                 )
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.practiceViewSteps)
                             }
                         }
                     }
@@ -3075,6 +3234,12 @@ internal fun toolsQuickTokensFor(toolId: ToolId): List<QuickKeypadToken> = when 
         QuickKeypadToken("a", MathKeyToken.Variable("a"), latex = "a"),
         QuickKeypadToken("b", MathKeyToken.Variable("b"), latex = "b"),
         QuickKeypadToken("k", MathKeyToken.Variable("k"), latex = "k")
+    )
+    ToolId.PRACTICE -> listOf(
+        QuickKeypadToken("x", MathKeyToken.Variable("x"), latex = "x"),
+        QuickKeypadToken("y", MathKeyToken.Variable("y"), latex = "y"),
+        QuickKeypadToken("t", MathKeyToken.Variable("t"), latex = "t"),
+        QuickKeypadToken(",", MathKeyToken.Operator(OpKind.COMMA))
     )
     else -> listOf(
         QuickKeypadToken("x", MathKeyToken.Variable("x"), latex = "x"),

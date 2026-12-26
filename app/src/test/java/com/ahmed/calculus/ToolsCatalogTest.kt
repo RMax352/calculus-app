@@ -502,4 +502,35 @@ class ToolsCatalogTest {
         assertNull(vm.uiState.value.practiceError)
         assertEquals("x^2", vm.uiState.value.practiceProblemExpr)
     }
+
+    @Test
+    fun practiceHintRevealAndStepsPayloadBuildersMatchApiContracts() {
+        val hint = ToolsPayloadBuilder.buildPracticeHint("diff", "x^2*sin(x)")
+        assertEquals("practice_hint", hint.kind)
+        assertEquals("diff", hint.a)
+        assertEquals("x^2*sin(x)", hint.b)
+
+        val reveal = ToolsPayloadBuilder.buildPracticeReveal("solve", "x**2 - 1")
+        assertEquals("practice_reveal", reveal.kind)
+        assertEquals("solve", reveal.a)
+        assertEquals("x**2 - 1", reveal.b)
+
+        val diffSteps = ToolsPayloadBuilder.buildPracticeSteps("diff", "3*x^2")
+        assertEquals("diff", diffSteps.kind)
+        assertEquals("3*x^2", diffSteps.a)
+        assertEquals("1", diffSteps.b)
+
+        val intSteps = ToolsPayloadBuilder.buildPracticeSteps("int", "x*e^x")
+        assertEquals("int", intSteps.kind)
+        assertEquals("x*e^x", intSteps.a)
+
+        val limSteps = ToolsPayloadBuilder.buildPracticeSteps("limit", "(x^2-4)/(x-2)@2")
+        assertEquals("limit", limSteps.kind)
+        assertEquals("(x^2-4)/(x-2)", limSteps.a)
+        assertEquals("2", limSteps.b)
+
+        val solveSteps = ToolsPayloadBuilder.buildPracticeSteps("solve", "x**2 - x - 6")
+        assertEquals("solve", solveSteps.kind)
+        assertEquals("x**2 - x - 6 = 0", solveSteps.a)
+    }
 }

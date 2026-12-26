@@ -150,6 +150,11 @@ data class ToolsUiState(
     val practiceUserAnswer: String = "",
     val practiceCheckResult: SympyResult? = null,
     val practiceCheckLang: String? = null,
+    val practiceAnswerRevealed: Boolean = false,
+    val practiceHintResult: SympyResult? = null,
+    val practiceHintLang: String? = null,
+    val practiceStepsResult: SympyResult? = null,
+    val practiceStepsLang: String? = null,
     val practiceError: String? = null
 )
 
@@ -1384,6 +1389,11 @@ class ToolsViewModel : ViewModel() {
                         practiceError = null,
                         practiceCheckResult = null,
                         practiceCheckLang = null,
+                        practiceAnswerRevealed = false,
+                        practiceHintResult = null,
+                        practiceHintLang = null,
+                        practiceStepsResult = null,
+                        practiceStepsLang = null,
                         keypadVisible = false,
                         activeField = null
                     )
@@ -1423,7 +1433,12 @@ class ToolsViewModel : ViewModel() {
                     practiceProblemExpr = "",
                     practiceUserAnswer = "",
                     practiceCheckResult = null,
-                    practiceCheckLang = null
+                    practiceCheckLang = null,
+                    practiceAnswerRevealed = false,
+                    practiceHintResult = null,
+                    practiceHintLang = null,
+                    practiceStepsResult = null,
+                    practiceStepsLang = null
                 )
             }
             return
@@ -1438,7 +1453,12 @@ class ToolsViewModel : ViewModel() {
                 practiceActiveTopic = res.topic.ifBlank { requestedTopic },
                 practiceUserAnswer = "",
                 practiceCheckResult = null,
-                practiceCheckLang = null
+                practiceCheckLang = null,
+                practiceAnswerRevealed = false,
+                practiceHintResult = null,
+                practiceHintLang = null,
+                practiceStepsResult = null,
+                practiceStepsLang = null
             )
         }
     }
@@ -1469,8 +1489,138 @@ class ToolsViewModel : ViewModel() {
                     it.copy(
                         isLoading = false,
                         practiceCheckResult = res,
-                        practiceCheckLang = lang
+                        practiceCheckLang = lang,
+                        practiceAnswerRevealed = false
                     )
+                }
+            } finally {
+                if (token == requestToken) {
+                    activeSympyBridge = null
+                    activeJob = null
+                }
+            }
+        }
+    }
+
+    fun requestPracticeHint(sympyBridge: SympyBridge, lang: String) {
+        val state = _uiState.value
+        if (state.practiceProblemExpr.isBlank()) return
+        val payload = ToolsPayloadBuilder.buildPracticeHint(
+            topic = state.practiceActiveTopic,
+            problemExpr = state.practiceProblemExpr
+        )
+        cancelActiveSolve(sympyBridge)
+        val token = ++requestToken
+        activeSympyBridge = sympyBridge
+        activeJob = viewModelScope.launch {
+            try {
+                _uiState.update { it.copy(isLoading = true) }
+                val res = sympyBridge.run(
+                    kind = payload.kind,
+                    a = payload.a,
+                    b = payload.b,
+                    lang = lang
+                )
+                if (token != requestToken) return@launch
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        practiceHintResult = res,
+                        practiceHintLang = lang
+                    )
+                }
+            } finally {
+                if (token == requestToken) {
+                    activeSympyBridge = null
+                    activeJob = null
+                }
+            }
+        }
+    }
+
+    fun revealPracticeAnswer(sympyBridge: SympyBridge, lang: String) {
+        val state = _uiState.value
+        if (state.practiceProblemExpr.isBlank()) return
+        val payload = ToolsPayloadBuilder.buildPracticeReveal(
+            topic = state.practiceActiveTopic,
+            problemExpr = state.practiceProblemExpr
+        )
+        cancelActiveSolve(sympyBridge)
+        val token = ++requestToken
+        activeSympyBridge = sympyBridge
+        activeJob = viewModelScope.launch {
+            try {
+                _uiState.update {
+                    it.copy(
+                        isLoading = true,
+                        keypadVisible = false,
+                        activeField = null
+                    )
+                }
+                val res = sympyBridge.run(
+                    kind = payload.kind,
+                    a = payload.a,
+                    b = payload.b,
+                    lang = lang
+                )
+                if (token != requestToken) return@launch
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        practiceCheckResult = res,
+                        practiceCheckLang = lang,
+                        practiceAnswerRevealed = res.ok && !res.error
+                    )
+                }
+            } finally {
+                if (token == requestToken) {
+                    activeSympyBridge = null
+                    activeJob = null
+                }
+            }
+        }
+    }
+
+    fun openPracticeSteps(
+        sympyBridge: SympyBridge,
+        lang: String,
+        onStepsReady: (SympyResult) -> Unit = {}
+    ) {
+        val state = _uiState.value
+        if (state.practiceProblemExpr.isBlank()) return
+        val cached = state.practiceStepsResult
+        if (cached != null && state.practiceStepsLang == lang && cached.ok && !cached.error) {
+            onStepsReady(cached)
+            return
+        }
+        val payload = ToolsPayloadBuilder.buildPracticeSteps(
+            topic = state.practiceActiveTopic,
+            problemExpr = state.practiceProblemExpr
+        )
+        cancelActiveSolve(sympyBridge)
+        val token = ++requestToken
+        activeSympyBridge = sympyBridge
+        activeJob = viewModelScope.launch {
+            try {
+                _uiState.update { it.copy(isLoading = true) }
+                val res = sympyBridge.run(
+                    kind = payload.kind,
+                    a = payload.a,
+                    b = payload.b,
+                    c = payload.c,
+                    d = payload.d,
+                    lang = lang
+                )
+                if (token != requestToken) return@launch
+                _uiState.update {
+                    it.copy(
+                        isLoading = false,
+                        practiceStepsResult = res,
+                        practiceStepsLang = lang
+                    )
+                }
+                if (res.ok && !res.error) {
+                    onStepsReady(res)
                 }
             } finally {
                 if (token == requestToken) {

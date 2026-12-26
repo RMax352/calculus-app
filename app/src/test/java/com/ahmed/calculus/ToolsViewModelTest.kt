@@ -365,4 +365,96 @@ class ToolsViewModelTest {
         advanceUntilIdle()
         assertEquals(0, idleCancelCount)
     }
+
+    @Test
+    fun practiceHintRevealStepsAndParseError_transitionStateCleanly() = runTest {
+        val dispatcher = StandardTestDispatcher(testScheduler)
+        Dispatchers.setMain(dispatcher)
+        val arabicRegex = Regex("[\\u0600-\\u06FF\\u0750-\\u077F\\u08A0-\\u08FF]")
+
+        val vm = ToolsViewModel()
+        vm.selectTool(ToolId.PRACTICE)
+
+        // 1. Generate a solve problem
+        val genBridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"problem":"Solve x^2 - x - 6 = 0","expr":"x**2 - x - 6","topic":"solve","practice":true}""",
+            startImmediately = true
+        )
+        vm.generatePracticeProblem(genBridge, "pt-BR")
+        advanceUntilIdle()
+        assertEquals("solve", vm.uiState.value.practiceActiveTopic)
+        assertEquals("", vm.uiState.value.practiceUserAnswer)
+
+        // 2. Request Feynman hint even while user answer is blank
+        val hintBridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"title":"Hint","result":"Factor into (x - r1)(x - r2) = 0.","hintText":"Factor into (x - r1)(x - r2) = 0.","hintPt":"Fatore em (x - r1)(x - r2) = 0.","hintEn":"Factor into (x - r1)(x - r2) = 0."}""",
+            startImmediately = true
+        )
+        vm.requestPracticeHint(hintBridge, "pt-BR")
+        advanceUntilIdle()
+        val hintRes = vm.uiState.value.practiceHintResult
+        assertNotNull(hintRes)
+        assertEquals("Fatore em (x - r1)(x - r2) = 0.", hintRes?.hintText)
+        assertFalse(arabicRegex.containsMatchIn(hintRes?.hintText.orEmpty()))
+
+        // 3. Reveal answer while user answer is still blank
+        val revealBridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"revealed":true,"correct":false,"expected":"-2, 3","result":"-2, 3"}""",
+            startImmediately = true
+        )
+        vm.revealPracticeAnswer(revealBridge, "pt-BR")
+        advanceUntilIdle()
+        assertTrue(vm.uiState.value.practiceAnswerRevealed)
+        assertEquals("-2, 3", vm.uiState.value.practiceCheckResult?.expected)
+        assertFalse(arabicRegex.containsMatchIn(vm.uiState.value.practiceCheckResult?.expected.orEmpty()))
+
+        // 4. Open StepsBottomSheet handoff
+        val stepsBridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":true,"title":"Solve","result":"x = -2, x = 3","steps":[{"t":"Factor","en":"Factoring"}]}""",
+            startImmediately = true
+        )
+        var openedSteps: com.ahmed.calculus.core.sympy.SympyResult? = null
+        vm.openPracticeSteps(stepsBridge, "pt-BR") { openedSteps = it }
+        advanceUntilIdle()
+        assertNotNull(openedSteps)
+        assertEquals(1, openedSteps?.steps?.size)
+        assertEquals(openedSteps, vm.uiState.value.practiceStepsResult)
+
+        // 5. Submitting malformed input yields structured parse error (not revealed, not ok)
+        vm.openFieldEditor(ActiveEditorField.PracticeAnswer, "2*x")
+        vm.onInsertToken(com.ahmed.calculus.core.expr.MathKeyToken.Operator(com.ahmed.calculus.core.expr.OpKind.ADD))
+        vm.hideKeypad()
+        val parseErrBridge = createBridge(
+            scope = this,
+            dispatcher = dispatcher,
+            responseJson = """{"ok":false,"error":true,"correct":false,"expected":"","result":"Incomplete expression.","errorMessage":"Incomplete expression.","errorPt":"Expressão incompleta.","errorEn":"Incomplete expression."}""",
+            startImmediately = true
+        )
+        vm.checkPracticeAnswer(parseErrBridge, "pt-BR")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.practiceAnswerRevealed)
+        val errRes = vm.uiState.value.practiceCheckResult
+        assertNotNull(errRes)
+        assertFalse(errRes!!.ok)
+        assertTrue(errRes.error)
+        assertFalse(errRes.correct)
+        assertEquals("Expressão incompleta.", errRes.errorMessage)
+        assertFalse(arabicRegex.containsMatchIn(errRes.errorMessage + errRes.result))
+
+        // 6. Generating a new problem clears hint, reveal, check result, and cached steps
+        vm.generatePracticeProblem(genBridge, "en")
+        advanceUntilIdle()
+        assertFalse(vm.uiState.value.practiceAnswerRevealed)
+        assertEquals(null, vm.uiState.value.practiceHintResult)
+        assertEquals(null, vm.uiState.value.practiceCheckResult)
+        assertEquals(null, vm.uiState.value.practiceStepsResult)
+    }
 }
