@@ -10,18 +10,23 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 interface SympyPythonGateway {
     fun ensureStarted(context: Context?)
@@ -33,8 +38,22 @@ interface SympyPythonGateway {
         d: String,
         timeoutSeconds: Int
     ): String
+
+    fun runLimited(
+        kind: String,
+        a: String,
+        b: String,
+        c: String,
+        d: String,
+        timeoutSeconds: Int,
+        requestToken: Long
+    ): String = runLimited(kind, a, b, c, d, timeoutSeconds)
+
     fun runSettings(payloadJson: String)
     fun cancelAll()
+    fun cancelAll(maxToken: Long) {
+        cancelAll()
+    }
     fun isStarted(): Boolean
 }
 
@@ -62,8 +81,26 @@ class ChaquopySympyGateway : SympyPythonGateway {
         c: String,
         d: String,
         timeoutSeconds: Int
+    ): String = runLimited(kind, a, b, c, d, timeoutSeconds, 0L)
+
+    override fun runLimited(
+        kind: String,
+        a: String,
+        b: String,
+        c: String,
+        d: String,
+        timeoutSeconds: Int,
+        requestToken: Long
     ): String = module().callAttr(
-        "run_limited", kind, a, b, c, d, timeoutSeconds, Kwarg("include_curves", false)
+        "run_limited",
+        kind,
+        a,
+        b,
+        c,
+        d,
+        timeoutSeconds,
+        Kwarg("include_curves", false),
+        Kwarg("request_token", requestToken)
     ).toString()
 
     override fun runSettings(payloadJson: String) {
@@ -74,13 +111,29 @@ class ChaquopySympyGateway : SympyPythonGateway {
         module().callAttr("cancel_all")
     }
 
+    override fun cancelAll(maxToken: Long) {
+        module().callAttr("cancel_all", Kwarg("max_token", maxToken))
+    }
+
     override fun isStarted(): Boolean = Python.isStarted()
 }
 
 internal interface SympyApiExecutor {
     fun callRunSettings(payloadJson: String)
     fun callRunLimited(kind: String, a: String, b: String, c: String, d: String, timeoutSeconds: Int): String
+    fun callRunLimited(
+        kind: String,
+        a: String,
+        b: String,
+        c: String,
+        d: String,
+        timeoutSeconds: Int,
+        requestToken: Long
+    ): String = callRunLimited(kind, a, b, c, d, timeoutSeconds)
     fun callCancelAll()
+    fun callCancelAll(maxToken: Long) {
+        callCancelAll()
+    }
 }
 
 class SympyBridge internal constructor(
@@ -104,8 +157,12 @@ class SympyBridge internal constructor(
                 override fun runLimited(
                     kind: String, a: String, b: String, c: String, d: String, timeoutSeconds: Int
                 ): String = executorOverride.callRunLimited(kind, a, b, c, d, timeoutSeconds)
+                override fun runLimited(
+                    kind: String, a: String, b: String, c: String, d: String, timeoutSeconds: Int, requestToken: Long
+                ): String = executorOverride.callRunLimited(kind, a, b, c, d, timeoutSeconds, requestToken)
                 override fun runSettings(payloadJson: String) = executorOverride.callRunSettings(payloadJson)
                 override fun cancelAll() = executorOverride.callCancelAll()
+                override fun cancelAll(maxToken: Long) = executorOverride.callCancelAll(maxToken)
                 override fun isStarted(): Boolean = true
             }
         } else {
@@ -136,7 +193,8 @@ class SympyBridge internal constructor(
     }
     @Volatile
     private var pendingAngleMode: String? = null
-    private val callMutex = Mutex()
+    private val settingsMutex = Mutex()
+    private val generationCounter = AtomicLong(0L)
 
     private var appliedAngleMode: String? = null
 
@@ -179,7 +237,7 @@ class SympyBridge internal constructor(
                     }
                     if (modeToApply == null) break
                     val payload = JSONObject().put("angle", modeToApply).toString()
-                    callMutex.withLock {
+                    settingsMutex.withLock {
                         gateway.runSettings(payload)
                         appliedAngleMode = modeToApply
                     }
@@ -219,7 +277,7 @@ class SympyBridge internal constructor(
 
     /**
      * Records the desired angle mode synchronously so any immediate [run] call
-     * flushes it under [callMutex] before invoking Python `run_limited`.
+     * flushes it under [settingsMutex] before invoking Python `run_limited`.
      */
     fun enqueueAngle(mode: String) {
         synchronized(stateLock) {
@@ -235,31 +293,56 @@ class SympyBridge internal constructor(
         d: String = "",
         lang: String = "pt-BR",
         timeoutSeconds: Int = 22
-    ): SympyResult = withContext(ioDispatcher) {
-        try {
-            ensureStarted()
-            translatorDeferred.start()
-            currentReadySignal().await()
-            val rawJson = callMutex.withLock {
-                syncPendingAngleLocked()
-                gateway.runLimited(kind, a, b, c, d, timeoutSeconds)
+    ): SympyResult {
+        val requestToken = generationCounter.incrementAndGet()
+        return withContext(ioDispatcher) {
+            try {
+                ensureStarted()
+                translatorDeferred.start()
+                currentReadySignal().await()
+                settingsMutex.withLock {
+                    syncPendingAngleLocked()
+                }
+                ensureActive()
+                val inFlight = AtomicBoolean(false)
+                val cancelWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        if (inFlight.compareAndSet(true, false)) {
+                            dispatchCancel(requestToken)
+                        }
+                    }
+                }
+                val rawJson = try {
+                    ensureActive()
+                    inFlight.set(true)
+                    if (!coroutineContext.isActive) {
+                        inFlight.set(false)
+                        ensureActive()
+                    }
+                    gateway.runLimited(kind, a, b, c, d, timeoutSeconds, requestToken)
+                } finally {
+                    inFlight.set(false)
+                    cancelWatcher.cancel()
+                }
+                ensureActive()
+                val translator = translatorDeferred.await()
+                val parsed = SympyResult.fromJson(rawJson)
+                translator.translateSympyResult(parsed, lang)
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (t: Throwable) {
+                val msg = Translator.sanitizeZeroArabic(t.message ?: "Symbolic evaluation failed")
+                val isPt = lang.trim().lowercase().startsWith("pt")
+                SympyResult(
+                    ok = false,
+                    title = if (isPt) "Erro" else "Error",
+                    result = msg,
+                    error = true,
+                    errorMessage = msg
+                )
             }
-            ensureActive()
-            val translator = translatorDeferred.await()
-            val parsed = SympyResult.fromJson(rawJson)
-            translator.translateSympyResult(parsed, lang)
-        } catch (ce: CancellationException) {
-            throw ce
-        } catch (t: Throwable) {
-            val msg = Translator.sanitizeZeroArabic(t.message ?: "Symbolic evaluation failed")
-            val isPt = lang.trim().lowercase().startsWith("pt")
-            SympyResult(
-                ok = false,
-                title = if (isPt) "Erro" else "Error",
-                result = msg,
-                error = true,
-                errorMessage = msg
-            )
         }
     }
 
@@ -273,7 +356,7 @@ class SympyBridge internal constructor(
         withContext(ioDispatcher) {
             try {
                 currentReadySignal().await()
-                callMutex.withLock {
+                settingsMutex.withLock {
                     syncPendingAngleLocked()
                 }
             } catch (ce: CancellationException) {
@@ -284,10 +367,15 @@ class SympyBridge internal constructor(
     }
 
     fun cancelAll() {
+        val maxToken = generationCounter.get()
+        dispatchCancel(maxToken)
+    }
+
+    private fun dispatchCancel(maxToken: Long) {
         if (!gateway.isStarted()) return
         scope.launch {
             try {
-                gateway.cancelAll()
+                gateway.cancelAll(maxToken)
             } catch (ce: CancellationException) {
                 throw ce
             } catch (_: Throwable) {
