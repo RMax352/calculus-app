@@ -444,7 +444,6 @@ class LatexViewTest {
         assertEquals(initialCached, keyChangeWrites[0])
         assertEquals(0, keyChangeRenders)
     }
-    }
 
     @Test
     fun computeEditorScrollTargetPx_keepsCursorVisibleWithoutSnappingToMaxValue() {
