@@ -76,7 +76,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import com.ahmed.calculus.ui.UiTestTags
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -185,6 +187,7 @@ fun ToolsScreen(
     val activeDescriptor = state.selectedTool?.let { ToolsCatalog.descriptor(it) }
 
     Scaffold(
+        modifier = Modifier.testTag(UiTestTags.SCREEN_TOOLS),
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         topBar = {
             TopAppBar(
@@ -199,7 +202,9 @@ fun ToolsScreen(
                     } else {
                         IconButton(
                             onClick = onOpenDrawer,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag(UiTestTags.NAV_DRAWER_BUTTON)
                         ) {
                             Icon(Icons.Rounded.Menu, contentDescription = strings.openNavigationDrawer)
                         }

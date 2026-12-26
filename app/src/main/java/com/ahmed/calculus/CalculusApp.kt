@@ -39,9 +39,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -58,6 +62,7 @@ import com.ahmed.calculus.core.i18n.Translator
 import com.ahmed.calculus.core.settings.AppSettings
 import com.ahmed.calculus.core.settings.SettingsRepository
 import com.ahmed.calculus.core.sympy.SympyBridge
+import com.ahmed.calculus.ui.UiTestTags
 import com.ahmed.calculus.ui.screens.calculator.CalculatorScreen
 import com.ahmed.calculus.ui.screens.calculator.CalculatorViewModel
 import com.ahmed.calculus.ui.screens.graph.GraphScreen
@@ -160,6 +165,7 @@ private data class DrawerEntry(
     val icon: ImageVector
 )
 
+@OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun CalculusApp(
     settings: AppSettings,
@@ -229,6 +235,7 @@ fun CalculusApp(
         val toolsViewModel: ToolsViewModel = viewModel()
 
         ModalNavigationDrawer(
+            modifier = Modifier.semantics { testTagsAsResourceId = true },
             drawerState = drawerState,
             gesturesEnabled = currentRoute != Routes.GRAPH,
             drawerContent = {
@@ -278,7 +285,9 @@ fun CalculusApp(
                             },
                             selected = currentRoute == entry.route,
                             onClick = { navigateToRoute(entry.route) },
-                            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding)
+                            modifier = Modifier
+                                .padding(NavigationDrawerItemDefaults.ItemPadding)
+                                .testTag(UiTestTags.drawerItem(entry.route))
                         )
                     }
 

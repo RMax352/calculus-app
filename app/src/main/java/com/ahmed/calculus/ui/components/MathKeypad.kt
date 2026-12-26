@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -64,6 +65,7 @@ import com.ahmed.calculus.core.i18n.AppStrings
 import com.ahmed.calculus.core.i18n.UiStrings
 import com.ahmed.calculus.core.settings.DecimalSeparator
 import com.ahmed.calculus.core.settings.KeyShapeStyle
+import com.ahmed.calculus.ui.UiTestTags
 import com.ahmed.calculus.ui.theme.LocalCalculusColors
 import com.ahmed.calculus.ui.theme.LocalUiStrings
 
@@ -78,10 +80,10 @@ internal enum class KeyRole {
     EQUAL
 }
 
-internal enum class CalcDrawerTab {
-    ALGEBRA,
-    TRIG,
-    CALCULUS;
+internal enum class CalcDrawerTab(val testTag: String) {
+    ALGEBRA(UiTestTags.KEYPAD_TAB_ALGEBRA),
+    TRIG(UiTestTags.KEYPAD_TAB_TRIG),
+    CALCULUS(UiTestTags.KEYPAD_TAB_CALCULUS);
 
     fun label(strings: UiStrings): String = when (this) {
         ALGEBRA -> strings.keypadTabAlgebra
@@ -90,9 +92,9 @@ internal enum class CalcDrawerTab {
     }
 }
 
-internal enum class GraphDrawerTab {
-    FUNCTIONS,
-    TRIG_CONST;
+internal enum class GraphDrawerTab(val testTag: String) {
+    FUNCTIONS(UiTestTags.KEYPAD_TAB_FUNCTIONS),
+    TRIG_CONST(UiTestTags.KEYPAD_TAB_TRIG_CONST);
 
     fun label(strings: UiStrings): String = when (this) {
         FUNCTIONS -> strings.keypadTabFunctions
@@ -291,9 +293,11 @@ fun MathKeypad(
         verticalArrangement = Arrangement.spacedBy(rowSpacing)
     ) {
         if (showCalculusStrip) {
-            val tabLabels = remember(strings) { CalcDrawerTab.entries.map { it.label(strings) } }
+            val tabSpecs = remember(strings) {
+                CalcDrawerTab.entries.map { it.label(strings) to it.testTag }
+            }
             LayerControlBar(
-                tabs = tabLabels,
+                tabs = tabSpecs,
                 selectedIndex = activeCalcTab.ordinal,
                 drawerExpanded = drawerExpanded,
                 strings = strings,
@@ -342,9 +346,11 @@ fun MathKeypad(
                 )
             }
         } else if (showGraphKeys) {
-            val tabLabels = remember(strings) { GraphDrawerTab.entries.map { it.label(strings) } }
+            val tabSpecs = remember(strings) {
+                GraphDrawerTab.entries.map { it.label(strings) to it.testTag }
+            }
             LayerControlBar(
-                tabs = tabLabels,
+                tabs = tabSpecs,
                 selectedIndex = activeGraphTab.ordinal,
                 drawerExpanded = drawerExpanded,
                 strings = strings,
@@ -396,7 +402,9 @@ fun MathKeypad(
                 role = KeyRole.CLEAR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_AC),
                 onClick = {
                     emitHaptic(true)
                     onClear()
@@ -407,7 +415,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_PARENS),
                 onClick = { sendToken(MathKeyToken.ParensPair) }
             )
             KeypadButton(
@@ -415,7 +425,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_PERCENT),
                 onClick = { sendToken(MathKeyToken.Operator(OpKind.PERCENT)) }
             )
             KeypadButton(
@@ -423,7 +435,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_DIV),
                 onClick = { sendToken(MathKeyToken.Operator(OpKind.DIV)) }
             )
         }
@@ -438,7 +452,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_7),
                 onClick = { sendToken(MathKeyToken.Digit('7')) }
             )
             KeypadButton(
@@ -446,7 +462,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_8),
                 onClick = { sendToken(MathKeyToken.Digit('8')) }
             )
             KeypadButton(
@@ -454,7 +472,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_9),
                 onClick = { sendToken(MathKeyToken.Digit('9')) }
             )
             KeypadButton(
@@ -462,7 +482,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_MUL),
                 onClick = { sendToken(MathKeyToken.Operator(OpKind.MUL)) }
             )
         }
@@ -477,7 +499,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_4),
                 onClick = { sendToken(MathKeyToken.Digit('4')) }
             )
             KeypadButton(
@@ -485,7 +509,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_5),
                 onClick = { sendToken(MathKeyToken.Digit('5')) }
             )
             KeypadButton(
@@ -493,7 +519,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_6),
                 onClick = { sendToken(MathKeyToken.Digit('6')) }
             )
             KeypadButton(
@@ -501,7 +529,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_SUB),
                 onClick = { sendToken(MathKeyToken.Operator(OpKind.SUB)) }
             )
         }
@@ -516,7 +546,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_1),
                 onClick = { sendToken(MathKeyToken.Digit('1')) }
             )
             KeypadButton(
@@ -524,7 +556,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_2),
                 onClick = { sendToken(MathKeyToken.Digit('2')) }
             )
             KeypadButton(
@@ -532,7 +566,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_3),
                 onClick = { sendToken(MathKeyToken.Digit('3')) }
             )
             KeypadButton(
@@ -540,7 +576,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_ADD),
                 onClick = { sendToken(MathKeyToken.Operator(OpKind.ADD)) }
             )
         }
@@ -555,7 +593,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_0),
                 onClick = { sendToken(MathKeyToken.Digit('0')) }
             )
             KeypadButton(
@@ -563,7 +603,9 @@ fun MathKeypad(
                 role = KeyRole.DIGIT,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_DECIMAL),
                 onClick = { sendToken(MathKeyToken.Digit('.')) }
             )
             KeypadIconButton(
@@ -572,7 +614,9 @@ fun MathKeypad(
                 role = KeyRole.OPERATOR,
                 style = keyShapeStyle,
                 height = keyHeight,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_BACKSPACE),
                 onClick = {
                     emitHaptic(false)
                     onBackspace()
@@ -588,7 +632,9 @@ fun MathKeypad(
                 style = keyShapeStyle,
                 height = keyHeight,
                 isSolving = isSolving,
-                modifier = Modifier.weight(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag(UiTestTags.KEYPAD_KEY_EQUALS),
                 onClick = {
                     emitHaptic(true)
                     onSubmit()
@@ -1011,7 +1057,7 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
 
 @Composable
 private fun LayerControlBar(
-    tabs: List<String>,
+    tabs: List<Pair<String, String>>,
     selectedIndex: Int,
     drawerExpanded: Boolean,
     strings: UiStrings,
@@ -1050,7 +1096,7 @@ private fun LayerControlBar(
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                tabs.forEachIndexed { index, label ->
+                tabs.forEachIndexed { index, (label, tag) ->
                     val selected = index == selectedIndex && drawerExpanded
                     val bg = if (selected) colors.primaryContainer else Color.Transparent
                     val fg = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant
@@ -1058,7 +1104,8 @@ private fun LayerControlBar(
                         onClick = { onSelectTab(index) },
                         modifier = Modifier
                             .weight(1f)
-                            .height(metrics.tabButtonHeight),
+                            .height(metrics.tabButtonHeight)
+                            .testTag(tag),
                         shape = RoundedCornerShape(16.dp),
                         color = bg,
                         contentColor = fg
@@ -1264,6 +1311,7 @@ private fun DrawerKeyButton(
                 .fillMaxWidth()
                 .height(metrics.drawerKeyHeight)
                 .clip(shape)
+                .testTag(UiTestTags.drawerKey(label))
                 .semantics { contentDescription = spokenLabel }
                 .combinedClickable(
                     onClick = {
