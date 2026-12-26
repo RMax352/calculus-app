@@ -279,9 +279,9 @@ class Graph3dProjectionTest {
         val cx = 540f
         val cy = 420f
         val scale = 280f
-        val defaultState = GraphUiState(mode = GraphMode.THREE_D)
-        val yaw = defaultState.yawRad
-        val pitch = defaultState.pitchRad
+        val defaultRender = GraphRenderState()
+        val yaw = defaultRender.yawRad
+        val pitch = defaultRender.pitchRad
         val cosY = cos(yaw)
         val sinY = sin(yaw)
         val cosP = cos(pitch)
@@ -339,14 +339,14 @@ class Graph3dProjectionTest {
     fun buildGraphContentDescription_2dModes_enAndPtBr() {
         val state = GraphUiState(
             mode = GraphMode.TWO_D,
-            viewport = GraphViewport(xMin = -10.0, xMax = 10.0, yMin = -5.0, yMax = 5.0),
             curves = listOf(
                 GraphCurveEntry(id = "c1", latex = "\\sin(x)", exprRaw = "sin(x)", colorArgb = 0xFF10B981L, visible = true),
                 GraphCurveEntry(id = "c2", latex = "x^2", exprRaw = "x^2", colorArgb = 0xFF3B82F6L, visible = false)
             )
         )
-        val en = buildGraphContentDescription(state, AppStrings.En)
-        val pt = buildGraphContentDescription(state, AppStrings.PtBr)
+        val vp = GraphViewport(xMin = -10.0, xMax = 10.0, yMin = -5.0, yMax = 5.0)
+        val en = buildGraphContentDescription(state, AppStrings.En, viewport = vp)
+        val pt = buildGraphContentDescription(state, AppStrings.PtBr, viewport = vp)
 
         assertTrue(en.contains("2D graph"))
         assertTrue(en.contains("1 visible curve"))
@@ -366,11 +366,11 @@ class Graph3dProjectionTest {
             domain3dXMin = "-4",
             domain3dXMax = "4",
             domain3dYMin = "-2",
-            domain3dYMax = "2",
-            eval3dResult = Eval3dResult(ok = true, nx = 2, ny = 2, zMin = -1.5, zMax = 3.25)
+            domain3dYMax = "2"
         )
-        val validEn = buildGraphContentDescription(validState, AppStrings.En)
-        val validPt = buildGraphContentDescription(validState, AppStrings.PtBr)
+        val validEval = Eval3dResult(ok = true, nx = 2, ny = 2, zMin = -1.5, zMax = 3.25)
+        val validEn = buildGraphContentDescription(validState, AppStrings.En, eval3dResult = validEval)
+        val validPt = buildGraphContentDescription(validState, AppStrings.PtBr, eval3dResult = validEval)
         assertTrue(validEn.contains("3D surface graph"))
         assertTrue(validEn.contains("x from -4 to 4"))
         assertTrue(validEn.contains("y from -2 to 2"))
@@ -380,17 +380,13 @@ class Graph3dProjectionTest {
         assertTrue(validPt.contains("y de -2 até 2"))
         assertTrue(validPt.contains("z de -1.5 até 3.25"))
 
-        val flatState = validState.copy(
-            eval3dResult = Eval3dResult(ok = true, nx = 2, ny = 2, zMin = 2.0, zMax = 2.0)
-        )
-        assertTrue(buildGraphContentDescription(flatState, AppStrings.En).contains("constant z equal to 2"))
-        assertTrue(buildGraphContentDescription(flatState, AppStrings.PtBr).contains("z constante igual a 2"))
+        val flatEval = Eval3dResult(ok = true, nx = 2, ny = 2, zMin = 2.0, zMax = 2.0)
+        assertTrue(buildGraphContentDescription(validState, AppStrings.En, eval3dResult = flatEval).contains("constant z equal to 2"))
+        assertTrue(buildGraphContentDescription(validState, AppStrings.PtBr, eval3dResult = flatEval).contains("z constante igual a 2"))
 
-        val errorState = validState.copy(
-            eval3dResult = Eval3dResult(ok = false, error = "parse error")
-        )
-        assertTrue(buildGraphContentDescription(errorState, AppStrings.En).contains(AppStrings.En.graph3dErrorBadge))
-        assertTrue(buildGraphContentDescription(errorState, AppStrings.PtBr).contains(AppStrings.PtBr.graph3dErrorBadge))
+        val errorEval = Eval3dResult(ok = false, error = "parse error")
+        assertTrue(buildGraphContentDescription(validState, AppStrings.En, eval3dResult = errorEval).contains(AppStrings.En.graph3dErrorBadge))
+        assertTrue(buildGraphContentDescription(validState, AppStrings.PtBr, eval3dResult = errorEval).contains(AppStrings.PtBr.graph3dErrorBadge))
     }
 
     @Test
@@ -399,18 +395,18 @@ class Graph3dProjectionTest {
             mode = GraphMode.BODE,
             controlSubMode = ControlSubMode.BODE,
             bodeNum = "1",
-            bodeDen = "1, 2, 1",
-            controlResult = ControlResult(
-                ok = true,
-                bode = BodeData(
-                    freq = listOf(0.01, 1.0, 100.0),
-                    magDb = listOf(0.0, -6.0, -80.0),
-                    phaseDeg = listOf(0.0, -90.0, -180.0)
-                )
+            bodeDen = "1, 2, 1"
+        )
+        val bodeCtrl = ControlResult(
+            ok = true,
+            bode = BodeData(
+                freq = listOf(0.01, 1.0, 100.0),
+                magDb = listOf(0.0, -6.0, -80.0),
+                phaseDeg = listOf(0.0, -90.0, -180.0)
             )
         )
-        val bodeEn = buildGraphContentDescription(bodeState, AppStrings.En)
-        val bodePt = buildGraphContentDescription(bodeState, AppStrings.PtBr)
+        val bodeEn = buildGraphContentDescription(bodeState, AppStrings.En, controlResult = bodeCtrl)
+        val bodePt = buildGraphContentDescription(bodeState, AppStrings.PtBr, controlResult = bodeCtrl)
         assertTrue(bodeEn.contains("Bode plot"))
         assertTrue(bodeEn.contains("numerator 1, denominator 1, 2, 1"))
         assertTrue(bodeEn.contains("frequency from 0.01 to 100 rad/s"))
@@ -422,19 +418,19 @@ class Graph3dProjectionTest {
             mode = GraphMode.BODE,
             controlSubMode = ControlSubMode.NYQUIST,
             bodeNum = "1",
-            bodeDen = "1, 1",
-            controlResult = ControlResult(
-                ok = true,
-                nyquist = NyquistData(
-                    freq = listOf(0.1, 1.0, 10.0),
-                    re = listOf(0.99, 0.5, 0.01),
-                    im = listOf(-0.1, -0.5, -0.1),
-                    points = listOf(Point2D(0.99, -0.1), Point2D(0.5, -0.5), Point2D(0.01, -0.1))
-                )
+            bodeDen = "1, 1"
+        )
+        val nyquistCtrl = ControlResult(
+            ok = true,
+            nyquist = NyquistData(
+                freq = listOf(0.1, 1.0, 10.0),
+                re = listOf(0.99, 0.5, 0.01),
+                im = listOf(-0.1, -0.5, -0.1),
+                points = listOf(Point2D(0.99, -0.1), Point2D(0.5, -0.5), Point2D(0.01, -0.1))
             )
         )
-        val nyquistEn = buildGraphContentDescription(nyquistState, AppStrings.En)
-        val nyquistPt = buildGraphContentDescription(nyquistState, AppStrings.PtBr)
+        val nyquistEn = buildGraphContentDescription(nyquistState, AppStrings.En, controlResult = nyquistCtrl)
+        val nyquistPt = buildGraphContentDescription(nyquistState, AppStrings.PtBr, controlResult = nyquistCtrl)
         assertTrue(nyquistEn.contains("Nyquist plot"))
         assertTrue(nyquistEn.contains("3 points"))
         assertTrue(nyquistPt.contains("Diagrama de Nyquist"))
@@ -444,15 +440,15 @@ class Graph3dProjectionTest {
             mode = GraphMode.BODE,
             controlSubMode = ControlSubMode.PHASE,
             phaseDx = "y",
-            phaseDy = "-x - 0.3*y",
-            viewport = GraphViewport(xMin = -4.0, xMax = 4.0, yMin = -4.0, yMax = 4.0),
-            controlResult = ControlResult(
-                ok = true,
-                phase = PhaseData(trajectories = emptyList(), vectors = emptyList())
-            )
+            phaseDy = "-x - 0.3*y"
         )
-        val phaseEn = buildGraphContentDescription(phaseState, AppStrings.En)
-        val phasePt = buildGraphContentDescription(phaseState, AppStrings.PtBr)
+        val phaseVp = GraphViewport(xMin = -4.0, xMax = 4.0, yMin = -4.0, yMax = 4.0)
+        val phaseCtrl = ControlResult(
+            ok = true,
+            phase = PhaseData(trajectories = emptyList(), vectors = emptyList())
+        )
+        val phaseEn = buildGraphContentDescription(phaseState, AppStrings.En, viewport = phaseVp, controlResult = phaseCtrl)
+        val phasePt = buildGraphContentDescription(phaseState, AppStrings.PtBr, viewport = phaseVp, controlResult = phaseCtrl)
         assertTrue(phaseEn.contains("Phase Portrait"))
         assertTrue(phaseEn.contains("dx/dt equals y"))
         assertTrue(phaseEn.contains("dy/dt equals -x - 0.3*y"))

@@ -284,9 +284,6 @@ data class InspectedGraphPoint(
 data class GraphUiState(
     val mode: GraphMode = GraphMode.TWO_D,
     val controlSubMode: ControlSubMode = ControlSubMode.BODE,
-    val viewport: GraphViewport = GraphViewport.Default,
-    val canvasWidthPx: Int = 0,
-    val canvasHeightPx: Int = 0,
     val curves: List<GraphCurveEntry> = emptyList(),
     val selectedCurveId: String? = null,
     val editingField: GraphEditField = GraphEditField.EXPR_X,
@@ -294,24 +291,12 @@ data class GraphUiState(
     val bodeDen: String = "1, 1, 1",
     val phaseDx: String = "y",
     val phaseDy: String = "-x - 0.3*y",
-    val params: Map<String, Double> = emptyMap(),
-    val paramConfigs: Map<String, ParamConfig> = emptyMap(),
     val playingParam: String? = null,
-    val eval2dResult: Eval2dResult? = null,
-    val eval3dResult: Eval3dResult? = null,
-    val controlResult: ControlResult? = null,
     val domain3dXMin: String = "-3",
     val domain3dXMax: String = "3",
     val domain3dYMin: String = "-3",
     val domain3dYMax: String = "3",
-    val yawRad: Float = 0.65f,
-    val pitchRad: Float = 0.48f,
-    val zoom3d: Float = 1.0f,
     val traceMode: Boolean = false,
-    val traceResult: Trace2dResult? = null,
-    val traceCurveId: String? = null,
-    val inspectedPoint: InspectedGraphPoint? = null,
-    val isEvaluating: Boolean = false,
     val panelExpanded: Boolean = true,
     val keypadVisible: Boolean = false,
     val editorLatex: String = "",
@@ -321,7 +306,31 @@ data class GraphUiState(
     val tableEnd: String = "5",
     val tableStep: String = "0.5",
     val tableData: GraphTableData? = null,
-    val isTableEvaluating: Boolean = false
+    val isTableEvaluating: Boolean = false,
+    val curveErrors: Map<String, String> = emptyMap(),
+    val eval3dError: String? = null,
+    val controlError: String? = null
+)
+
+data class GraphRenderState(
+    val viewport: GraphViewport = GraphViewport.Default,
+    val canvasWidthPx: Int = 0,
+    val canvasHeightPx: Int = 0,
+    val eval2dResult: Eval2dResult? = null,
+    val eval3dResult: Eval3dResult? = null,
+    val controlResult: ControlResult? = null,
+    val yawRad: Float = 0.65f,
+    val pitchRad: Float = 0.48f,
+    val zoom3d: Float = 1.0f,
+    val traceResult: Trace2dResult? = null,
+    val traceCurveId: String? = null,
+    val inspectedPoint: InspectedGraphPoint? = null,
+    val isEvaluating: Boolean = false
+)
+
+data class GraphParamState(
+    val params: Map<String, Double> = emptyMap(),
+    val paramConfigs: Map<String, ParamConfig> = emptyMap()
 )
 
 object GraphPalette {
