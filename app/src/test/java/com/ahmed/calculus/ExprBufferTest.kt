@@ -894,4 +894,110 @@ class ExprBufferTest {
             assertEquals(expectedLatex to expectedSpokenEn, ExprBuffer.toDisplayLatexAndSpoken(raw, isPortuguese = false))
         }
     }
+
+    @Test
+    fun powerWithExponent_absorbsOperandOrFocusesEmptyBaseSlotDeterministically() {
+        // 1. After operand: x -> PowerWithExponent("2") produces x^2 with cursor after Pow
+        val sqAfterX = ExprBuffer()
+        sqAfterX.insertToken(MathKeyToken.Variable("x"))
+        sqAfterX.insertToken(MathKeyToken.PowerWithExponent("2"))
+        assertEquals("{x}^{2}", sqAfterX.toLatex(showCursor = false))
+        assertEquals("x^2", sqAfterX.toRustExpr())
+        assertEquals("x^2", sqAfterX.toSympyCmd())
+        assertEquals(sqAfterX.root.id, sqAfterX.cursor.slotId)
+        assertEquals(1, sqAfterX.cursor.index)
+        sqAfterX.insertToken(MathKeyToken.Operator(OpKind.ADD))
+        sqAfterX.insertToken(MathKeyToken.Digit('1'))
+        assertEquals("x^2+1", sqAfterX.toRustExpr())
+        assertEquals("x^2+1", sqAfterX.toSympyCmd())
+
+        // 2. After operand: x -> PowerWithExponent("3") produces x^3 with cursor after Pow
+        val cubeAfterX = ExprBuffer()
+        cubeAfterX.insertToken(MathKeyToken.Variable("x"))
+        cubeAfterX.insertToken(MathKeyToken.PowerWithExponent("3"))
+        assertEquals("{x}^{3}", cubeAfterX.toLatex(showCursor = false))
+        assertEquals("x^3", cubeAfterX.toRustExpr())
+        assertEquals("x^3", cubeAfterX.toSympyCmd())
+        assertEquals(cubeAfterX.root.id, cubeAfterX.cursor.slotId)
+        assertEquals(1, cubeAfterX.cursor.index)
+
+        // 3. Empty buffer: PowerWithExponent("2") puts 2 in expSlot and cursor in empty baseSlot
+        val emptySq = ExprBuffer()
+        emptySq.insertToken(MathKeyToken.PowerWithExponent("2"))
+        val emptyPow = emptySq.root.nodes.single() as MathNode.Pow
+        assertTrue(emptyPow.base.isEmpty())
+        assertEquals(listOf(MathNode.Digit('2')), emptyPow.exp.nodes)
+        assertEquals(emptyPow.base.id, emptySq.cursor.slotId)
+        assertEquals(0, emptySq.cursor.index)
+        assertEquals("{\\square}^{2}", emptySq.toLatex(showCursor = false))
+        assertNull(emptySq.toRustExpr())
+        assertEquals("()^2", emptySq.toSympyCmd())
+        emptySq.insertToken(MathKeyToken.Variable("x"))
+        assertEquals("{x}^{2}", emptySq.toLatex(showCursor = false))
+        assertEquals("x^2", emptySq.toRustExpr())
+        assertEquals("x^2", emptySq.toSympyCmd())
+
+        // 4. After '+': 3 + PowerWithExponent("3") focuses empty baseSlot with 3 locked in expSlot
+        val afterPlus = ExprBuffer()
+        afterPlus.insertToken(MathKeyToken.Digit('3'))
+        afterPlus.insertToken(MathKeyToken.Operator(OpKind.ADD))
+        afterPlus.insertToken(MathKeyToken.PowerWithExponent("3"))
+        val plusPow = afterPlus.root.nodes[2] as MathNode.Pow
+        assertTrue(plusPow.base.isEmpty())
+        assertEquals(listOf(MathNode.Digit('3')), plusPow.exp.nodes)
+        assertEquals(plusPow.base.id, afterPlus.cursor.slotId)
+        afterPlus.insertToken(MathKeyToken.Variable("x"))
+        assertEquals("3+{x}^{3}", afterPlus.toLatex(showCursor = false))
+        assertEquals("3+x^3", afterPlus.toRustExpr())
+        assertEquals("3+x^3", afterPlus.toSympyCmd())
+
+        // 5. After another MathNode.Pow: x^2 followed by PowerWithExponent("3") creates new Pow with empty baseSlot
+        val afterPow = ExprBuffer()
+        afterPow.insertToken(MathKeyToken.Variable("x"))
+        afterPow.insertToken(MathKeyToken.PowerWithExponent("2"))
+        afterPow.insertToken(MathKeyToken.PowerWithExponent("3"))
+        assertEquals(2, afterPow.root.nodes.size)
+        val secondPow = afterPow.root.nodes[1] as MathNode.Pow
+        assertTrue(secondPow.base.isEmpty())
+        assertEquals(listOf(MathNode.Digit('3')), secondPow.exp.nodes)
+        assertEquals(secondPow.base.id, afterPow.cursor.slotId)
+        afterPow.insertToken(MathKeyToken.Variable("y"))
+        assertEquals("{x}^{2}{y}^{3}", afterPow.toLatex(showCursor = false))
+        assertEquals("x^2y^3", afterPow.toRustExpr())
+        assertEquals("x^2y^3", afterPow.toSympyCmd())
+    }
+
+    @Test
+    fun cursorProgress_returnsZeroAtStartIntermediateInsideNestedSlotsAndOneAtEnd() {
+        val emptyBuf = ExprBuffer()
+        assertEquals(0f, emptyBuf.cursorProgress(), 1e-5f)
+
+        val buf = ExprBuffer()
+        buf.insertFunction("sin")
+        buf.insertFraction()
+        buf.insertVar("x")
+        buf.moveDown()
+        buf.insertDigit('2')
+        buf.moveRight() // exit Frac -> end of Func.arg
+        buf.moveRight() // exit Func -> end of root
+
+        assertEquals(1f, buf.cursorProgress(), 1e-5f)
+
+        // Walk all the way left to root start and verify monotonic decrease to 0f
+        val progressSteps = mutableListOf(buf.cursorProgress())
+        while (buf.moveLeft()) {
+            progressSteps.add(buf.cursorProgress())
+        }
+        assertEquals(0f, progressSteps.last(), 1e-5f)
+        for (i in 1 until progressSteps.size) {
+            assertTrue(
+                "Expected cursorProgress to decrease strictly moving left: $progressSteps",
+                progressSteps[i] < progressSteps[i - 1]
+            )
+        }
+        // Intermediate stops inside nested slots are strictly between 0f and 1f
+        val interior = progressSteps.subList(1, progressSteps.lastIndex)
+        assertTrue(interior.isNotEmpty())
+        assertTrue(interior.all { it > 0f && it < 1f })
+    }
 }

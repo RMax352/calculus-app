@@ -92,6 +92,7 @@ sealed interface MathKeyToken {
     data class Function(val name: String) : MathKeyToken
     data object Fraction : MathKeyToken
     data object Power : MathKeyToken
+    data class PowerWithExponent(val exponent: String) : MathKeyToken
     data class Sqrt(val withIndex: Boolean = false) : MathKeyToken
     data class Derivative(val variable: String = "x") : MathKeyToken
     data class Integral(val definite: Boolean = false, val variable: String = "x") : MathKeyToken

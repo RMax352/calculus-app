@@ -907,7 +907,8 @@ private fun GraphControlsPanel(
                     onInsertToken = vm::onInsertToken,
                     onBackspace = vm::onBackspace,
                     onClear = vm::onClearEditor,
-                    onSubmit = vm::onSubmitEditor
+                    onSubmit = vm::onSubmitEditor,
+                    cursorProgress = state.editorCursorProgress
                 )
             }
         }

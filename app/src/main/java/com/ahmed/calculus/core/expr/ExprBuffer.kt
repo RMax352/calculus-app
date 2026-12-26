@@ -41,6 +41,7 @@ class ExprBuffer {
             is MathKeyToken.Function -> insertFunction(token.name)
             is MathKeyToken.Fraction -> insertFraction()
             is MathKeyToken.Power -> insertPower()
+            is MathKeyToken.PowerWithExponent -> insertPowerWithExponent(token.exponent)
             is MathKeyToken.Sqrt -> insertSqrt(token.withIndex)
             is MathKeyToken.Derivative -> insertDeriv(token.variable)
             is MathKeyToken.Integral -> insertIntegral(token.definite, token.variable)
@@ -153,6 +154,34 @@ class ExprBuffer {
                 val pow = MathNode.Pow(baseSlot, expSlot)
                 slot.nodes.add(startIdx, pow)
                 cursor = Cursor(expSlot.id, 0)
+                return
+            }
+        }
+        val pow = MathNode.Pow(baseSlot, expSlot)
+        slot.nodes.add(idx, pow)
+        cursor = Cursor(baseSlot.id, 0)
+    }
+
+    fun insertPowerWithExponent(exponent: String, absorbLeft: Boolean = true) {
+        val cleanExp = exponent.trim()
+        require(cleanExp.isNotEmpty() && cleanExp.all { it in '0'..'9' || it == '.' }) {
+            "Invalid preset exponent: $exponent"
+        }
+        val slot = currentSlot()
+        val idx = cursor.index.coerceIn(0, slot.nodes.size)
+        val baseSlot = newSlot()
+        val expSlot = newSlot()
+        for (ch in cleanExp) {
+            expSlot.nodes.add(MathNode.Digit(ch))
+        }
+        if (absorbLeft && idx > 0) {
+            val absorbed = extractPrecedingOperand(slot, idx)
+            if (absorbed != null) {
+                val (startIdx, nodes) = absorbed
+                baseSlot.nodes.addAll(stripOuterParens(nodes))
+                val pow = MathNode.Pow(baseSlot, expSlot)
+                slot.nodes.add(startIdx, pow)
+                cursor = Cursor(slot.id, startIdx + 1)
                 return
             }
         }
@@ -369,6 +398,56 @@ class ExprBuffer {
     fun moveUp(): Boolean = moveVertical(up = true)
 
     fun moveDown(): Boolean = moveVertical(up = false)
+
+    /**
+     * Deterministic normalized horizontal cursor progress in `0f..1f` computed via
+     * left-to-right AST leaf/slot traversal up to [cursor].
+     */
+    fun cursorProgress(): Float {
+        if (root.nodes.isEmpty()) return 0f
+        var totalUnits = 0
+        var cursorUnits: Int? = null
+
+        fun walkSlot(slot: Slot) {
+            if (slot.nodes.isEmpty()) {
+                if (cursor.slotId == slot.id) {
+                    cursorUnits = totalUnits
+                }
+                totalUnits += 1
+                return
+            }
+            for (i in slot.nodes.indices) {
+                if (cursor.slotId == slot.id && cursor.index == i) {
+                    cursorUnits = totalUnits
+                }
+                val node = slot.nodes[i]
+                val children = node.childSlots()
+                if (children.isEmpty()) {
+                    totalUnits += 1
+                } else {
+                    // Opening structural boundary
+                    totalUnits += 1
+                    for (cIdx in children.indices) {
+                        walkSlot(children[cIdx])
+                        if (cIdx < children.lastIndex) {
+                            // Separator between sibling child slots
+                            totalUnits += 1
+                        }
+                    }
+                    // Closing structural boundary
+                    totalUnits += 1
+                }
+            }
+            if (cursor.slotId == slot.id && cursor.index >= slot.nodes.size) {
+                cursorUnits = totalUnits
+            }
+        }
+
+        walkSlot(root)
+        if (totalUnits <= 0) return 0f
+        val found = cursorUnits ?: totalUnits
+        return (found.toFloat() / totalUnits.toFloat()).coerceIn(0f, 1f)
+    }
 
     private fun moveVertical(up: Boolean): Boolean {
         var curId = currentSlot().id
