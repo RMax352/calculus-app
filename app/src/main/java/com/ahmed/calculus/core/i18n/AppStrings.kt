@@ -153,7 +153,16 @@ data class UiStrings(
     val expandedState: String,
     val collapsedState: String,
     val backspace: String,
-    val keyLabelSpoken: (String) -> String
+    val keyLabelSpoken: (String) -> String,
+    val graphSummary2d: (modeLabel: String, visibleCount: Int, xMin: String, xMax: String, yMin: String, yMax: String) -> String,
+    val graphSummary3d: (xMin: String, xMax: String, yMin: String, yMax: String, zSummary: String?) -> String,
+    val graphSummary3dZRange: (zMin: String, zMax: String) -> String,
+    val graphSummary3dZConstant: (zVal: String) -> String,
+    val graphSummaryBode: (num: String, den: String, detail: String?) -> String,
+    val graphSummaryBodeFreqRange: (fMin: String, fMax: String) -> String,
+    val graphSummaryNyquist: (num: String, den: String, pointCount: Int?) -> String,
+    val graphSummaryPhase: (dx: String, dy: String, xMin: String, xMax: String, yMin: String, yMax: String) -> String,
+    val graphSummaryControlError: String
 )
 
 object AppStrings {
@@ -321,7 +330,34 @@ object AppStrings {
         expandedState = "Expandido",
         collapsedState = "Recolhido",
         backspace = "Apagar",
-        keyLabelSpoken = { label -> spokenKeyPt(label) }
+        keyLabelSpoken = { label -> spokenKeyPt(label) },
+        graphSummary2d = { modeLabel, visibleCount, xMin, xMax, yMin, yMax ->
+            val curveWord = if (visibleCount == 1) "curva visível" else "curvas visíveis"
+            "Gráfico $modeLabel, $visibleCount $curveWord, x de $xMin até $xMax, y de $yMin até $yMax"
+        },
+        graphSummary3d = { xMin, xMax, yMin, yMax, zSummary ->
+            val base = "Gráfico de superfície 3D, x de $xMin até $xMax, y de $yMin até $yMax"
+            if (zSummary.isNullOrBlank()) base else "$base, $zSummary"
+        },
+        graphSummary3dZRange = { zMin, zMax -> "z de $zMin até $zMax" },
+        graphSummary3dZConstant = { zVal -> "z constante igual a $zVal" },
+        graphSummaryBode = { num, den, detail ->
+            val base = "Diagrama de Bode, numerador $num, denominador $den"
+            if (detail.isNullOrBlank()) base else "$base, $detail"
+        },
+        graphSummaryBodeFreqRange = { fMin, fMax -> "frequência de $fMin até $fMax rad/s" },
+        graphSummaryNyquist = { num, den, pointCount ->
+            val base = "Diagrama de Nyquist, numerador $num, denominador $den"
+            when {
+                pointCount == null -> base
+                pointCount == 1 -> "$base, 1 ponto"
+                else -> "$base, $pointCount pontos"
+            }
+        },
+        graphSummaryPhase = { dx, dy, xMin, xMax, yMin, yMax ->
+            "Retrato de Fase, dx/dt igual a $dx, dy/dt igual a $dy, x de $xMin até $xMax, y de $yMin até $yMax"
+        },
+        graphSummaryControlError = "erro nos parâmetros de controle"
     )
 
     val En = UiStrings(
@@ -488,7 +524,34 @@ object AppStrings {
         expandedState = "Expanded",
         collapsedState = "Collapsed",
         backspace = "Backspace",
-        keyLabelSpoken = { label -> spokenKeyEn(label) }
+        keyLabelSpoken = { label -> spokenKeyEn(label) },
+        graphSummary2d = { modeLabel, visibleCount, xMin, xMax, yMin, yMax ->
+            val curveWord = if (visibleCount == 1) "visible curve" else "visible curves"
+            "$modeLabel graph, $visibleCount $curveWord, x from $xMin to $xMax, y from $yMin to $yMax"
+        },
+        graphSummary3d = { xMin, xMax, yMin, yMax, zSummary ->
+            val base = "3D surface graph, x from $xMin to $xMax, y from $yMin to $yMax"
+            if (zSummary.isNullOrBlank()) base else "$base, $zSummary"
+        },
+        graphSummary3dZRange = { zMin, zMax -> "z from $zMin to $zMax" },
+        graphSummary3dZConstant = { zVal -> "constant z equal to $zVal" },
+        graphSummaryBode = { num, den, detail ->
+            val base = "Bode plot, numerator $num, denominator $den"
+            if (detail.isNullOrBlank()) base else "$base, $detail"
+        },
+        graphSummaryBodeFreqRange = { fMin, fMax -> "frequency from $fMin to $fMax rad/s" },
+        graphSummaryNyquist = { num, den, pointCount ->
+            val base = "Nyquist plot, numerator $num, denominator $den"
+            when {
+                pointCount == null -> base
+                pointCount == 1 -> "$base, 1 point"
+                else -> "$base, $pointCount points"
+            }
+        },
+        graphSummaryPhase = { dx, dy, xMin, xMax, yMin, yMax ->
+            "Phase Portrait, dx/dt equals $dx, dy/dt equals $dy, x from $xMin to $xMax, y from $yMin to $yMax"
+        },
+        graphSummaryControlError = "control plot error"
     )
 
     private fun spokenKeyPt(label: String): String = when (label) {
