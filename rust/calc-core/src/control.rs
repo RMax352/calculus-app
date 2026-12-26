@@ -56,6 +56,18 @@ pub struct PhaseData {
     pub vectors: Vec<[f64; 4]>,
 }
 
+#[derive(Debug)]
+pub struct PhaseGridData {
+    pub trajectories: Vec<Vec<[f64; 2]>>,
+    pub v_grid: usize,
+    pub x_min: f64,
+    pub x_max: f64,
+    pub y_min: f64,
+    pub y_max: f64,
+    /// Row-major `v_grid * v_grid` pairs of `[vx, vy]`, with `[f32::NAN, f32::NAN]` for non-finite cells.
+    pub grid_vectors: Vec<[f32; 2]>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EvalControlOutput {
@@ -259,6 +271,105 @@ pub fn eval_phase(
     Ok(PhaseData {
         trajectories,
         vectors,
+    })
+}
+
+pub fn eval_phase_grid(
+    dx_str: &str,
+    dy_str: &str,
+    params: &HashMap<String, f64>,
+    x_min: f64,
+    x_max: f64,
+    y_min: f64,
+    y_max: f64,
+) -> Result<PhaseGridData, String> {
+    let fx = CompiledExpr::compile_cached(dx_str)?;
+    let fy = CompiledExpr::compile_cached(dy_str)?;
+    let mut env_x = fx.prepare_env(params);
+    let mut env_y = fy.prepare_env(params);
+    let sx_x = fx.slot("x");
+    let sx_y = fx.slot("y");
+    let sy_x = fy.slot("x");
+    let sy_y = fy.slot("y");
+
+    let mut eval_field = |x: f64, y: f64| -> (f64, f64) {
+        if let Some(s) = sx_x { env_x[s] = x; }
+        if let Some(s) = sx_y { env_x[s] = y; }
+        if let Some(s) = sy_x { env_y[s] = x; }
+        if let Some(s) = sy_y { env_y[s] = y; }
+        (fx.eval_f64(&env_x), fy.eval_f64(&env_y))
+    };
+
+    // Vector field grid (12x12)
+    let v_grid = 12usize;
+    let mut grid_vectors = Vec::with_capacity(v_grid * v_grid);
+    for j in 0..v_grid {
+        let y = y_min + ((j as f64 + 0.5) / (v_grid as f64)) * (y_max - y_min);
+        for i in 0..v_grid {
+            let x = x_min + ((i as f64 + 0.5) / (v_grid as f64)) * (x_max - x_min);
+            let (vx, vy) = eval_field(x, y);
+            if vx.is_finite() && vy.is_finite() {
+                grid_vectors.push([vx as f32, vy as f32]);
+            } else {
+                grid_vectors.push([f32::NAN, f32::NAN]);
+            }
+        }
+    }
+
+    // RK4 trajectories from 6x6 seed grid
+    let s_grid = 6usize;
+    let dt = 0.04;
+    let max_steps = 80usize;
+    let x_margin = (x_max - x_min).abs() * 0.2;
+    let y_margin = (y_max - y_min).abs() * 0.2;
+    let mut trajectories = Vec::with_capacity(s_grid * s_grid);
+
+    for j in 0..s_grid {
+        let y0 = y_min + ((j as f64 + 0.5) / (s_grid as f64)) * (y_max - y_min);
+        for i in 0..s_grid {
+            let x0 = x_min + ((i as f64 + 0.5) / (s_grid as f64)) * (x_max - x_min);
+            let mut traj = Vec::with_capacity(max_steps + 1);
+            let mut x = x0;
+            let mut y = y0;
+            traj.push([x, y]);
+
+            for _ in 0..max_steps {
+                let (k1x, k1y) = eval_field(x, y);
+                let (k2x, k2y) = eval_field(x + 0.5 * dt * k1x, y + 0.5 * dt * k1y);
+                let (k3x, k3y) = eval_field(x + 0.5 * dt * k2x, y + 0.5 * dt * k2y);
+                let (k4x, k4y) = eval_field(x + dt * k3x, y + dt * k3y);
+
+                let nx = x + (dt / 6.0) * (k1x + 2.0 * k2x + 2.0 * k3x + k4x);
+                let ny = y + (dt / 6.0) * (k1y + 2.0 * k2y + 2.0 * k3y + k4y);
+
+                if !nx.is_finite() || !ny.is_finite() {
+                    break;
+                }
+                if nx < x_min - x_margin || nx > x_max + x_margin || ny < y_min - y_margin || ny > y_max + y_margin {
+                    traj.push([nx, ny]);
+                    break;
+                }
+                if (nx - x).abs() + (ny - y).abs() < 1e-7 {
+                    break;
+                }
+                x = nx;
+                y = ny;
+                traj.push([x, y]);
+            }
+            if traj.len() >= 2 {
+                trajectories.push(traj);
+            }
+        }
+    }
+
+    Ok(PhaseGridData {
+        trajectories,
+        v_grid,
+        x_min,
+        x_max,
+        y_min,
+        y_max,
+        grid_vectors,
     })
 }
 

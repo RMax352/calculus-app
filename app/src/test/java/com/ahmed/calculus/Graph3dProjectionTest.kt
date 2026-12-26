@@ -468,4 +468,57 @@ class Graph3dProjectionTest {
             assertFalse("Unexpected Arabic text in summary: $summary", arabicRegex.containsMatchIn(summary))
         }
     }
+
+    @Test
+    fun project3dGridPackedZGrid_matchesPoint3dProjectionAndSkipsNaN() {
+        val nx = 16
+        val ny = 16
+        val zArr = FloatArray(nx * ny)
+        var zMin = Double.POSITIVE_INFINITY
+        var zMax = Double.NEGATIVE_INFINITY
+        for (j in 0 until ny) {
+            val y = -3.0 + 6.0 * j / (ny - 1)
+            for (i in 0 until nx) {
+                val x = -3.0 + 6.0 * i / (nx - 1)
+                val z = if (i == 5 && j == 5) Double.NaN else sin(x) * cos(y)
+                if (z.isFinite()) {
+                    if (z < zMin) zMin = z
+                    if (z > zMax) zMax = z
+                }
+                zArr[j * nx + i] = z.toFloat()
+            }
+        }
+        val packedRes = Eval3dResult(
+            ok = true,
+            nx = nx,
+            ny = ny,
+            zMin = zMin,
+            zMax = zMax,
+            xMin = -3.0,
+            xMax = 3.0,
+            yMin = -3.0,
+            yMax = 3.0,
+            zGrid = zArr
+        )
+        val legacyRes = buildGrid3d(nx, ny) { x, y, i, j ->
+            if (i == 5 && j == 5) Double.NaN else sin(x) * cos(y)
+        }
+
+        val packedBuf = Graph3dScratchBuffers()
+        val legacyBuf = Graph3dScratchBuffers()
+        val packedCount = project3dGridIntoBuffers(packedRes, 500f, 400f, 260f, 0.65f, 0.45f, packedBuf)
+        val legacyCount = project3dGridIntoBuffers(legacyRes, 500f, 400f, 260f, 0.65f, 0.45f, legacyBuf)
+
+        assertEquals(15 * 15 - 4, packedCount)
+        assertEquals(legacyCount, packedCount)
+        assertFalse(packedBuf.valid[5 * nx + 5])
+        for (idx in 0 until nx * ny) {
+            assertEquals(legacyBuf.valid[idx], packedBuf.valid[idx])
+            if (packedBuf.valid[idx]) {
+                assertEquals(legacyBuf.projX[idx], packedBuf.projX[idx], 1e-3f)
+                assertEquals(legacyBuf.projY[idx], packedBuf.projY[idx], 1e-3f)
+                assertEquals(legacyBuf.projDepth[idx], packedBuf.projDepth[idx], 1e-4f)
+            }
+        }
+    }
 }

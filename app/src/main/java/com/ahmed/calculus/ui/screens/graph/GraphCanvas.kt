@@ -1099,21 +1099,43 @@ private fun DrawScope.draw2dScene(
         val color = colorById[curve.id] ?: fallbackCurveColor
 
         // Integral shaded polygon
-        val poly = curve.integralPoly
-        if (poly != null && poly.size >= 3) {
+        val packedPoly = curve.packedIntegralPoly
+        if (packedPoly != null && packedPoly.size >= 6) {
             reusablePath.rewind()
-            val first = GraphHitTest.worldToScreen(poly.first().x, poly.first().y, size, vp)
-            reusablePath.moveTo(first.x, first.y)
-            for (i in 1 until poly.size) {
-                val pt = GraphHitTest.worldToScreen(poly[i].x, poly[i].y, size, vp)
-                reusablePath.lineTo(pt.x, pt.y)
+            val x0 = GraphHitTest.worldToScreenX(packedPoly[0].toDouble(), size.width, vp)
+            val y0 = GraphHitTest.worldToScreenY(packedPoly[1].toDouble(), size.height, vp)
+            reusablePath.moveTo(x0, y0)
+            var i = 2
+            while (i + 1 < packedPoly.size) {
+                val sx = GraphHitTest.worldToScreenX(packedPoly[i].toDouble(), size.width, vp)
+                val sy = GraphHitTest.worldToScreenY(packedPoly[i + 1].toDouble(), size.height, vp)
+                reusablePath.lineTo(sx, sy)
+                i += 2
             }
             reusablePath.close()
             drawPath(reusablePath, color = color.copy(alpha = 0.22f))
+        } else {
+            val poly = curve.integralPoly
+            if (poly != null && poly.size >= 3) {
+                reusablePath.rewind()
+                val first = GraphHitTest.worldToScreen(poly.first().x, poly.first().y, size, vp)
+                reusablePath.moveTo(first.x, first.y)
+                for (i in 1 until poly.size) {
+                    val pt = GraphHitTest.worldToScreen(poly[i].x, poly[i].y, size, vp)
+                    reusablePath.lineTo(pt.x, pt.y)
+                }
+                reusablePath.close()
+                drawPath(reusablePath, color = color.copy(alpha = 0.22f))
+            }
         }
 
         // Derivative dashed segments
-        if (curve.derivSegments.isNotEmpty()) {
+        if (curve.packedDerivSegments.isNotEmpty()) {
+            val derivColor = color.copy(alpha = 0.65f)
+            for (seg in curve.packedDerivSegments) {
+                drawPackedPolyline(seg, vp, derivColor, reusablePath, derivCurveStroke)
+            }
+        } else if (curve.derivSegments.isNotEmpty()) {
             val derivColor = color.copy(alpha = 0.65f)
             for (seg in curve.derivSegments) {
                 drawPolyline(seg, vp, derivColor, reusablePath, derivCurveStroke)
@@ -1121,8 +1143,14 @@ private fun DrawScope.draw2dScene(
         }
 
         // Main curve segments
-        for (seg in curve.segments) {
-            drawPolyline(seg, vp, color, reusablePath, mainCurveStroke)
+        if (curve.packedSegments.isNotEmpty()) {
+            for (seg in curve.packedSegments) {
+                drawPackedPolyline(seg, vp, color, reusablePath, mainCurveStroke)
+            }
+        } else {
+            for (seg in curve.segments) {
+                drawPolyline(seg, vp, color, reusablePath, mainCurveStroke)
+            }
         }
 
         // Critical points (roots & extrema)
@@ -1185,6 +1213,48 @@ private fun DrawScope.draw2dScene(
         drawCircle(color = dotColor.copy(alpha = 0.28f), radius = 14.dp.toPx(), center = tp)
         drawCircle(color = dotColor, radius = 6.dp.toPx(), center = tp)
         drawCircle(color = Color.White, radius = 2.5.dp.toPx(), center = tp)
+    }
+}
+
+private fun DrawScope.drawPackedPolyline(
+    coords: FloatArray,
+    vp: GraphViewport,
+    color: Color,
+    path: Path,
+    stroke: Stroke,
+    invertY: Boolean = false
+) {
+    if (coords.size < 4) return
+    path.rewind()
+    var started = false
+    var drawn = false
+    var i = 0
+    val w = size.width
+    val h = size.height
+    while (i + 1 < coords.size) {
+        val x = coords[i]
+        val y = if (invertY) -coords[i + 1] else coords[i + 1]
+        i += 2
+        if (!x.isFinite() || !y.isFinite()) {
+            started = false
+            continue
+        }
+        val sx = GraphHitTest.worldToScreenX(x.toDouble(), w, vp)
+        val sy = GraphHitTest.worldToScreenY(y.toDouble(), h, vp)
+        if (!started) {
+            path.moveTo(sx, sy)
+            started = true
+        } else {
+            path.lineTo(sx, sy)
+            drawn = true
+        }
+    }
+    if (drawn) {
+        drawPath(
+            path = path,
+            color = color,
+            style = stroke
+        )
     }
 }
 
@@ -1295,13 +1365,15 @@ internal fun project3dGridIntoBuffers(
     pitchRad: Float,
     buffers: Graph3dScratchBuffers
 ): Int {
-    if (!res.ok || res.points.size < 2 || res.points[0].size < 2) {
+    val zGrid = res.zGrid
+    val usePackedGrid = res.ok && zGrid != null && res.nx >= 2 && res.ny >= 2 && zGrid.size >= res.nx * res.ny
+    if (!usePackedGrid && (!res.ok || res.points.size < 2 || res.points[0].size < 2)) {
         buffers.quadCount = 0
         return 0
     }
 
-    val ny = res.points.size
-    val nx = res.points[0].size
+    val ny = if (usePackedGrid) res.ny else res.points.size
+    val nx = if (usePackedGrid) res.nx else res.points[0].size
     val vertexCount = ny * nx
     val maxQuadCount = (ny - 1) * (nx - 1)
     buffers.ensureCapacity(vertexCount, maxQuadCount)
@@ -1321,6 +1393,80 @@ internal fun project3dGridIntoBuffers(
     val projY = buffers.projY
     val projDepth = buffers.projDepth
     val valid = buffers.valid
+
+    if (usePackedGrid) {
+        val packedZ = zGrid!!
+        val resolvedXMin = if (res.xMin.isFinite() && res.xMax.isFinite() && res.xMax > res.xMin) res.xMin else -3.0
+        val resolvedXMax = if (res.xMin.isFinite() && res.xMax.isFinite() && res.xMax > res.xMin) res.xMax else 3.0
+        val resolvedYMin = if (res.yMin.isFinite() && res.yMax.isFinite() && res.yMax > res.yMin) res.yMin else -3.0
+        val resolvedYMax = if (res.yMin.isFinite() && res.yMax.isFinite() && res.yMax > res.yMin) res.yMax else 3.0
+        val dx = (resolvedXMax - resolvedXMin) / (nx - 1)
+        val dy = (resolvedYMax - resolvedYMin) / (ny - 1)
+
+        for (j in 0 until ny) {
+            val y = resolvedYMin + j * dy
+            val py = GraphExprHelper.normalize3dAxis(y, resolvedYMin, resolvedYMax)
+            val rowBase = j * nx
+            for (i in 0 until nx) {
+                val idx = rowBase + i
+                val zf = packedZ[idx]
+                if (!zf.isFinite()) {
+                    valid[idx] = false
+                    continue
+                }
+                val x = resolvedXMin + i * dx
+                val px = GraphExprHelper.normalize3dAxis(x, resolvedXMin, resolvedXMax)
+                val pz = (((zf.toDouble() - zMid) * invHalfZSpan).coerceIn(-1.4, 1.4)).toFloat()
+
+                valid[idx] = project3dPoint(
+                    px = px,
+                    py = py,
+                    pz = pz,
+                    cosY = cosY,
+                    sinY = sinY,
+                    cosP = cosP,
+                    sinP = sinP,
+                    cx = cx,
+                    cy = cy,
+                    scale = scale
+                ) { sx, sy, depth ->
+                    projX[idx] = sx
+                    projY[idx] = sy
+                    projDepth[idx] = depth
+                }
+            }
+        }
+
+        val quadTopLeft = buffers.quadTopLeft
+        val quadDepth = buffers.quadDepth
+        val quadZNorm = buffers.quadZNorm
+        val quadOrder = buffers.quadOrder
+
+        var qCount = 0
+        for (j in 0 until ny - 1) {
+            val rowBase = j * nx
+            for (i in 0 until nx - 1) {
+                val tl = rowBase + i
+                val tr = tl + 1
+                val bl = tl + nx
+                val br = bl + 1
+                if (!valid[tl] || !valid[tr] || !valid[br] || !valid[bl]) continue
+
+                val avgDepth = (projDepth[tl] + projDepth[tr] + projDepth[br] + projDepth[bl]) * 0.25f
+                val avgZ = ((packedZ[tl].toDouble() + packedZ[tr].toDouble() + packedZ[br].toDouble() + packedZ[bl].toDouble()) * 0.25 - zMinSafe) * invZSpan
+
+                quadTopLeft[qCount] = tl
+                quadDepth[qCount] = avgDepth
+                quadZNorm[qCount] = avgZ.toFloat().coerceIn(0f, 1f)
+                quadOrder[qCount] = qCount
+                qCount++
+            }
+        }
+
+        buffers.quadCount = qCount
+        sortQuadOrderByDepth(quadOrder, quadDepth, qCount)
+        return qCount
+    }
 
     if (buffers.cachedBoundsResult !== res) {
         var xMin = Double.POSITIVE_INFINITY
@@ -1535,8 +1681,10 @@ private fun DrawScope.draw3dScene(
         if (zEnd != null) drawLine(bgAxisColor, origin, zEnd, strokeWidth = 1.6f)
     }
 
-    if (res != null && res.ok && res.points.size >= 2 && res.points[0].size >= 2) {
-        val nx = res.points[0].size
+    val hasPackedGrid = res != null && res.ok && res.zGrid != null && res.nx >= 2 && res.ny >= 2 && res.zGrid.size >= res.nx * res.ny
+    val hasLegacyPoints = res != null && res.ok && res.points.size >= 2 && res.points[0].size >= 2
+    if (hasPackedGrid || hasLegacyPoints) {
+        val nx = if (hasPackedGrid) res!!.nx else res!!.points[0].size
         val quadCount = project3dGridIntoBuffers(
             res = res,
             cx = cx,
@@ -1652,21 +1800,38 @@ private fun DrawScope.drawBodeScene(
     val phH = totalH * 0.5f
 
     // Log frequency bounds 10^-2 to 10^3
-    val freqs = bode?.freq.orEmpty()
-    val logMin = if (freqs.isNotEmpty() && freqs.first() > 0.0) log10(freqs.first()) else -2.0
-    val logMax = if (freqs.isNotEmpty() && freqs.last() > 0.0) log10(freqs.last()) else 3.0
+    val freqArr = bode?.freqArr
+    val magArr = bode?.magDbArr
+    val phaseArr = bode?.phaseDegArr
+    val usePackedBode = freqArr != null && magArr != null && phaseArr != null
+
+    val freqCount = if (usePackedBode) freqArr!!.size else bode?.freq?.size ?: 0
+    val firstFreq = if (usePackedBode && freqArr!!.isNotEmpty()) freqArr[0].toDouble() else bode?.freq?.firstOrNull() ?: 0.0
+    val lastFreq = if (usePackedBode && freqArr!!.isNotEmpty()) freqArr[freqArr.size - 1].toDouble() else bode?.freq?.lastOrNull() ?: 0.0
+    val logMin = if (freqCount > 0 && firstFreq > 0.0) log10(firstFreq) else -2.0
+    val logMax = if (freqCount > 0 && lastFreq > 0.0) log10(lastFreq) else 3.0
     val logSpan = (logMax - logMin).coerceAtLeast(1.0)
 
-    // Magnitude range (single finite-value pass without filtered list allocation)
+    // Magnitude range (packed array fast path or single finite-value pass without filtered list allocation)
     var rawMagMin = Double.POSITIVE_INFINITY
     var rawMagMax = Double.NEGATIVE_INFINITY
-    val magList = bode?.magDb
-    if (magList != null) {
-        for (i in magList.indices) {
-            val v = magList[i]
-            if (v.isFinite()) {
-                if (v < rawMagMin) rawMagMin = v
-                if (v > rawMagMax) rawMagMax = v
+    if (usePackedBode) {
+        for (v in magArr!!) {
+            val d = v.toDouble()
+            if (d.isFinite()) {
+                if (d < rawMagMin) rawMagMin = d
+                if (d > rawMagMax) rawMagMax = d
+            }
+        }
+    } else {
+        val magList = bode?.magDb
+        if (magList != null) {
+            for (i in magList.indices) {
+                val v = magList[i]
+                if (v.isFinite()) {
+                    if (v < rawMagMin) rawMagMin = v
+                    if (v > rawMagMax) rawMagMax = v
+                }
             }
         }
     }
@@ -1674,16 +1839,26 @@ private fun DrawScope.drawBodeScene(
     val magMax = (if (rawMagMax.isFinite()) rawMagMax else 20.0).coerceAtLeast(10.0) + 5.0
     val magSpan = (magMax - magMin).coerceAtLeast(10.0)
 
-    // Phase range (single finite-value pass without filtered list allocation)
+    // Phase range (packed array fast path or single finite-value pass without filtered list allocation)
     var rawPhMin = Double.POSITIVE_INFINITY
     var rawPhMax = Double.NEGATIVE_INFINITY
-    val phList = bode?.phaseDeg
-    if (phList != null) {
-        for (i in phList.indices) {
-            val v = phList[i]
-            if (v.isFinite()) {
-                if (v < rawPhMin) rawPhMin = v
-                if (v > rawPhMax) rawPhMax = v
+    if (usePackedBode) {
+        for (v in phaseArr!!) {
+            val d = v.toDouble()
+            if (d.isFinite()) {
+                if (d < rawPhMin) rawPhMin = d
+                if (d > rawPhMax) rawPhMax = d
+            }
+        }
+    } else {
+        val phList = bode?.phaseDeg
+        if (phList != null) {
+            for (i in phList.indices) {
+                val v = phList[i]
+                if (v.isFinite()) {
+                    if (v < rawPhMin) rawPhMin = v
+                    if (v > rawPhMax) rawPhMax = v
+                }
             }
         }
     }
@@ -1746,14 +1921,18 @@ private fun DrawScope.drawBodeScene(
         topLeft = Offset(6f, phTop + phH - 14.dp.toPx())
     )
 
-    if (bode == null || freqs.size < 2) return
+    if (bode == null || freqCount < 2) return
 
     // Magnitude curve (reusing shared Path and Stroke)
     reusablePath.rewind()
     var magStarted = false
-    for (i in freqs.indices) {
-        val w = freqs[i]
-        val m = bode.magDb.getOrNull(i) ?: continue
+    for (i in 0 until freqCount) {
+        val w = if (usePackedBode) freqArr!![i].toDouble() else bode.freq[i]
+        val m = if (usePackedBode) {
+            if (i < magArr!!.size) magArr[i].toDouble() else continue
+        } else {
+            bode.magDb.getOrNull(i) ?: continue
+        }
         if (w <= 0.0 || !m.isFinite()) {
             magStarted = false
             continue
@@ -1774,9 +1953,13 @@ private fun DrawScope.drawBodeScene(
     // Phase curve (reusing shared Path and Stroke)
     reusablePath.rewind()
     var phStarted = false
-    for (i in freqs.indices) {
-        val w = freqs[i]
-        val p = bode.phaseDeg.getOrNull(i) ?: continue
+    for (i in 0 until freqCount) {
+        val w = if (usePackedBode) freqArr!![i].toDouble() else bode.freq[i]
+        val p = if (usePackedBode) {
+            if (i < phaseArr!!.size) phaseArr[i].toDouble() else continue
+        } else {
+            bode.phaseDeg.getOrNull(i) ?: continue
+        }
         if (w <= 0.0 || !p.isFinite()) {
             phStarted = false
             continue
@@ -1812,18 +1995,33 @@ private fun DrawScope.drawNyquistScene(
     curveColor: Color,
     criticalColor: Color
 ) {
+    val packedPts = nyquist?.pointsArr
     val rawPts = nyquist?.points.orEmpty()
-    var maxCoordRaw = 1.5
     var finiteCount = 0
-    for (i in rawPts.indices) {
-        val pt = rawPts[i]
-        if (pt.x.isFinite() && pt.y.isFinite()) {
-            finiteCount++
-            val m = max(abs(pt.x), abs(pt.y))
-            if (m > maxCoordRaw) maxCoordRaw = m
+    val maxCoord = if (packedPts != null) {
+        var acc = 1.5
+        var i = 0
+        while (i + 1 < packedPts.size) {
+            val rx = packedPts[i].toDouble()
+            val iy = packedPts[i + 1].toDouble()
+            i += 2
+            if (rx.isFinite() && iy.isFinite()) {
+                acc = max(acc, max(abs(rx), abs(iy)))
+            }
         }
+        acc.coerceIn(1.5, 50.0) * 1.15
+    } else {
+        var maxCoordRaw = 1.5
+        for (i in rawPts.indices) {
+            val pt = rawPts[i]
+            if (pt.x.isFinite() && pt.y.isFinite()) {
+                finiteCount++
+                val m = max(abs(pt.x), abs(pt.y))
+                if (m > maxCoordRaw) maxCoordRaw = m
+            }
+        }
+        maxCoordRaw.coerceIn(1.5, 50.0) * 1.15
     }
-    val maxCoord = maxCoordRaw.coerceIn(1.5, 50.0) * 1.15
     val vp = fitNyquistViewport(maxCoord, size.width, size.height)
     drawCartesianGrid(
         vp = vp,
@@ -1845,7 +2043,20 @@ private fun DrawScope.drawNyquistScene(
     drawLine(criticalColor, Offset(crit.x - d, crit.y + d), Offset(crit.x + d, crit.y - d), strokeWidth = 2.5f)
     drawText(criticalLabel, topLeft = Offset(crit.x + 6f, crit.y + 4f))
 
-    if (finiteCount >= 2) {
+    if (packedPts != null) {
+        if (packedPts.size >= 4) {
+            drawPackedPolyline(packedPts, vp, curveColor, reusablePath, mainCurveStroke)
+            // Mirror conjugate branch in lighter tint without allocating Point2D objects
+            drawPackedPolyline(
+                packedPts,
+                vp,
+                curveColor.copy(alpha = 0.42f),
+                reusablePath,
+                conjCurveStroke,
+                invertY = true
+            )
+        }
+    } else if (finiteCount >= 2) {
         drawPolyline(rawPts, vp, curveColor, reusablePath, mainCurveStroke)
         // Mirror conjugate branch in lighter tint without allocating a mapped point list
         drawPolyline(
@@ -1892,24 +2103,54 @@ private fun DrawScope.drawPhaseScene(
 
     // Vector field arrows
     val arrowLen = min(size.width, size.height) / 28f
-    for (v in phase.vectors) {
-        val mag = hypot(v.vx, v.vy)
-        if (!mag.isFinite() || mag < 1e-12) continue
-        val ux = (v.vx / mag).toFloat()
-        val uy = (-v.vy / mag).toFloat() // y-inverted on screen
-        val p0 = GraphHitTest.worldToScreen(v.x, v.y, size, viewport)
-        val p1 = Offset(p0.x + ux * arrowLen, p0.y + uy * arrowLen)
-        drawLine(vectorColor, p0, p1, strokeWidth = 1.6f)
-        val ang = atan2(uy, ux)
-        val head = arrowLen * 0.34f
-        val left = Offset(p1.x - head * cos(ang - 0.5f), p1.y - head * sin(ang - 0.5f))
-        val right = Offset(p1.x - head * cos(ang + 0.5f), p1.y - head * sin(ang + 0.5f))
-        drawLine(vectorColor, p1, left, strokeWidth = 1.6f)
-        drawLine(vectorColor, p1, right, strokeWidth = 1.6f)
+    val vecArr = phase.vectorsArr
+    if (vecArr != null) {
+        var i = 0
+        while (i + 3 < vecArr.size) {
+            val vx = vecArr[i + 2].toDouble()
+            val vy = vecArr[i + 3].toDouble()
+            val mag = hypot(vx, vy)
+            if (mag.isFinite() && mag >= 1e-12) {
+                val ux = (vx / mag).toFloat()
+                val uy = (-vy / mag).toFloat() // y-inverted on screen
+                val p0 = GraphHitTest.worldToScreen(vecArr[i].toDouble(), vecArr[i + 1].toDouble(), size, viewport)
+                val p1 = Offset(p0.x + ux * arrowLen, p0.y + uy * arrowLen)
+                drawLine(vectorColor, p0, p1, strokeWidth = 1.6f)
+                val ang = atan2(uy, ux)
+                val head = arrowLen * 0.34f
+                val left = Offset(p1.x - head * cos(ang - 0.5f), p1.y - head * sin(ang - 0.5f))
+                val right = Offset(p1.x - head * cos(ang + 0.5f), p1.y - head * sin(ang + 0.5f))
+                drawLine(vectorColor, p1, left, strokeWidth = 1.6f)
+                drawLine(vectorColor, p1, right, strokeWidth = 1.6f)
+            }
+            i += 4
+        }
+    } else {
+        for (v in phase.vectors) {
+            val mag = hypot(v.vx, v.vy)
+            if (!mag.isFinite() || mag < 1e-12) continue
+            val ux = (v.vx / mag).toFloat()
+            val uy = (-v.vy / mag).toFloat() // y-inverted on screen
+            val p0 = GraphHitTest.worldToScreen(v.x, v.y, size, viewport)
+            val p1 = Offset(p0.x + ux * arrowLen, p0.y + uy * arrowLen)
+            drawLine(vectorColor, p0, p1, strokeWidth = 1.6f)
+            val ang = atan2(uy, ux)
+            val head = arrowLen * 0.34f
+            val left = Offset(p1.x - head * cos(ang - 0.5f), p1.y - head * sin(ang - 0.5f))
+            val right = Offset(p1.x - head * cos(ang + 0.5f), p1.y - head * sin(ang + 0.5f))
+            drawLine(vectorColor, p1, left, strokeWidth = 1.6f)
+            drawLine(vectorColor, p1, right, strokeWidth = 1.6f)
+        }
     }
 
     // RK4 trajectories
-    for (traj in phase.trajectories) {
-        drawPolyline(traj, viewport, trajColor, reusablePath, trajStroke)
+    if (phase.packedTrajectories.isNotEmpty()) {
+        for (traj in phase.packedTrajectories) {
+            drawPackedPolyline(traj, viewport, trajColor, reusablePath, trajStroke)
+        }
+    } else {
+        for (traj in phase.trajectories) {
+            drawPolyline(traj, viewport, trajColor, reusablePath, trajStroke)
+        }
     }
 }

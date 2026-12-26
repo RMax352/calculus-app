@@ -1,3 +1,4 @@
+pub mod binary;
 pub mod control;
 pub mod graph2d;
 pub mod graph3d;
