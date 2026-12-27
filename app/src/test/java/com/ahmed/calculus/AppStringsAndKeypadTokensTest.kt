@@ -75,7 +75,18 @@ class AppStringsAndKeypadTokensTest {
 
     @Test
     fun buildConfigVersionNameMatchesGradleVersion() {
-        assertEquals("2.5.0-compose-m3e", BuildConfig.VERSION_NAME)
+        assertEquals("2.5.1-compose-m3e", BuildConfig.VERSION_NAME)
+    }
+
+    @Test
+    fun logBaseAndLog2VariantsHaveLocalizedSpokenDescriptionsInPtAndEn() {
+        val pt = AppStrings.forLanguage("pt-BR")
+        val en = AppStrings.forLanguage("en")
+
+        assertEquals("Logaritmo na base variável", pt.keyLabelSpoken("log_□"))
+        assertEquals("Logarithm with custom base", en.keyLabelSpoken("log_□"))
+        assertEquals("Logaritmo na base 2", pt.keyLabelSpoken("log₂"))
+        assertEquals("Base-2 logarithm", en.keyLabelSpoken("log₂"))
     }
 
     @Test

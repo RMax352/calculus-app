@@ -152,6 +152,26 @@ class MathSpeechFormatterTest {
     }
 
     @Test
+    fun logBase_formatsNaturallyInPtAndEnFromBothAstAndLatex() {
+        val buf = ExprBuffer()
+        buf.setExpression("log(8, 2)")
+        val ptAst = buf.toSpokenText(isPortuguese = true)
+        val enAst = buf.toSpokenText(isPortuguese = false)
+        assertNoTeXOrArabicLeakage(ptAst)
+        assertNoTeXOrArabicLeakage(enAst)
+        assertEquals("logaritmo na base 2 de 8", ptAst)
+        assertEquals("log base 2 of 8", enAst)
+
+        val tex = "\\log_{2}\\left(8\\right)"
+        val ptTex = MathSpeechFormatter.fromLatex(tex, isPortuguese = true)
+        val enTex = MathSpeechFormatter.fromLatex(tex, isPortuguese = false)
+        assertNoTeXOrArabicLeakage(ptTex)
+        assertNoTeXOrArabicLeakage(enTex)
+        assertEquals("logaritmo na base 2 de 8", ptTex)
+        assertEquals("log base 2 of 8", enTex)
+    }
+
+    @Test
     fun uiStringsAccessibilityKeys_areBilingualAndComplete() {
         val pt = AppStrings.PtBr
         val en = AppStrings.En

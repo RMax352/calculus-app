@@ -923,7 +923,11 @@ internal fun buildCalculusDrawerRows(
                 DrawerKeySpec.Action(
                     label = "log",
                     latex = "\\log",
-                    tokens = listOf(MathKeyToken.Function("log"))
+                    tokens = listOf(MathKeyToken.Function("log")),
+                    variants = listOf(
+                        KeyVariant("log_□", listOf(MathKeyToken.LogBase), latex = "\\log_{\\square}"),
+                        KeyVariant("log₂", listOf(MathKeyToken.Function("log2")), latex = "\\log_{2}")
+                    )
                 ),
                 DrawerKeySpec.Action(
                     label = "|x|",
@@ -1152,7 +1156,11 @@ internal fun buildGraphDrawerRows(tab: GraphDrawerTab): List<List<DrawerKeySpec>
             DrawerKeySpec.Action(
                 label = "log",
                 latex = "\\log",
-                tokens = listOf(MathKeyToken.Function("log"))
+                tokens = listOf(MathKeyToken.Function("log")),
+                variants = listOf(
+                    KeyVariant("log_□", listOf(MathKeyToken.LogBase), latex = "\\log_{\\square}"),
+                    KeyVariant("log₂", listOf(MathKeyToken.Function("log2")), latex = "\\log_{2}")
+                )
             )
         ),
         listOf(

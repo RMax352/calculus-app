@@ -293,17 +293,26 @@ object GuideCatalog {
             category = GuideCategory.TRIG,
             keyLabel = "log",
             keyLatex = "\\log",
-            titlePt = "Logaritmo na base 10",
-            titleEn = "Base-10 logarithm",
-            summaryPt = "Calcula o logaritmo decimal (base 10).",
-            summaryEn = "Computes the common (base-10) logarithm.",
-            keywords = listOf("log", "logaritmo", "base 10", "decimal"),
+            titlePt = "Logaritmo (base 10 e base personalizada)",
+            titleEn = "Logarithm (base 10 and custom base)",
+            summaryPt = "Toque curto calcula o logaritmo decimal (base 10). Segure a tecla para inserir log_□(□) com base personalizada (qualquer número ou variável) ou log₂.",
+            summaryEn = "Short tap computes the common (base-10) logarithm. Long-press to insert log_□(□) for any custom base (number or variable) or log₂.",
+            longPressVariants = listOf("log_□", "log₂"),
+            keywords = listOf("log", "logaritmo", "base 10", "decimal", "base", "personalizada", "log2", "binario"),
             examples = listOf(
                 GuideExample(
                     titlePt = "Logaritmo decimal",
                     titleEn = "Base-10 log",
                     expression = "log(1000)",
                     latex = "\\log(1000)"
+                ),
+                GuideExample(
+                    titlePt = "Logaritmo em base personalizada",
+                    titleEn = "Custom-base log",
+                    expression = "log(8, 2)",
+                    latex = "\\log_{2}(8)",
+                    notePt = "Use o toque longo log_□ ou digite log(argumento, base).",
+                    noteEn = "Use the log_□ long-press variant or enter log(argument, base)."
                 )
             )
         ),

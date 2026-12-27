@@ -43,6 +43,7 @@ class ExprBuffer {
             is MathKeyToken.Power -> insertPower()
             is MathKeyToken.PowerWithExponent -> insertPowerWithExponent(token.exponent)
             is MathKeyToken.Sqrt -> insertSqrt(token.withIndex)
+            is MathKeyToken.LogBase -> insertLogBase()
             is MathKeyToken.Derivative -> insertDeriv(token.variable)
             is MathKeyToken.Integral -> insertIntegral(token.definite, token.variable)
             is MathKeyToken.Limit -> insertLimit(token.variable)
@@ -197,6 +198,13 @@ class ExprBuffer {
         insertStructural(node, indexSlot ?: radSlot)
     }
 
+    fun insertLogBase() {
+        val baseSlot = newSlot()
+        val argSlot = newSlot()
+        val node = MathNode.LogBase(baseSlot, argSlot)
+        insertStructural(node, baseSlot)
+    }
+
     fun insertDeriv(variable: String = "x") {
         val bodySlot = newSlot()
         val node = MathNode.Deriv(variable, bodySlot)
@@ -298,7 +306,8 @@ class ExprBuffer {
             is MathNode.Const,
             is MathNode.Func,
             is MathNode.Frac,
-            is MathNode.Sqrt -> {
+            is MathNode.Sqrt,
+            is MathNode.LogBase -> {
                 val removed = slot.nodes.removeAt(idx - 1)
                 (idx - 1) to listOf(removed)
             }
@@ -477,6 +486,11 @@ class ExprBuffer {
                 is MathNode.Limit -> when {
                     up && curId == n.target.id -> n.body
                     !up && curId == n.body.id -> n.target
+                    else -> null
+                }
+                is MathNode.LogBase -> when {
+                    up && curId == n.base.id -> n.arg
+                    !up && curId == n.arg.id -> n.base
                     else -> null
                 }
                 else -> null
@@ -941,6 +955,21 @@ class ExprBuffer {
                                 }
                                 i = nextAfterCall
                             }
+                            lower == "log" -> {
+                                val args = splitTopLevelArgs(inner)
+                                if (args.size == 2) {
+                                    val argSlot = newSlot()
+                                    val baseSlot = newSlot()
+                                    parseIntoSlot(args[0], argSlot)
+                                    parseIntoSlot(args[1], baseSlot)
+                                    target.nodes.add(MathNode.LogBase(baseSlot, argSlot))
+                                } else {
+                                    val argSlot = newSlot()
+                                    parseIntoSlot(inner, argSlot)
+                                    target.nodes.add(MathNode.Func(lower, argSlot))
+                                }
+                                i = nextAfterCall
+                            }
                             lower in KNOWN_FUNCS -> {
                                 val argSlot = newSlot()
                                 parseIntoSlot(inner, argSlot)
@@ -1285,6 +1314,8 @@ class ExprBuffer {
                 "asin" -> "\\arcsin\\left($inner\\right)"
                 "acos" -> "\\arccos\\left($inner\\right)"
                 "atan" -> "\\arctan\\left($inner\\right)"
+                "log2" -> "\\log_{2}\\left($inner\\right)"
+                "log10" -> "\\log_{10}\\left($inner\\right)"
                 "sin", "cos", "tan", "sinh", "cosh", "tanh", "ln", "log", "exp", "sec", "csc", "cot" ->
                     "\\${node.name}\\left($inner\\right)"
                 else -> "\\operatorname{${node.name}}\\left($inner\\right)"
@@ -1313,6 +1344,11 @@ class ExprBuffer {
                 val idxTex = slotToLatex(node.index, showCursor, cursorTex, isRoot = false)
                 "\\sqrt[$idxTex]{$radTex}"
             }
+        }
+        is MathNode.LogBase -> {
+            val baseTex = slotToLatex(node.base, showCursor, cursorTex, isRoot = false)
+            val argTex = slotToLatex(node.arg, showCursor, cursorTex, isRoot = false)
+            "\\log_{$baseTex}\\left($argTex\\right)"
         }
         is MathNode.Deriv -> {
             val bodyTex = slotToLatex(node.body, showCursor, cursorTex, isRoot = false)
@@ -1397,6 +1433,11 @@ class ExprBuffer {
                 "(${wrapIfCompound(rad)}^(1/${wrapIfCompound(idx)}))"
             }
         }
+        is MathNode.LogBase -> {
+            val base = slotToRust(node.base) ?: return null
+            val arg = slotToRust(node.arg) ?: return null
+            "log($arg,$base)"
+        }
         is MathNode.Bracket,
         is MathNode.Command,
         is MathNode.Deriv,
@@ -1469,6 +1510,11 @@ class ExprBuffer {
                 val idx = slotToSympy(node.index)
                 "root($rad,$idx)"
             }
+        }
+        is MathNode.LogBase -> {
+            val base = slotToSympy(node.base)
+            val arg = slotToSympy(node.arg)
+            "log($arg,$base)"
         }
         is MathNode.Deriv -> "diff(${slotToSympy(node.body)},${node.variable})"
         is MathNode.Integral -> {

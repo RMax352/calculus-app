@@ -126,6 +126,11 @@ object MathSpeechFormatter {
             val idx = node.index?.let { fromSlot(it, isPt, isRoot = false) }
             speakRoot(idx, rad, isPt)
         }
+        is MathNode.LogBase -> {
+            val base = fromSlot(node.base, isPt, isRoot = false)
+            val arg = fromSlot(node.arg, isPt, isRoot = false)
+            if (isPt) "logaritmo na base $base de $arg" else "log base $base of $arg"
+        }
         is MathNode.Deriv -> {
             val body = fromSlot(node.body, isPt, isRoot = false)
             val v = speakVar(node.variable, isPt)
@@ -223,6 +228,8 @@ object MathSpeechFormatter {
         "atanh", "arctanh" -> if (isPt) "arco tangente hiperbólica" else "inverse hyperbolic tangent"
         "ln" -> if (isPt) "logaritmo natural" else "natural log"
         "log" -> if (isPt) "logaritmo" else "log"
+        "log2" -> if (isPt) "logaritmo na base 2" else "log base 2"
+        "log10" -> if (isPt) "logaritmo na base 10" else "log base 10"
         "abs" -> if (isPt) "valor absoluto" else "absolute value"
         "exp" -> if (isPt) "exponencial" else "exponential"
         "sqrt" -> if (isPt) "raiz quadrada" else "square root"
@@ -555,8 +562,27 @@ object MathSpeechFormatter {
                 "pi" -> attachScriptsIfPresent("pi")
                 "theta", "phi", "alpha", "beta", "gamma", "omega", "lambda", "mu", "sigma", "tau", "delta", "Delta", "epsilon" ->
                     attachScriptsIfPresent(speakVar(cmd, isPt))
+                "log" -> {
+                    skipWhitespace()
+                    val base = if (pos < input.length && input[pos] == '_') {
+                        pos++
+                        LatexSpeechParser(readScriptArg(), isPt).parseAll()
+                    } else {
+                        null
+                    }
+                    val arg = readOptionalParenGroup()
+                    val argSpoken = arg?.let { LatexSpeechParser(it, isPt).parseAll() }
+                    when {
+                        base != null && argSpoken != null ->
+                            if (isPt) "logaritmo na base $base de $argSpoken" else "log base $base of $argSpoken"
+                        base != null ->
+                            if (isPt) "logaritmo na base $base" else "log base $base"
+                        argSpoken != null -> speakFunc("log", argSpoken, isPt)
+                        else -> speakFuncName("log", isPt)
+                    }
+                }
                 "sin", "cos", "tan", "arcsin", "arccos", "arctan",
-                "sinh", "cosh", "tanh", "ln", "log", "exp", "sec", "csc", "cot" -> {
+                "sinh", "cosh", "tanh", "ln", "exp", "sec", "csc", "cot" -> {
                     val arg = readOptionalParenGroup()
                     if (arg != null) {
                         val argSpoken = LatexSpeechParser(arg, isPt).parseAll()

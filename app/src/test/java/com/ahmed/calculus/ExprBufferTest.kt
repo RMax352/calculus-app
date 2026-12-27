@@ -1000,4 +1000,51 @@ class ExprBufferTest {
         assertTrue(interior.isNotEmpty())
         assertTrue(interior.all { it > 0f && it < 1f })
     }
+
+    @Test
+    fun logBase_insertsTwoSlots_serializesToRustAndSympy_andRoundTrips() {
+        val buf = ExprBuffer()
+        buf.insertToken(MathKeyToken.LogBase)
+        assertEquals("\\log_{\\square}\\left(\\square\\right)", buf.toLatex(showCursor = false))
+        assertEquals(null, buf.toRustExpr())
+
+        buf.insertDigit('2')
+        assertEquals(null, buf.toRustExpr())
+        buf.moveRight()
+        buf.insertDigit('8')
+
+        assertEquals("\\log_{2}\\left(8\\right)", buf.toLatex(showCursor = false))
+        assertEquals("log(8,2)", buf.toRustExpr())
+        assertEquals("log(8,2)", buf.toSympyCmd())
+        assertIdempotentRoundTrip(buf, "log(8,2)")
+
+        // Variable base and argument
+        val varBuf = ExprBuffer()
+        varBuf.setExpression("log(y, x)")
+        assertEquals(1, varBuf.root.nodes.size)
+        assertTrue(varBuf.root.nodes[0] is MathNode.LogBase)
+        assertEquals("\\log_{x}\\left(y\\right)", varBuf.toLatex(showCursor = false))
+        assertEquals("log(y,x)", varBuf.toRustExpr())
+        assertEquals("log(y,x)", varBuf.toSympyCmd())
+        assertIdempotentRoundTrip(varBuf, "log(y,x)")
+
+        // Vertical navigation between base and argument
+        val navBuf = ExprBuffer()
+        navBuf.insertToken(MathKeyToken.LogBase)
+        navBuf.insertVar("x")
+        navBuf.moveUp()
+        navBuf.insertVar("y")
+        assertEquals("log(y,x)", navBuf.toSympyCmd())
+        navBuf.moveDown()
+        navBuf.insertDigit('1')
+        assertEquals("log(y,x1)", navBuf.toSympyCmd())
+
+        // log2 and log10 render with clean subscripts
+        val log2Buf = ExprBuffer()
+        log2Buf.setExpression("log2(x)")
+        assertEquals("\\log_{2}\\left(x\\right)", log2Buf.toLatex(showCursor = false))
+        val log10Buf = ExprBuffer()
+        log10Buf.setExpression("log10(x)")
+        assertEquals("\\log_{10}\\left(x\\right)", log10Buf.toLatex(showCursor = false))
+    }
 }

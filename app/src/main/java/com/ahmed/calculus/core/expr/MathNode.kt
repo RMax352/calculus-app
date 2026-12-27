@@ -40,6 +40,7 @@ sealed class MathNode {
     data class Frac(val num: Slot, val den: Slot) : MathNode()
     data class Pow(val base: Slot, val exp: Slot) : MathNode()
     data class Sqrt(val index: Slot? = null, val radicand: Slot) : MathNode()
+    data class LogBase(val base: Slot, val arg: Slot) : MathNode()
     data class Deriv(val variable: String = "x", val body: Slot) : MathNode()
     data class Integral(
         val body: Slot,
@@ -68,6 +69,7 @@ sealed class MathNode {
         is Frac -> listOf(num, den)
         is Pow -> listOf(base, exp)
         is Sqrt -> listOfNotNull(index, radicand)
+        is LogBase -> listOf(base, arg)
         is Deriv -> listOf(body)
         is Integral -> if (lower != null && upper != null) listOf(lower, upper, body) else listOf(body)
         is Limit -> listOf(target, body)
@@ -94,6 +96,7 @@ sealed interface MathKeyToken {
     data object Power : MathKeyToken
     data class PowerWithExponent(val exponent: String) : MathKeyToken
     data class Sqrt(val withIndex: Boolean = false) : MathKeyToken
+    data object LogBase : MathKeyToken
     data class Derivative(val variable: String = "x") : MathKeyToken
     data class Integral(val definite: Boolean = false, val variable: String = "x") : MathKeyToken
     data class Limit(val variable: String = "x") : MathKeyToken

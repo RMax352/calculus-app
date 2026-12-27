@@ -92,6 +92,9 @@ class GuideCatalogTest {
         val rootMatches = GuideCatalog.filter(GuideCategory.ALGEBRA, "cubica", AppLanguage.PT_BR)
         assertTrue(rootMatches.any { it.id == "alg_sqrt" })
 
+        val logMatches = GuideCatalog.filter(GuideCategory.TRIG, "personalizada", AppLanguage.PT_BR)
+        assertTrue(logMatches.any { it.id == "trig_log" })
+
         val empty = GuideCatalog.filter(null, "xyzzynonexistent", AppLanguage.EN)
         assertTrue(empty.isEmpty())
     }

@@ -533,5 +533,34 @@ class MathKeypadTest {
             listOf(MathKeyToken.PowerWithExponent("3")),
             graphPow.variants.first { it.label == "x³" }.tokens
         )
+
+        val trigLog = buildCalculusDrawerRows(
+            tab = CalcDrawerTab.TRIG,
+            invActive = false,
+            hypActive = false,
+            onToggleInv = {},
+            onToggleHyp = {}
+        ).flatten().filterIsInstance<DrawerKeySpec.Action>().first { it.label == "log" }
+        assertEquals(
+            listOf(MathKeyToken.LogBase),
+            trigLog.variants.first { it.label == "log_□" }.tokens
+        )
+        assertEquals(
+            listOf(MathKeyToken.Function("log2")),
+            trigLog.variants.first { it.label == "log₂" }.tokens
+        )
+
+        val graphLog = buildGraphDrawerRows(GraphDrawerTab.TRIG_CONST)
+            .flatten()
+            .filterIsInstance<DrawerKeySpec.Action>()
+            .first { it.label == "log" }
+        assertEquals(
+            listOf(MathKeyToken.LogBase),
+            graphLog.variants.first { it.label == "log_□" }.tokens
+        )
+        assertEquals(
+            listOf(MathKeyToken.Function("log2")),
+            graphLog.variants.first { it.label == "log₂" }.tokens
+        )
     }
 }
