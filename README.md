@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <sub>Versão atual: <code>v2.5.0-compose-m3e</code> (<code>versionCode 350</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
+  <sub>Versão atual: <code>v2.5.1-compose-m3e</code> (<code>versionCode 351</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
 </p>
 
 ---
@@ -52,7 +52,7 @@ Todas as imagens abaixo são capturas diretas da versão `2.3.0-compose-m3e` exe
 
 ## O que Mudou em Relação ao `d/dx` Original
 
-| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.5.0) |
+| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.5.1) |
 | :--- | :--- | :--- |
 | **Interface (UI)** | WebView único (`index.html` + JS) | 100% nativo em **Kotlin + Jetpack Compose Material 3 Expressive** (semente `#003320`, Light, Dark, True OLED e Dynamic Color) |
 | **Renderização LaTeX** | KaTeX + MathLive em WebView | **JLaTeXMath-Android** nativo offline com inicialização assíncrona e cache LRU de bitmaps |
@@ -100,10 +100,10 @@ Todas as 15 ferramentas (80 payloads de teste) foram validadas contra o motor Py
 
 ## Instalação no Android (APK Pronto)
 
-1. Acesse a [página de Releases](https://github.com/RMax352/calculus-app/releases/latest) e baixe `calculus-m3e-v2.5.0-arm64.apk` (`20.54 MB`).
+1. Acesse a [página de Releases](https://github.com/RMax352/calculus-app/releases/latest) e baixe `calculus-m3e-v2.5.1-arm64.apk` (`20.54 MB`).
 2. *(Opcional)* Verifique a integridade comparando com `SHA256SUMS.txt`:
    ```text
-   eff0f01050eb59358a4794eb5ffc21dc7fee23aaa1ea5177d6e17621e5bae945  calculus-m3e-v2.5.0-arm64.apk
+   7b981f69caa49f7c9173f6592c314db0d4142c198bbbebe3d463522e22db365f  calculus-m3e-v2.5.1-arm64.apk
    ```
 3. Abra o arquivo no gerenciador de arquivos do Android, permita a instalação de fontes desconhecidas se solicitado e instale.
 
