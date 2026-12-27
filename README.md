@@ -22,12 +22,12 @@
 
 <p align="center">
   <a href="https://github.com/RMax352/calculus-app/releases/latest">
-    <img alt="Baixar APK (ARM64)" src="https://img.shields.io/badge/BAIXAR%20APK-Android%20ARM64%20(20.53%20MB)-003320?style=for-the-badge" height="48">
+    <img alt="Baixar APK (ARM64)" src="https://img.shields.io/badge/BAIXAR%20APK-Android%20ARM64%20(20.54%20MB)-003320?style=for-the-badge" height="48">
   </a>
 </p>
 
 <p align="center">
-  <sub>Versão atual: <code>v2.4.1-compose-m3e</code> (<code>versionCode 341</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
+  <sub>Versão atual: <code>v2.5.0-compose-m3e</code> (<code>versionCode 350</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
 </p>
 
 ---
@@ -52,7 +52,7 @@ Todas as imagens abaixo são capturas diretas da versão `2.3.0-compose-m3e` exe
 
 ## O que Mudou em Relação ao `d/dx` Original
 
-| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.4.1) |
+| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.5.0) |
 | :--- | :--- | :--- |
 | **Interface (UI)** | WebView único (`index.html` + JS) | 100% nativo em **Kotlin + Jetpack Compose Material 3 Expressive** (semente `#003320`, Light, Dark, True OLED e Dynamic Color) |
 | **Renderização LaTeX** | KaTeX + MathLive em WebView | **JLaTeXMath-Android** nativo offline com inicialização assíncrona e cache LRU de bitmaps |
@@ -60,7 +60,7 @@ Todas as imagens abaixo são capturas diretas da versão `2.3.0-compose-m3e` exe
 | **Cálculo Numérico e Gráficos** | JavaScript / Python | **Rust nativo (`libcalc_core.so` via JNI)**: avaliador escalar (`DEG/RAD/GRAD`, `!`, `%`), plotagem 2D adaptativa com detecção de descontinuidades, polar, paramétrica, **Marching Squares implícito**, 3D e Controle (Bode, Nyquist, Plano de Fase RK4) |
 | **Passo a Passo** | Saída compacta focada em síntese | Nova camada **`pedagogy.py`** integrada ao `api.py`: gera `problemLatex`, `formulaLatex`, `substitutionLatex`, `verificationLatex` e explicação didática (`Didático` / `Resumido`) sem vazamento de árabe em `pt-BR`/`en` |
 | **Organização de Ferramentas** | Abas separadas | **Hub de Engenharia** categorizado com busca instantânea e 15 ferramentas verificadas |
-| **Tamanho e Privacidade** | APK ~30 MB, sem `INTERNET` | **20.53 MB** com R8 (`minifyEnabled` + `shrinkResources`) + Baseline Profile, **0** permissões `INTERNET`, **0** instâncias de `WebView` |
+| **Tamanho e Privacidade** | APK ~30 MB, sem `INTERNET` | **20.54 MB** com R8 (`minifyEnabled` + `shrinkResources`) + Baseline Profile, **0** permissões `INTERNET`, **0** instâncias de `WebView` |
 
 ---
 
@@ -100,10 +100,10 @@ Todas as 15 ferramentas (80 payloads de teste) foram validadas contra o motor Py
 
 ## Instalação no Android (APK Pronto)
 
-1. Acesse a [página de Releases](https://github.com/RMax352/calculus-app/releases/latest) e baixe `calculus-m3e-v2.4.1-arm64.apk` (`20.53 MB`).
+1. Acesse a [página de Releases](https://github.com/RMax352/calculus-app/releases/latest) e baixe `calculus-m3e-v2.5.0-arm64.apk` (`20.54 MB`).
 2. *(Opcional)* Verifique a integridade comparando com `SHA256SUMS.txt`:
    ```text
-   689875374cb77b96feb536f67b08ef36e8b1d4fcc7edc33c08012d50ad679629  calculus-m3e-v2.4.1-arm64.apk
+   eff0f01050eb59358a4794eb5ffc21dc7fee23aaa1ea5177d6e17621e5bae945  calculus-m3e-v2.5.0-arm64.apk
    ```
 3. Abra o arquivo no gerenciador de arquivos do Android, permita a instalação de fontes desconhecidas se solicitado e instale.
 
@@ -149,7 +149,7 @@ PYTHONPATH=. python3 ../../../../tests/step_suite.py
 PYTHONPATH=. python3 ../../../../tests/ode_suite.py
 PYTHONPATH=. python3 ../../../../tests/laplace_suite.py
 
-# Testes unitários JVM Kotlin (329 testes)
+# Testes unitários JVM Kotlin (332 testes)
 cd ../../../..
 ./gradlew :app:testDebugUnitTest
 ```
@@ -160,9 +160,9 @@ cd ../../../..
 
 ### O que está verificado
 - **Rust (`calc-core`):** `68/68` testes passando (`cargo test --release`, CI `52013826447`).
-- **Kotlin JVM:** suíte `:app:testDebugUnitTest` + `:app:lintDebug` + compilação de `:baselineprofile` verdes na CI `52013826447` (`329` métodos `@Test`).
-- **Python / SymPy (AST 3.10):** `23/23` suítes de *fast-tier* aprovadas na CI `52013826447` (`0` falhas, `0` timeouts).
-- **Auditoria no APK e em dispositivo real (`v2.4.1-compose-m3e`):** compilação `arm64-v8a` via Colab CLI com `aapt2 dump permissions` confirmando 0 permissões `INTERNET`/`ACCESS_NETWORK_STATE`/`CHANGE_NETWORK_STATE`/`ACCESS_WIFI_STATE`, `0` referências a `WebView`, `libcalc_core.so` (`704,768` B) e `assets/dexopt/baseline.prof` (`6,053` B) / `baseline.profm` (`615` B) presentes. Instalado e verificado visualmente em `SM-A556E` (Android 17, `PID=5847`) com `0` erros do app no `logcat` (abas `Álgebra`/`Funções` concêntricas e tecla `a/b` em `Integrais Múltiplas`).
+- **Kotlin JVM:** suíte `:app:testDebugUnitTest` + `:app:lintDebug` + compilação de `:baselineprofile` verdes na CI `52033471133` (`332` testes).
+- **Python / SymPy (AST 3.10):** `23/23` suítes de *fast-tier* aprovadas na CI `52033471133` (`0` falhas, `0` timeouts).
+- **Auditoria no APK e em dispositivo real (`v2.5.0-compose-m3e`):** compilação `arm64-v8a` via Colab CLI com `aapt2 dump permissions` confirmando 0 permissões `INTERNET`/`ACCESS_NETWORK_STATE`/`CHANGE_NETWORK_STATE`/`ACCESS_WIFI_STATE`, `0` referências a `WebView`, `libcalc_core.so` (`704,768` B) e `assets/dexopt/baseline.prof` (`6,380` B) / `baseline.profm` (`603` B) presentes. Instalado e verificado visualmente em `SM-A556E` (Android 17, `PID=15658`) com `0` erros do app no `logcat` (aba `Cálculo` com tecla `□'` e tela `Guia de Teclas`).
 
 ### Limitações conhecidas na v2.4.0
 - **Tempo de inicialização a frio (*cold start*):** As 3 medições reais da `v2.4.0-compose-m3e` via `am start -W` em `SM-A556E` (Android 17) registraram `713 ms`, `514 ms` e `463 ms` (média de `563 ms`, redução de `-53 ms` / `-8.6%` frente aos `616 ms` médios da `v2.3.0` e `-249 ms` frente aos `812 ms` da `v2.1.0`), ainda acima da meta interna de `< 450 ms`.

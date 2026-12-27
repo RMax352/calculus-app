@@ -42,8 +42,8 @@ android {
         applicationId "com.ahmed.calculus"
         minSdk 24
         targetSdk 34
-        versionCode 341
-        versionName '2.4.1-compose-m3e'
+        versionCode 350
+        versionName '2.5.0-compose-m3e'
 
         ndk {
             configuredAbis.each { abiFilters.add(it) }
