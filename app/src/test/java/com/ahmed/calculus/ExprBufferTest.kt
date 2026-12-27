@@ -860,9 +860,14 @@ class ExprBufferTest {
             assertIdempotentRoundTrip(buf, expr)
 
             val graphLatex = GraphExprHelper.toLatexDisplay(expr)
+            val expectedPrefix = when (name) {
+                "log10" -> "\\log_{10}\\left("
+                "log2" -> "\\log_{2}\\left("
+                else -> "\\operatorname{$name}\\left("
+            }
             assertTrue(
-                "Expected \\operatorname{$name} in GraphExprHelper.toLatexDisplay($expr), got: $graphLatex",
-                graphLatex.contains("\\operatorname{$name}\\left(")
+                "Expected $expectedPrefix in GraphExprHelper.toLatexDisplay($expr), got: $graphLatex",
+                graphLatex.contains(expectedPrefix)
             )
         }
     }
