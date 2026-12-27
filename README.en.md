@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <sub>Current release: <code>v2.4.0-compose-m3e</code> (<code>versionCode 340</code>). No ads, no telemetry, and zero <code>android.permission.INTERNET</code> in the manifest.</sub>
+  <sub>Current release: <code>v2.4.1-compose-m3e</code> (<code>versionCode 341</code>). No ads, no telemetry, and zero <code>android.permission.INTERNET</code> in the manifest.</sub>
 </p>
 
 ---
@@ -52,7 +52,7 @@ All screenshots below were captured directly from `v2.3.0-compose-m3e` running o
 
 ## What Changed Compared to Upstream `d/dx`
 
-| Layer | Upstream `d/dx` (`Abohamada24/calculus-app`) | Experimental Fork (`RMax352/calculus-app` v2.4.0) |
+| Layer | Upstream `d/dx` (`Abohamada24/calculus-app`) | Experimental Fork (`RMax352/calculus-app` v2.4.1) |
 | :--- | :--- | :--- |
 | **User Interface** | Single WebView (`index.html` + JS) | 100% native **Kotlin + Jetpack Compose Material 3 Expressive** (seed `#003320`, Light, Dark, True OLED, Dynamic Color) |
 | **LaTeX Rendering** | KaTeX + MathLive inside WebView | Native offline **JLaTeXMath-Android** with async initialization and LRU bitmap cache |
@@ -76,10 +76,10 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) for the full technical design
 
 ## Installation (Prebuilt Android APK)
 
-1. Open the [latest Release](https://github.com/RMax352/calculus-app/releases/latest) and download `calculus-m3e-v2.4.0-arm64.apk` (`20.53 MB`).
+1. Open the [latest Release](https://github.com/RMax352/calculus-app/releases/latest) and download `calculus-m3e-v2.4.1-arm64.apk` (`20.53 MB`).
 2. *(Optional)* Verify the SHA-256 checksum against `SHA256SUMS.txt`:
    ```text
-   cd3f3542218f1a519e5ed2a880c031dc4541103fa93f865b24fe3d02b1226509  calculus-m3e-v2.4.0-arm64.apk
+   689875374cb77b96feb536f67b08ef36e8b1d4fcc7edc33c08012d50ad679629  calculus-m3e-v2.4.1-arm64.apk
    ```
 3. Open the downloaded `.apk` on your Android device and allow installation from your file manager/browser if prompted.
 
@@ -141,7 +141,7 @@ cd ../../../..
 
 ## Honest Status & Known Limitations
 
-- **Verified suites & device check:** `68/68` Rust tests (`cargo test --release`), `23/23` fast-tier Python 3.10 AST/SymPy suites, green Kotlin JVM unit tests (`329` `@Test` methods), Android Lint, Baseline Profile compile, and `aapt2` offline audit in CI (`52013826447`). APK `calculus-m3e-v2.4.0-arm64.apk` (`versionCode 340`, `20.53 MB`) built via Colab CLI and verified on a physical `SM-A556E` (Android 17, `PID=10069`) with zero app errors in `logcat` under R8 and visual checks of Calculator, Graph 2D (`sin(x)`), Tools Hub, and Settings.
+- **Verified suites & device check:** `68/68` Rust tests (`cargo test --release`), `23/23` fast-tier Python 3.10 AST/SymPy suites, green Kotlin JVM unit tests (`329` `@Test` methods), Android Lint, Baseline Profile compile, and `aapt2` offline audit in CI (`52026579760`). APK `calculus-m3e-v2.4.1-arm64.apk` (`versionCode 341`, `20.53 MB`) built via Colab CLI and verified visually on a physical `SM-A556E` (Android 17, `PID=5847`) with zero app errors in `logcat` under R8.
 - **Cold-start latency:** 3 real-device `am start -W` runs of `v2.4.0-compose-m3e` on `SM-A556E` averaged `563 ms` (`713 ms`, `514 ms`, `463 ms`), down `-53 ms` (`-8.6%`) from `616 ms` in `v2.3.0` and `-249 ms` from `812 ms` in `v2.1.0`, still above the internal `< 450 ms` target.
 - **ABI:** Prebuilt release targets `arm64-v8a` only; other architectures require building from source.
 - **Languages:** The native Compose UI and pedagogical layer currently support `pt-BR` and `en`.

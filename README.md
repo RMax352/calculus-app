@@ -27,7 +27,7 @@
 </p>
 
 <p align="center">
-  <sub>Versão atual: <code>v2.4.0-compose-m3e</code> (<code>versionCode 340</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
+  <sub>Versão atual: <code>v2.4.1-compose-m3e</code> (<code>versionCode 341</code>). Sem anúncios, sem telemetria e sem permissão <code>android.permission.INTERNET</code> no manifesto.</sub>
 </p>
 
 ---
@@ -52,7 +52,7 @@ Todas as imagens abaixo são capturas diretas da versão `2.3.0-compose-m3e` exe
 
 ## O que Mudou em Relação ao `d/dx` Original
 
-| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.4.0) |
+| Camada | `d/dx` Original (`Abohamada24/calculus-app`) | Fork Experimental (`RMax352/calculus-app` v2.4.1) |
 | :--- | :--- | :--- |
 | **Interface (UI)** | WebView único (`index.html` + JS) | 100% nativo em **Kotlin + Jetpack Compose Material 3 Expressive** (semente `#003320`, Light, Dark, True OLED e Dynamic Color) |
 | **Renderização LaTeX** | KaTeX + MathLive em WebView | **JLaTeXMath-Android** nativo offline com inicialização assíncrona e cache LRU de bitmaps |
@@ -100,10 +100,10 @@ Todas as 15 ferramentas (80 payloads de teste) foram validadas contra o motor Py
 
 ## Instalação no Android (APK Pronto)
 
-1. Acesse a [página de Releases](https://github.com/RMax352/calculus-app/releases/latest) e baixe `calculus-m3e-v2.4.0-arm64.apk` (`20.53 MB`).
+1. Acesse a [página de Releases](https://github.com/RMax352/calculus-app/releases/latest) e baixe `calculus-m3e-v2.4.1-arm64.apk` (`20.53 MB`).
 2. *(Opcional)* Verifique a integridade comparando com `SHA256SUMS.txt`:
    ```text
-   cd3f3542218f1a519e5ed2a880c031dc4541103fa93f865b24fe3d02b1226509  calculus-m3e-v2.4.0-arm64.apk
+   689875374cb77b96feb536f67b08ef36e8b1d4fcc7edc33c08012d50ad679629  calculus-m3e-v2.4.1-arm64.apk
    ```
 3. Abra o arquivo no gerenciador de arquivos do Android, permita a instalação de fontes desconhecidas se solicitado e instale.
 
@@ -162,7 +162,7 @@ cd ../../../..
 - **Rust (`calc-core`):** `68/68` testes passando (`cargo test --release`, CI `52013826447`).
 - **Kotlin JVM:** suíte `:app:testDebugUnitTest` + `:app:lintDebug` + compilação de `:baselineprofile` verdes na CI `52013826447` (`329` métodos `@Test`).
 - **Python / SymPy (AST 3.10):** `23/23` suítes de *fast-tier* aprovadas na CI `52013826447` (`0` falhas, `0` timeouts).
-- **Auditoria no APK e em dispositivo real (`v2.4.0-compose-m3e`):** compilação `arm64-v8a` via Colab CLI com `aapt2 dump permissions` confirmando 0 permissões `INTERNET`/`ACCESS_NETWORK_STATE`/`CHANGE_NETWORK_STATE`/`ACCESS_WIFI_STATE`, `0` referências a `WebView`, `libcalc_core.so` (`704,768` B) e `assets/dexopt/baseline.prof` (`6,419` B) / `baseline.profm` (`611` B) presentes. Instalado e validado em `SM-A556E` (Android 17, `PID=10069`) com `0` erros do app no `logcat` sob R8 e verificação visual de Calculadora, Gráfico 2D (`sin(x)`), Hub de Ferramentas e Configurações.
+- **Auditoria no APK e em dispositivo real (`v2.4.1-compose-m3e`):** compilação `arm64-v8a` via Colab CLI com `aapt2 dump permissions` confirmando 0 permissões `INTERNET`/`ACCESS_NETWORK_STATE`/`CHANGE_NETWORK_STATE`/`ACCESS_WIFI_STATE`, `0` referências a `WebView`, `libcalc_core.so` (`704,768` B) e `assets/dexopt/baseline.prof` (`6,053` B) / `baseline.profm` (`615` B) presentes. Instalado e verificado visualmente em `SM-A556E` (Android 17, `PID=5847`) com `0` erros do app no `logcat` (abas `Álgebra`/`Funções` concêntricas e tecla `a/b` em `Integrais Múltiplas`).
 
 ### Limitações conhecidas na v2.4.0
 - **Tempo de inicialização a frio (*cold start*):** As 3 medições reais da `v2.4.0-compose-m3e` via `am start -W` em `SM-A556E` (Android 17) registraram `713 ms`, `514 ms` e `463 ms` (média de `563 ms`, redução de `-53 ms` / `-8.6%` frente aos `616 ms` médios da `v2.3.0` e `-249 ms` frente aos `812 ms` da `v2.1.0`), ainda acima da meta interna de `< 450 ms`.
