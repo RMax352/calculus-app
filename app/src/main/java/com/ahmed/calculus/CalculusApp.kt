@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.MenuBook
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Build
@@ -77,6 +78,7 @@ import com.ahmed.calculus.ui.screens.calculator.CalculatorScreen
 import com.ahmed.calculus.ui.screens.calculator.CalculatorViewModel
 import com.ahmed.calculus.ui.screens.graph.GraphScreen
 import com.ahmed.calculus.ui.screens.graph.GraphViewModel
+import com.ahmed.calculus.ui.screens.guide.GuideScreen
 import com.ahmed.calculus.ui.screens.library.LibraryScreen
 import com.ahmed.calculus.ui.screens.settings.SettingsScreen
 import com.ahmed.calculus.ui.screens.tools.ToolsScreen
@@ -94,6 +96,7 @@ internal object Routes {
     const val GRAPH = "graph"
     const val TOOLS = "tools"
     const val LIBRARY = "library"
+    const val GUIDE = "guide"
     const val SETTINGS = "settings"
 }
 
@@ -364,6 +367,18 @@ fun CalculusApp(
                     )
                 }
 
+                composable(Routes.GUIDE) {
+                    GuideScreen(
+                        settings = settings,
+                        onOpenDrawer = openDrawer,
+                        onOpenSettings = openSettings,
+                        onTryInCalculator = { payload ->
+                            pendingCalcHandoff = payload
+                            navigateToRoute(Routes.CALCULATOR)
+                        }
+                    )
+                }
+
                 composable(Routes.SETTINGS) {
                     SettingsScreen(
                         settings = settings,
@@ -393,6 +408,7 @@ private fun ColumnScope.DeferredDrawerBody(
             DrawerEntry(Routes.GRAPH, strings.navGraph, Icons.AutoMirrored.Rounded.ShowChart),
             DrawerEntry(Routes.TOOLS, strings.navTools, Icons.Rounded.Build),
             DrawerEntry(Routes.LIBRARY, strings.navLibrary, Icons.Rounded.Bookmarks),
+            DrawerEntry(Routes.GUIDE, strings.navGuide, Icons.AutoMirrored.Rounded.MenuBook),
             DrawerEntry(Routes.SETTINGS, strings.navSettings, Icons.Rounded.Settings)
         )
     }

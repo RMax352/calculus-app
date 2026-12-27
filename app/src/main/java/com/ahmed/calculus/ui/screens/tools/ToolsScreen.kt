@@ -3493,7 +3493,7 @@ internal fun toolsQuickTokensFor(toolId: ToolId): List<QuickKeypadToken> = when 
         QuickKeypadToken("w", MathKeyToken.Variable("w"), latex = "w"),
         QuickKeypadToken("n", MathKeyToken.Variable("n"), latex = "n"),
         QuickKeypadToken("z", MathKeyToken.Variable("z"), latex = "z"),
-        QuickKeypadToken("'", MathKeyToken.Operator(OpKind.PRIME), latex = "f'"),
+        QuickKeypadToken("'", MathKeyToken.Operator(OpKind.PRIME), latex = "\\square'"),
         QuickKeypadToken("=", MathKeyToken.Operator(OpKind.EQ)),
         QuickKeypadToken(",", MathKeyToken.Operator(OpKind.COMMA))
     )

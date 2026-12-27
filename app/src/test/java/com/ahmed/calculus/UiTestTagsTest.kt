@@ -21,6 +21,7 @@ class UiTestTagsTest {
             Routes.GRAPH,
             Routes.TOOLS,
             Routes.LIBRARY,
+            Routes.GUIDE,
             Routes.SETTINGS
         )
         val drawerItemTags = routes.map(UiTestTags::drawerItem)
@@ -34,6 +35,7 @@ class UiTestTagsTest {
             UiTestTags.SCREEN_GRAPH,
             UiTestTags.SCREEN_TOOLS,
             UiTestTags.SCREEN_LIBRARY,
+            UiTestTags.SCREEN_GUIDE,
             UiTestTags.SCREEN_SETTINGS,
             UiTestTags.NAV_DRAWER_BUTTON,
             UiTestTags.CALC_STEPS_BUTTON

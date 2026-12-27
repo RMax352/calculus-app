@@ -1000,7 +1000,7 @@ internal fun buildCalculusDrawerRows(
             ),
             DrawerKeySpec.Action(
                 label = "'",
-                latex = "f'",
+                latex = "\\square'",
                 tokens = listOf(MathKeyToken.Operator(OpKind.PRIME))
             ),
             DrawerKeySpec.Action(

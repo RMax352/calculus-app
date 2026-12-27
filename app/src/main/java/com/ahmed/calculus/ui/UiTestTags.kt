@@ -13,6 +13,7 @@ object UiTestTags {
     const val SCREEN_GRAPH = "screen_graph"
     const val SCREEN_TOOLS = "screen_tools"
     const val SCREEN_LIBRARY = "screen_library"
+    const val SCREEN_GUIDE = "screen_guide"
     const val SCREEN_SETTINGS = "screen_settings"
 
     const val CALC_STEPS_BUTTON = "calc_steps_button"
