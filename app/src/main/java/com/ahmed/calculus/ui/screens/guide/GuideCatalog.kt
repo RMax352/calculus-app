@@ -508,12 +508,12 @@ object GuideCatalog {
                     noteEn = "Type y, tap □', and finish the equation."
                 ),
                 GuideExample(
-                    titlePt = "EDO de 2ª ordem com PVI",
-                    titleEn = "Second-order ODE with IVP",
-                    expression = "y'' + 3*y' + 2*y = 0, y(0) = 1, y'(0) = 0",
-                    latex = "y'' + 3y' + 2y = 0,\\; y(0) = 1,\\; y'(0) = 0",
-                    notePt = "Toque duas vezes em □' para y''.",
-                    noteEn = "Tap □' twice for y''."
+                    titlePt = "EDO linear de 2ª ordem",
+                    titleEn = "Second-order linear ODE",
+                    expression = "y'' + 3*y' + 2*y = 0",
+                    latex = "y'' + 3y' + 2y = 0",
+                    notePt = "Toque duas vezes em □' para y''. Para PVI, acrescente , y(0)=1, y'(0)=0 na calculadora.",
+                    noteEn = "Tap □' twice for y''. For an IVP, append , y(0)=1, y'(0)=0 in the calculator."
                 )
             )
         ),
